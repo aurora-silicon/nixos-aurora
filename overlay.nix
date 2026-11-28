@@ -440,6 +440,10 @@ in {
     inherit (prev) mesa;
     src = source "mesa-aurora";
     inherit (pins.mesa-aurora) version commit;
+    nvkCrates = final.lib.mapAttrsToList (_: c: {
+      name = c.archive_file;
+      src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
+    }) (pins.mesa-aurora.extra_sources or { });
   }).overrideAttrs (old: {
     # Preserve the conventional interface without retaining LLVM in GL's closure.
     passthru = old.passthru // { opencl = final.aurora-rusticl; };
