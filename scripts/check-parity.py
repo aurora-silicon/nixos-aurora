@@ -87,7 +87,9 @@ def check(root):
     if not root.path(f'{data["alsaUtils"]}/bin/alsactl').is_file():
         raise ValueError('the patched ALSA utilities are missing')
     mic = root.text(f'{data["ucm"]}/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf') or ''
-    if 'JackControl "Internal Mic Jack"' not in mic:
+    micjack = root.text(f'{data["ucm"]}/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf') or ''
+    if ('Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' not in mic
+            or 'JackControl "Internal Mic Jack"' not in micjack):
         raise ValueError('the installed UCM profiles do not carry the microphone lid jack')
     for branch in FLATPAK_BRANCHES:
         if not root.path(f'{data["flatpakGL"]}/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64/{branch}').is_file():
