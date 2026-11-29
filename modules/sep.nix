@@ -38,9 +38,9 @@ in {
       # Explicit service loading waits for /var and per-machine firmware. This only
       # suppresses early alias loading; the boot timer enables SEP on the real root.
       boot.blacklistedKernelModules = [ "apple_sep" ];
-      # The driver's defaults. Named to sort before aurora-sep.conf and
-      # nixos.conf, so a read-only setting in either comes later and wins.
-      environment.etc."modprobe.d/aurora-sep-defaults.conf".source = ../sep/aurora-sep-modprobe.conf;
+      # No apple_sep options: SEP writes and identity-keybag provisioning are
+      # always on, and the driver has no parameter that turns them off
+      # (aurora-silicon/linux#2591).
       # aurora-xart reset-touchid starts Touch ID over when its keybag is stuck.
       # aurora-sep-sk: OpenSSH ecdsa-sk keys in the Secure Enclave for members
       # of sep-key (its udev rule gives that group /dev/sep-key).
@@ -138,6 +138,9 @@ in {
       };
       systemd.services."aurora-touchid-rearm@" = {
         description = "Touch ID re-arm request";
+        # As the upstream unit: a failed instance is unloaded instead of
+        # staying in the unit list until the next reboot.
+        unitConfig.CollectMode = "inactive-or-failed";
         serviceConfig = {
           ExecStart = "${pkgs.aurora-touchid-rearm}/libexec/aurora-touchid-rearm";
           StandardInput = "socket";
@@ -206,6 +209,17 @@ in {
           TimeoutStartSec = 180;
         };
       };
+      # A power cut while the driver writes its host-state store can leave a
+      # prefix of the file. The driver refuses any size but the full one and
+      # does not reinitialise it, so Touch ID stays dead until the file is
+      # recovered by hand. The helper, its unit and its preset ship in the
+      # shared SEP userspace (pkgs.aurora-sep-host-state,
+      # aurora-silicon/aurora-sep-userspace host-state/) and the unit orders
+      # itself before this loader; it does nothing when the store is whole
+      # and never touches a full-size file. NixOS has no presets, so the unit
+      # is pulled in here.
+      systemd.packages = [ pkgs.aurora-sep-host-state ];
+      systemd.services.aurora-sep-host-state-repair.wantedBy = [ "aurora-sep.service" ];
       # Every sleep that suspends waits for a SEP load still in progress
       # (see the file). A drop-in only, also where a unit isn't shipped.
       systemd.units = lib.genAttrs [

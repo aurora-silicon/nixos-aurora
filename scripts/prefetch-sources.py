@@ -57,7 +57,6 @@ NEEDS = {
     'omarchy-ane-tools': ['omarchy-ane-tools'],
     'mil-hwx-compiler': ['mil-hwx-compiler'],
     'upower': ['upower-aurora'],
-    'speakerguardd': ['speakerguardd'],
     'speakerguardd-v2': ['speakerguardd-v2'],
     'speaker-upgrade': ['aurora-speaker-upgrade', 'speakerguardd-v2'],
     'wifi-firmware': ['aurora-wifi-firmware'],
@@ -66,7 +65,6 @@ NEEDS = {
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'kwin': [],  # nixpkgs' pinned release, with the local patch
     'docker': [],  # nixpkgs' pinned release, with the local engine patch
-    'speakersafetyd': [],
     'bankstown': ['bankstown'],
     'neo-platform': ['aurora-neo-platform-config'],
     'aurora-bless': ['aurora-bless'],
@@ -75,10 +73,12 @@ NEEDS = {
     'panel-nits': ['aurora-bless'],
     'nvram': ['aurora-bless'],
     'btsync': ['aurora-bless'],
+    'wifisync': ['aurora-bless'],
     'diag': ['aurora-diag'],
     'fido': ['aurora-fido'],
     'sep-sk': ['aurora-sep-sk'],
     'sep-luks': ['aurora-sep-luks'],
+    'sep-host-state': ['aurora-sep-host-state'],
     'omdrop-awdl': ['omdrop-awdl', 'omdrop-awdl/omdrop-plugin'],
     'xart': ['aurora-xart'],
 }

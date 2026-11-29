@@ -9,9 +9,9 @@ Apple Silicon options remain available; see the links in the module guide. For d
 
 ## `aurora.ane.enable`
 
-Install the Apple Neural Engine (ANE) tools and compiler, create the `accel` group and add
-device access rules. Disabling this omits that userspace integration;
-it does not change the kernel driver or fetch firmware.
+Install the Apple Neural Engine (ANE) tools and compiler. The `accel` group and the
+`/dev/accel` access rule come from the platform module either way. Disabling this
+omits the tools; it does not change the kernel driver or fetch firmware.
 
 **Type:** boolean
 
@@ -273,8 +273,9 @@ The aurora-diag package to use.
 ## `aurora.fexMesa.enable`
 
 Mount x86_64 and i686 Aurora Mesa over the guest rootfs at
-`/var/lib/aurora/fex/mesa-rootfs`. Set `FEX_ROOTFS` only when the provider
-is mounted and the user has not set it. False removes this integration
+`/var/lib/aurora/fex/mesa-rootfs`. While it is mounted, FEX's global
+RootFS is a read-only bind of it at `/run/fex-emu/rootfs`; a user's own
+FEX config and `FEX_ROOTFS` override it. False removes this integration
 and unmounts the provider on a switch; guest distribution files remain.
 
 **Type:** boolean
@@ -908,7 +909,7 @@ follow a change of an expired password at login.
 
 ## `aurora.speakerguardd.upgrade.enable`
 
-Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). The legacy protection keeps a refused Mac; sudo aurora-speaker-upgrade --revert goes back. The Aurora platform turns it on.
+Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). A refused Mac keeps its speakers at the kernel's floor (speakersafetyd and speakerguardd 0.1 are no longer shipped). The Aurora platform turns it on.
 
 **Type:** boolean
 
@@ -918,12 +919,12 @@ Install aurora-speaker-upgrade and run it at boot: it moves the speakers to spea
 
 ## `aurora.speakerguardd.v2.enable`
 
-Install speakerguardd 1.0 beside the 0.1 speakerguardd and
-speakersafetyd, with its gate on both stacks. Nothing changes for the
-speakers by itself: the gate keeps speakersafetyd in charge until
-aurora-speaker-upgrade (aurora.speakerguardd.upgrade.enable) has
-verified this Mac's own tuning and switched the dual-interface
-kernel to v2's lease. The Aurora platform turns it on.
+Install speakerguardd 1.0, the only speaker protection. Its gate
+starts it on a qualified board once aurora-speaker-upgrade
+(aurora.speakerguardd.upgrade.enable) has verified this Mac's own
+tuning and switched the dual-interface kernel to v2's lease; without
+it the kernel holds the speakers at its floor. The Aurora platform
+turns it on.
 
 **Type:** boolean
 
@@ -1062,3 +1063,27 @@ Keep the ESP's Wi-Fi firmware on the installed macOS's, as macOS does (aurora-wi
 **Default:** `true`
 
 **Declared in:** [wifi-firmware.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifi-firmware.nix)
+
+## `aurora.wifisync.enable`
+
+Use the Wi-Fi networks saved in macOS: when the NVRAM device appears,
+aurora-wifisync adds them to NetworkManager as keyfiles before
+NetworkManager starts, so a first boot joins a network macOS knows.
+Profiles made on Linux are left alone and no key is printed. False
+leaves NetworkManager's profiles alone.
+
+**Type:** boolean
+
+**Default:** `config.networking.networkmanager.enable`
+
+**Declared in:** [wifisync.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifisync.nix)
+
+## `aurora.wifisync.package`
+
+The aurora-wifisync package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-wifisync`
+
+**Declared in:** [wifisync.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifisync.nix)
