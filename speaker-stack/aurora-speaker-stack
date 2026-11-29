@@ -427,9 +427,16 @@ def install_speakersafetyd(distro: str) -> None:
         if not dnf:
             raise RuntimeError("dnf not found; install speakersafetyd manually")
         say("installing speakersafetyd from Fedora repositories")
-        res = subprocess.run([dnf, "install", "-y", "speakersafetyd"])
+        # The Aurora repository (priority=1) may still carry the retired
+        # speakersafetyd-*.aurora* builds, which aurora-audio obsoletes. With
+        # them visible, dnf hides Fedora's speakersafetyd behind the higher
+        # priority repository and answers "Nothing to do" with exit 0, so
+        # exclude them and confirm the package is really installed.
+        res = subprocess.run([dnf, "install", "-y", "--exclude=speakersafetyd-*.aurora*", "speakersafetyd"])
         if res.returncode != 0:
             raise RuntimeError(f"{dnf} install speakersafetyd failed (exit {res.returncode})")
+        if run_cmd(["rpm", "-q", "speakersafetyd"]).returncode != 0:
+            raise RuntimeError(f"{dnf} reported success but speakersafetyd is not installed")
     elif distro == "alarm":
         if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode == 0:
             return
@@ -440,6 +447,8 @@ def install_speakersafetyd(distro: str) -> None:
         res = subprocess.run([pacman, "-S", "--needed", "--noconfirm", "speakersafetyd"])
         if res.returncode != 0:
             raise RuntimeError(f"pacman install speakersafetyd failed (exit {res.returncode})")
+        if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode != 0:
+            raise RuntimeError("pacman reported success but speakersafetyd is not installed")
     elif distro == "nixos":
         # NixOS installs packages declaratively via nixos-rebuild.
         return
