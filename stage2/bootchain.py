@@ -219,9 +219,10 @@ def grub_entry_cmp(a, b):
 
 
 class Update:
-    def __init__(self, root=Path('/'), env=None):
+    def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
         self.env = os.environ if env is None else env
+        self.allow_downgrade = bool(allow_downgrade)
         self.action = self.env.get('AURORA_KERNEL_ACTION', 'refresh')
         self.version = self.env.get('AURORA_KERNEL_VERSION', '')
         self.held = None  # Why this run left Stage 2 as it is, once it has.
@@ -284,7 +285,7 @@ class Update:
                     # GRUB cannot load this entry's kernel, so no tree has to
                     # suit it. Such entries outlive a kernel removed without
                     # kernel-install, as Asahi kernels were on migration.
-                    print(f'update-m1n1: ignoring boot entry {p.name}: its kernel '
+                    print(f'update-aura: ignoring boot entry {p.name}: its kernel '
                           f'{fields["linux"].strip()} does not exist', file=sys.stderr)
                     continue
                 images.setdefault(version, self.path('/boot/vmlinuz-' + version))
@@ -447,7 +448,7 @@ class Update:
         matches = [v for v in images if entry == v or entry.endswith('-' + v)]
         if matches:
             return max(matches, key=len)
-        print(f'update-m1n1: GRUB default {entry!r} ({origin}) is not an installed kernel; '
+        print(f'update-aura: GRUB default {entry!r} ({origin}) is not an installed kernel; '
               f'GRUB boots its first entry, kernel {menu[0][1]}', file=sys.stderr)
         return None
 
@@ -467,7 +468,7 @@ class Update:
         else:
             selected = default or newest
         if selected != newest:
-            print(f'update-m1n1: composing Stage 2 from the default kernel {selected}, '
+            print(f'update-aura: composing Stage 2 from the default kernel {selected}, '
                   f'not the newer non-default {newest}', file=sys.stderr)
         return selected
 
@@ -668,7 +669,7 @@ class Update:
 
     def downgrade_hold(self, payload):
         """Why `payload` would take the running Stage 2 back to an older aura, or None."""
-        if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1':
+        if self.allow_downgrade:
             return None
         running, aura = self.stage2_version()
         built = aura_tag(payload)
@@ -676,15 +677,47 @@ class Update:
         if old is None or new is None or new >= old:
             return None
         return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
-                '(AURORA_STAGE2_ALLOW_DOWNGRADE=1 allows it for one run)')
+                "(run 'sudo update-aura --allow-downgrade' once to allow it)")
 
     def stage2_hold(self, target, payload):
         """Why `payload` must not be written for `target` on this boot, or None."""
         return self.stage1_hold(target) or self.downgrade_hold(payload)
 
-    def keep(self, reason):
+    def live_attempt(self, target):
+        """The recorded attempt for the live Stage 2 image, if known."""
+        if self.stage1_hold(target) is None:
+            if target.is_file() and not target.is_symlink():
+                _, recorded = self.attempt(hashlib.sha256(target.read_bytes()).hexdigest())
+                return recorded
+            return None
+        digests = self.stage1_loaded()
+        esp = self.env.get('ESP_ROOT')
+        if len(digests) == 1 and '' not in digests and esp:
+            digest, = digests
+            root = self.path(esp)
+            for rel in self.esp_images(digest):
+                path = root / rel
+                if path.is_file() and not path.is_symlink():
+                    _, recorded = self.attempt(hashlib.sha256(path.read_bytes()).hexdigest())
+                    if recorded is not None:
+                        return recorded
+        return None
+
+    def keep(self, selected, target, reason):
+        recorded = self.live_attempt(target)
+        has_gen = recorded is not None and isinstance(recorded.get('generation'), int)
+        if has_gen:
+            live_gen = recorded['generation']
+            if self.selected_generation > live_gen:
+                raise Refused(
+                    f'{reason}, and kernel {selected} requires DT ABI generation '
+                    f'{self.selected_generation} while the live Stage 2 carries '
+                    f'generation {live_gen}')
         self.held = reason
-        print(f'update-m1n1: {reason}: not touching the boot chain; the live Stage 2 is kept', file=sys.stderr)
+        note = ('' if has_gen
+                else "; the new kernel will boot with the held image's trees")
+        print(f'update-aura: {reason}: not touching the boot chain; the live Stage 2 is kept{note}',
+              file=sys.stderr)
 
     def check_esp(self):
         device = self.env.get('ESP_DEVICE', '')
@@ -836,25 +869,25 @@ class Update:
         print(f'Stage 2 trial for kernel {details.get("kernel")} withdrawn before it was booted: '
               f'{reason}; live image kept')
 
-    def withdraw_stale_trial(self, selected):
-        """The selected Stage 2 is live already, so an armed trial would only replace it."""
+    def withdraw_stale_trial(self, selected, reason=None):
+        """Disarm an armed trial when `target` already holds `payload`."""
         esp = self.env.get('ESP_ROOT')
         if not esp or not (self.path(esp) / 'aura-try').exists():
             return
         try:
             paths = self.trial_paths()
         except Refused as error:
-            print(f'update-m1n1: not checking the armed trial: {error}', file=sys.stderr)
+            print(f'update-aura: not checking the armed trial: {error}', file=sys.stderr)
             return
         _, candidate, receipt, marker, relative = paths
         if self.marker(marker) != ('armed', relative):
             return
         armed = self.armed_trial(candidate, receipt, relative)
         if armed is None:
-            print(f'update-m1n1: leaving the armed trial at {relative}: this updater did not arm it',
+            print(f'update-aura: leaving the armed trial at {relative}: this updater did not arm it',
                   file=sys.stderr)
             return
-        self.withdraw_trial(paths, armed, f'the Stage 2 for kernel {selected} is already live')
+        self.withdraw_trial(paths, armed, reason or f'the Stage 2 for kernel {selected} is already live')
 
     def stage_trial(self, selected, payload):
         paths = self.trial_paths()
@@ -874,7 +907,7 @@ class Update:
             if armed and armed.get('kernel') != selected:
                 # It pairs another kernel's trees with the kernel GRUB boots.
                 stale = f'GRUB boots kernel {selected}'
-            elif armed and hold:
+            elif armed:
                 # Armed before these checks, or before a newer Stage 2 ran: it never booted.
                 stale = unloaded or self.downgrade_hold(candidate.read_bytes())
             if stale:
@@ -884,7 +917,7 @@ class Update:
                 print(f'Stage 2 trial for kernel {selected} already armed at {relative}, sha256 {digest}')
                 return
         if hold:
-            self.keep(hold)
+            self.keep(selected, target, hold)
             return
         attempt, recorded = self.attempt(digest)
         # Only a committed candidate may be tried again, e.g. after a package
@@ -1086,9 +1119,12 @@ class Update:
             if previous != payload:
                 self.stage_trial(selected, payload)
             else:
-                self.withdraw_stale_trial(selected)
+                unloaded = self.stage1_hold(target)
+                self.withdraw_stale_trial(selected, reason=unloaded)
+                if unloaded:
+                    self.keep(selected, target, unloaded)
         elif previous != payload and (hold := self.stage2_hold(target, payload)):
-            self.keep(hold)
+            self.keep(selected, target, hold)
         elif previous != payload:
             # Finish and sync the candidate before changing even the backup.
             fd, name = tempfile.mkstemp(prefix='.boot.bin.', dir=target.parent)
@@ -1107,6 +1143,8 @@ class Update:
                 sync_dir(target.parent)
             finally:
                 staged.unlink(missing_ok=True)
+        elif (unloaded := self.stage1_hold(target)):
+            self.keep(selected, target, unloaded)
         link = self.path('/boot/dtb')
         if self.env.get('AURORA_FIRMWARE_DT') == 'True':
             # Preserve grubby's firmware-DT policy, but defer link removal
@@ -1163,7 +1201,7 @@ class Update:
         pid = self.env.get('AURORA_RPM_TRANSACTION_PID', '')
         start = self.process_start(pid) if re.fullmatch(r'[1-9][0-9]*', pid) and pid != '1' else None
         if start is None:
-            print('update-m1n1: no package transaction process; kernel removals update Stage 2 at once',
+            print('update-aura: no package transaction process; kernel removals update Stage 2 at once',
                   file=sys.stderr)
             return
         record = self.transaction_record()
@@ -1199,7 +1237,7 @@ class Update:
         if self.version not in record['deferred']:
             record['deferred'].append(self.version)
         replace_file(self.transaction_record(), (json.dumps(record) + '\n').encode())
-        print(f'update-m1n1: kernel {self.version} removed inside a package transaction; '
+        print(f'update-aura: kernel {self.version} removed inside a package transaction; '
               'Stage 2 follows the kernels it adds and what GRUB boots after it')
         return True
 
@@ -1228,9 +1266,10 @@ def main():
     parser.add_argument('--transaction-begin', action='store_true')
     # Exit 0 when removals in the finished transaction left Stage 2 to a refresh.
     parser.add_argument('--transaction-end', action='store_true')
+    parser.add_argument('--allow-downgrade', action='store_true')
     args = parser.parse_args()
     try:
-        update = Update()
+        update = Update(allow_downgrade=args.allow_downgrade)
         if args.guard:
             update.guard()
         elif args.commit:
@@ -1248,7 +1287,7 @@ def main():
         else:
             update.apply()
     except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'update-m1n1: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+        print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
         return 1
     return 0
 

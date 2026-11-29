@@ -169,7 +169,7 @@ NixOS generations and rollback:
   Otherwise nothing is written to the ESP, the bootloader install still succeeds, and the installer says which
   file Stage 1 loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin`.
 - Never an older aura: an image whose aura release is older than the running Stage 2's is not installed
-  unless `AURORA_STAGE2_ALLOW_DOWNGRADE=1` is set for that run. An armed candidate that never booted and
+  unless `/var/lib/aurora-stage2/allow-downgrade` exists for that run (`sudo touch` it, then `sudo nixos-rebuild boot`; the install removes it once it has written or armed the older image, since `nixos-rebuild` does not pass the caller's environment through). An armed candidate that never booted and
   fails either check is withdrawn, even when the same image is installed again.
 
 ### DT ABI generations

@@ -1148,14 +1148,14 @@ class Stage1PathTests(unittest.TestCase):
         esp = self.root / 'esp'
         return {p.relative_to(esp).as_posix(): p.read_bytes() for p in sorted(esp.rglob('*')) if p.is_file()}
 
-    def hook(self, **env):
+    def hook(self, allow_downgrade=False, **env):
         """apply() as the hook runs it: (stdout, stderr). A refusal here is a test failure."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            bootchain.Update(self.root, dict(self.env, **env)).apply()
+            bootchain.Update(self.root, dict(self.env, **env), allow_downgrade=allow_downgrade).apply()
         return out.getvalue(), err.getvalue()
 
-    def assert_kept(self, before, message):
+    def assert_kept(self, before, message, expect_unrecorded_note=True):
         out, err = self.hook()
         self.assertEqual(self.esp(), before)
         self.assertFalse(self.marker.exists())
@@ -1163,6 +1163,8 @@ class Stage1PathTests(unittest.TestCase):
         self.assertFalse(attempts.exists() and list(attempts.iterdir()))
         self.assertIn(message, err)
         self.assertIn('not touching the boot chain', err)
+        if expect_unrecorded_note:
+            self.assertIn("new kernel will boot with the held image's trees", err)
         self.assertNotIn('Stage 2 verified', out)
         self.assertIn('Stage 2 left unchanged', out)
         return out, err
@@ -1176,7 +1178,7 @@ class Stage1PathTests(unittest.TestCase):
         before = self.esp()
         _, err = self.assert_kept(before, 'Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin')
         self.assertEqual(self.lab.read_bytes(), b'LAB-STAGE2##aura_ver##1.0.0b13-gc0a50c00\0')
-        # The kernel is still installed: its DTBs and /boot/dtb follow it as for a candidate not rearmed.
+        # The kernel is still installed: its DTBs and /boot/dtb follow it when no record shows a mismatch.
         self.assertEqual(os.readlink(self.link), 'dtb-7.3')
 
     def test_stage1_loading_the_target_arms_the_trial(self):
@@ -1306,16 +1308,65 @@ class Stage1PathTests(unittest.TestCase):
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b12-gea20cedb\0')
         self.assert_kept(self.esp(), 'aura 1.0.0b12-gea20cedb is older than the running Stage 2 1.0.0b13-gc0a50c00')
 
+    def test_hold_refuses_when_new_kernel_requires_higher_dt_abi_than_recorded_live_image(self):
+        # Live Stage 2 was committed at DT ABI generation 1; new kernel requires generation 2.
+        self.setup()
+        self.loaded(self.target.read_bytes())
+        self.hook()
+        live = self.target.with_name('boot.bin.next').read_bytes()
+        self.trial_boot()
+        self.loaded(live)
+        self.sane()
+        self.commit()
+        # Running Stage 2 is newer than the packaged aura (downgrade hold), and kernel 7.4 bumps dtb-abi to 2.
+        self.running('1.0.0b14')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b12-gea20cedb\0')
+        self.kernel('7.4', cells=2, generation=2)
+        # Drop the older generation-1 kernel so plan() accepts generation 2.
+        shutil.rmtree(self.root / 'usr/lib/modules/7.3')
+        self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+        before = self.esp()
+        before_link = os.readlink(self.link)
+        with self.assertRaisesRegex(bootchain.Refused, 'requires DT ABI generation 2 while the live Stage 2 carries generation 1'):
+            self.hook()
+        self.assertEqual(self.esp(), before)
+        self.assertEqual(os.readlink(self.link), before_link)
+
+    def test_hold_allows_same_dt_abi_for_recorded_live_image(self):
+        self.setup()
+        self.loaded(self.target.read_bytes())
+        self.hook()
+        live = self.target.with_name('boot.bin.next').read_bytes()
+        self.trial_boot()
+        self.loaded(live)
+        self.sane()
+        self.commit()
+        self.running('1.0.0b14')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b12-gea20cedb\0')
+        self.kernel('7.4', cells=2, generation=1)
+        self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+        before = self.esp()
+        out, err = self.hook()
+        self.assertEqual(self.esp(), before)
+        self.assertIn('not touching the boot chain', err)
+        self.assertNotIn("held image's trees", err)
+        self.assertIn('Stage 2 left unchanged', out)
+        self.assertEqual(os.readlink(self.link), 'dtb-7.4')
+
     def test_a_forced_downgrade_is_armed_but_still_only_where_stage1_loads(self):
         self.setup()
         self.running('1.0.0b13-gc0a50c00')
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b12-gea20cedb\0')
         self.loaded(b'not on the ESP')
-        _, err = self.hook(AURORA_STAGE2_ALLOW_DOWNGRADE='1')
+        _, err = self.hook(allow_downgrade=True)
         self.assertFalse(self.marker.exists())
         self.assertIn('matches no file on this ESP', err)
         self.loaded(self.target.read_bytes())
-        self.hook(AURORA_STAGE2_ALLOW_DOWNGRADE='1')
+        # An environment variable cannot bypass the check; only explicit --allow-downgrade does.
+        _, err = self.hook(AURORA_STAGE2_ALLOW_DOWNGRADE='1')
+        self.assertFalse(self.marker.exists())
+        self.assertIn('--allow-downgrade', err)
+        self.hook(allow_downgrade=True)
         self.assertTrue(self.marker.read_bytes().startswith(b'armed\n'))
 
     def test_order_unknown_or_newer_is_not_a_downgrade(self):
@@ -1375,6 +1426,61 @@ class Stage1PathTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.target.with_name('boot.bin.next').exists())
         self.assertIn('withdrawn before it was booted', out)
+
+    def test_an_armed_downgrade_is_withdrawn_and_replaced_by_an_upgrade(self):
+        self.setup()
+        self.loaded(self.target.read_bytes())
+        self.running('1.0.0b12')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b12-gea20cedb\0')
+        self.hook()
+        stale = self.target.with_name('boot.bin.next').read_bytes()
+        self.assertIn(b'1.0.0b12-gea20cedb', stale)
+        self.assertTrue(self.attempt(stale).exists())
+        # Running Stage 2 advances to 1.0.0b13, and a newer 1.0.0b14 package arrives.
+        self.running('1.0.0b13')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA##aura_ver##1.0.0b14-g11111111\0')
+        out, _ = self.hook()
+        self.assertIn('withdrawn before it was booted', out)
+        self.assertIn('Stage 2 trial armed for kernel 7.3', out)
+        self.assertFalse(self.attempt(stale).exists())
+        armed = self.target.with_name('boot.bin.next').read_bytes()
+        self.assertIn(b'1.0.0b14-g11111111', armed)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_unloaded_slot_with_matching_bytes_still_checks_stage1_and_dt_abi(self):
+        self.setup()
+        # Stage 1 loads aura/stage2.bin (recorded at DT ABI generation 1), not m1n1/boot.bin.
+        live_image = b'AURA##aura_ver##1.0.0b13-gc0a50c00\0LIVE-STAGE2'
+        self.put('/esp/aura/stage2.bin', live_image)
+        self.loaded(live_image)
+        live_digest = hashlib.sha256(live_image).hexdigest()
+        self.put(f'/var/lib/aurora-stage2/attempts/{live_digest}',
+                 json.dumps({'kernel': '7.3', 'path': 'aura/stage2.bin', 'sha256': live_digest,
+                             'generation': 1, 'result': 'committed'}).encode())
+        # Pre-seed m1n1/boot.bin with exact bytes for kernel 7.4 (generation 2).
+        self.kernel('7.4', cells=2, generation=2)
+        shutil.rmtree(self.root / 'usr/lib/modules/7.3')
+        self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+        payload_74 = bootchain.Update(self.root, self.env).plan()[3]
+        self.target.write_bytes(payload_74)
+        before_link = os.readlink(self.link)
+        with self.assertRaisesRegex(bootchain.Refused, 'requires DT ABI generation 2 while the live Stage 2 carries generation 1'):
+            self.hook()
+        self.assertEqual(os.readlink(self.link), before_link)
+        # Same check applies when Stage 1 does not support aura-try (direct replacement path).
+        self.stage1('1.0.0b3')
+        with self.assertRaisesRegex(bootchain.Refused, 'requires DT ABI generation 2 while the live Stage 2 carries generation 1'):
+            self.hook()
+        self.assertEqual(os.readlink(self.link), before_link)
+        # When generation matches, report held/unchanged rather than verified.
+        self.stage1('1.0.0b13-g3d517e63')
+        self.kernel('7.4', cells=2, generation=1)
+        payload_74_g1 = bootchain.Update(self.root, self.env).plan()[3]
+        self.target.write_bytes(payload_74_g1)
+        out, err = self.hook()
+        self.assertIn('Stage 1 loads aura/stage2.bin, not m1n1/boot.bin', err)
+        self.assertIn('Stage 2 left unchanged', out)
+        self.assertNotIn('Stage 2 verified', out)
 
     def test_a_foreign_marker_is_never_touched(self):
         self.setup()

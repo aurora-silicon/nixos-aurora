@@ -547,6 +547,27 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.payload)
 
 
+    def test_a_downgrade_flag_file_allows_one_run(self):
+        # nixos-rebuild drops the environment, so the override is a file install consumes.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b13\0')
+        self.payload = self.stage2(image(dtb('j413', cells=5), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        flag = self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertFalse(flag.exists())
+
+    def test_a_held_downgrade_skips_the_dt_abi_check(self):
+        # The ESP is left as it is, so an older listed generation keeps its trees.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b13\0')
+        self.payload = self.stage2(image(dtb('j413', cells=5), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        self.generation(2, 'kernel-7.1', abi=0)
+        self.update().check()
+        with patch('sys.stderr'):
+            self.install()
+        self.unchanged()
+
 class ProvenanceTests(unittest.TestCase):
     def test_bootchain_is_fedora_auroras_unchanged(self):
         provenance = json.loads((HERE / 'provenance.json').read_text())
