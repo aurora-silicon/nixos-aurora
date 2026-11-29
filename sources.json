@@ -33,7 +33,45 @@
     "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/36623c0a4a5a3e2a94fedd5f0874258d8126648d",
     "archive_root": "mesa-36623c0a4a5a3e2a94fedd5f0874258d8126648d",
     "sha256": "7906acc54411e0c61b6c4a5539d555cc0831b95603c80d37311a2bcd49313336",
-    "nix_hash": "sha256-eQasxUQR4MYbbEpVOdVVzAgxuVYDyA03MRorzUkxMzY="
+    "nix_hash": "sha256-eQasxUQR4MYbbEpVOdVVzAgxuVYDyA03MRorzUkxMzY=",
+    "extra_sources": {
+      "syn": {
+        "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
+        "archive_file": "syn-2.0.87.tar.gz",
+        "sha256": "25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d",
+        "nix_hash": "sha256-JapM40bQOm3NaN2LQBC8t05U5iyQxXPzlMRurpmroy0="
+      },
+      "quote": {
+        "source_url": "https://static.crates.io/crates/quote/1.0.35/download",
+        "archive_file": "quote-1.0.35.tar.gz",
+        "sha256": "291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef",
+        "nix_hash": "sha256-KR7Jq179k0qvUDpkZsXVJRU10QjudHRyw5d8xazIaO8="
+      },
+      "proc-macro2": {
+        "source_url": "https://static.crates.io/crates/proc-macro2/1.0.86/download",
+        "archive_file": "proc-macro2-1.0.86.tar.gz",
+        "sha256": "5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77",
+        "nix_hash": "sha256-XnGejfZl3w0cj7/SOAFXRHNhUdREXsCDa45iiq4QO3c="
+      },
+      "unicode-ident": {
+        "source_url": "https://static.crates.io/crates/unicode-ident/1.0.12/download",
+        "archive_file": "unicode-ident-1.0.12.tar.gz",
+        "sha256": "3354b9ac3fae1ff6755cb6db53683adb661634f67557942dea4facebec0fee4b",
+        "nix_hash": "sha256-M1S5rD+uH/Z1XLbbU2g622YWNPZ1V5Qt6k+s6+wP7ks="
+      },
+      "paste": {
+        "source_url": "https://static.crates.io/crates/paste/1.0.14/download",
+        "archive_file": "paste-1.0.14.tar.gz",
+        "sha256": "de3145af08024dea9fa9914f381a17b8fc6034dfb00f3a84013f7ff43f29ed4c",
+        "nix_hash": "sha256-3jFFrwgCTeqfqZFPOBoXuPxgNN+wDzqEAT9/9D8p7Uw="
+      },
+      "rustc-hash": {
+        "source_url": "https://static.crates.io/crates/rustc-hash/2.1.1/download",
+        "archive_file": "rustc-hash-2.1.1.tar.gz",
+        "sha256": "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d",
+        "nix_hash": "sha256-NXcD1BNltLJ8WQ4+2R6rsbZj8HxMCECV5gy+1DYt/w0="
+      }
+    }
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
