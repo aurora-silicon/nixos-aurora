@@ -544,14 +544,15 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora18";
+    version = "${pins.aurora-audio.version}-aurora19";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
     patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
-      test -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test -s "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # MCA speaker PCMs wake on period interrupts: a chrony slew no longer
       # re-prepares the timer-scheduled sink (aurora-audio 4.1-14 on Fedora/ALARM).
       install -Dm644 ${stableFile ./patches/99-aurora-speaker-irq.conf} "$out/share/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf"
@@ -573,8 +574,9 @@ in {
         test -s "$out/share/asahi-audio/$board/mic.json"
       done
     '';
-    # asahi-audio#24: the built-in card stays on HiFi with nothing in the jack.
-    passthru = (old.passthru or { }) // { keepsBuiltinProfile = true; };
+    # aurora-audio >= 4.1-18 removes the legacy speaker graphs for speakerguardd v2;
+    # asahi-audio#36 drops asahi-keep-profile.lua and #44 adds asahi-jack-switch.lua.
+    passthru = (old.passthru or { }) // { noSpeakerGraphs = true; };
   });
   # A VRR-capable output defaults to variable refresh rate: the variable
   # variant of the preferred mode becomes the preferred one, which new monitor

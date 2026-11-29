@@ -84,21 +84,21 @@
   },
   "alsa-ucm-conf-aurora": {
     "repository": "https://github.com/aurora-silicon/alsa-ucm-conf-asahi",
-    "commit": "4d1cf44b641a633cc2da471add68a06489912ea1",
+    "commit": "caa52d5fd3d29d0c4c52d57c80cfa7f0ddd69a50",
     "version": "10",
-    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/4d1cf44b641a633cc2da471add68a06489912ea1",
-    "archive_root": "alsa-ucm-conf-asahi-4d1cf44b641a633cc2da471add68a06489912ea1",
-    "sha256": "e70afc41b38809b33bd38c562ec2ea1733e1b265adde13aeb7222196edb8ff60",
-    "nix_hash": "sha256-5wr8QbOICbM704xWLsLqFzPhsmWt3hOutyIhlu24/2A="
+    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/caa52d5fd3d29d0c4c52d57c80cfa7f0ddd69a50",
+    "archive_root": "alsa-ucm-conf-asahi-caa52d5fd3d29d0c4c52d57c80cfa7f0ddd69a50",
+    "sha256": "edb570574ee5c09565e992c54db3b362a82fd1b7e45c8eea8bbb3287442ac745",
+    "nix_hash": "sha256-7bVwV07lwJVl6ZLFTbOzYqgv0bfkXI7qi7syh0Qqx0U="
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "a8c68c27c448ff39c915b46b8d33c53f2c56b705",
+    "commit": "ca824f8db4d5a79a8221c054649f52a5b37af94d",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/a8c68c27c448ff39c915b46b8d33c53f2c56b705",
-    "archive_root": "asahi-audio-a8c68c27c448ff39c915b46b8d33c53f2c56b705",
-    "sha256": "d054fa799500ec845b8dbb7cc18d653d836cda9dd3780da76f71a4aa1bb71a96",
-    "nix_hash": "sha256-0FT6eZUA7IRbjbt8wY1lPYNs2p3TeA2nb3Gkqhu3GpY="
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/ca824f8db4d5a79a8221c054649f52a5b37af94d",
+    "archive_root": "asahi-audio-ca824f8db4d5a79a8221c054649f52a5b37af94d",
+    "sha256": "16643ca24c5b9ae3553b79ee84b0204ec0a5d25897c422a5a8195c23e7388cda",
+    "nix_hash": "sha256-FmQ8okxbmuNVO3nuhLAgTsCl0liXxCKlqBlcI+c4jNo="
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
@@ -424,11 +424,11 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "b2383137c7f6049ca3652722a2346dd928d54c45",
+    "commit": "7c4e4d2875019266bd206706d236f847b0989158",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/b2383137c7f6049ca3652722a2346dd928d54c45",
-    "archive_root": "aurora-installer-b2383137c7f6049ca3652722a2346dd928d54c45",
-    "sha256": "0423c2e3a16fb075042f63b769eae8070a773652f34619cef1a2755336d9991b",
-    "nix_hash": "sha256-BCPC46FvsHUEL2O3aeroBwp3NlLzRhnO8aJ1UzbZmRs="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/7c4e4d2875019266bd206706d236f847b0989158",
+    "archive_root": "aurora-installer-7c4e4d2875019266bd206706d236f847b0989158",
+    "sha256": "a713b5892a42bb5e5854aae7be90af1aaec3ade3e9921f4dc6cac9ee3fd02715",
+    "nix_hash": "sha256-pxO1iSpCu15YVKrnvpCvGq7DrePpkh9NxsrJ7j/QJxU="
   }
 }
