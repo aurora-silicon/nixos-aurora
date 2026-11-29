@@ -305,12 +305,12 @@
   },
   "aurora-touchid-rearm": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "d0355b1d4aabbda605da5def13af1097310f6d45",
+    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
     "version": "1",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/d0355b1d4aabbda605da5def13af1097310f6d45",
-    "archive_root": "aurora-sep-userspace-d0355b1d4aabbda605da5def13af1097310f6d45",
-    "sha256": "1a7fdde12ea6411af56b105bf32bc9852516ca143ec71eaa259779b798a993e1",
-    "nix_hash": "sha256-Gn/d4S6mQRr1axBb8yvJhSUWyhQ+xx6qJZd5t5ipk+E="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
+    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
+    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
+    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
   },
   "aurora-fido": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
