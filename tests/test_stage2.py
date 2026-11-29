@@ -416,9 +416,21 @@ class InstallStage2Tests(unittest.TestCase):
                 self.assertFalse(self.ctxr.exists())
 
     def test_invalid_explicit_boot_file_changes_nothing(self):
-        for options in (('--boot-file', '../elsewhere'), ('--boot-file',), ('--other',)):
+        record = self.stubs / 'record'
+        self.stub('aurora-stage2', f'echo "$@" >> {record}\n')
+        refusals = {('--boot-file', '../elsewhere'): "invalid Stage 2 boot filename: '../elsewhere'",
+                    ('--boot-file', ''): "invalid Stage 2 boot filename: ''",
+                    # It takes the next word, here STAGE2_DIR.
+                    ('--boot-file',): "invalid Stage 2 boot filename: '",
+                    ('--other',): 'unknown option --other'}
+        for options, message in refusals.items():
             with self.subTest(options=options):
-                self.assert_untouched(self.run_install(options=options))
+                result = self.run_install(options=options)
+                self.assert_untouched(result)
+                # Refused while parsing, before the ESP checks or the helper.
+                self.assertTrue(result.stderr.startswith(f'aurora-install-stage2: {message}'), result.stderr)
+                self.assertEqual(result.stderr.count('\n'), 1, result.stderr)
+        self.assertFalse(record.exists())
 
     def test_an_inherited_boot_file_variable_is_ignored(self):
         with patch.dict(os.environ, {'AURORA_STAGE2_BOOT_FILE': 'boot-ctxr.bin'}):

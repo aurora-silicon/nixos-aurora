@@ -37,11 +37,13 @@ refuse() {
 }
 
 boot_file=''
+boot_file_given=0
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --boot-file)
       [[ $# -ge 2 ]] || refuse '--boot-file needs a filename'
       boot_file=$2
+      boot_file_given=1
       shift 2
       ;;
     --)
@@ -51,10 +53,13 @@ while [[ ${1:-} == --* ]]; do
     *) refuse "unknown option $1" ;;
   esac
 done
-case $boot_file in
-  ''|boot.bin|boot-ctxr.bin) ;;
-  *) refuse "invalid Stage 2 boot filename: $boot_file" ;;
-esac
+# Given at all, it must name one of the two files; empty is not the default.
+if ((boot_file_given)); then
+  case $boot_file in
+    boot.bin|boot-ctxr.bin) ;;
+    *) refuse "invalid Stage 2 boot filename: '$boot_file'" ;;
+  esac
+fi
 
 source_dir=${1:-}
 esp=${2:-}
