@@ -21,7 +21,10 @@ only what differs on NixOS:
   trials name the signed bytes.
 
 Attempts per candidate image and staging on a trial boot after its commit
-come from bootchain.py itself (fedora-aurora#207).
+come from bootchain.py itself (fedora-aurora#207), as do the checks that a
+Stage 2 goes only to the file this boot's Stage 1 loads and never takes the
+running Stage 2 back to an older aura (fedora-aurora#452). install applies
+them to the direct replacement too.
 
   nixos_stage2.py install|check|commit|guard
 
@@ -67,10 +70,29 @@ class Entry:
     number: int = None
 
 
+ALLOW_DOWNGRADE_FLAG = '/var/lib/aurora-stage2/allow-downgrade'
+
+
 class NixosUpdate(bootchain.Update):
-    def __init__(self, root=Path('/'), env=None):
-        super().__init__(root, env)
+    def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
+        super().__init__(root, env, allow_downgrade)
         self._generations = None
+        # nixos-rebuild runs the bootloader install under systemd-run, which drops
+        # the caller's environment, so a one-run downgrade is a flag file that
+        # install consumes: `sudo touch /var/lib/aurora-stage2/allow-downgrade`.
+        self.downgrade_flag = self.path(ALLOW_DOWNGRADE_FLAG)
+        if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1' or self.downgrade_flag.is_file():
+            self.allow_downgrade = True
+
+    def downgrade_hold(self, payload):
+        reason = super().downgrade_hold(payload)
+        return reason and reason.replace(
+            "run 'sudo update-aura --allow-downgrade' once to allow it",
+            f"run 'sudo touch {ALLOW_DOWNGRADE_FLAG}' and rebuild once to allow it")
+
+    def consume_downgrade_flag(self):
+        if self.downgrade_flag.is_file():
+            self.downgrade_flag.unlink()
 
     # Generations GRUB lists, the way install-grub.pl walks them.
 
@@ -189,7 +211,8 @@ class NixosUpdate(bootchain.Update):
         return False
 
     def stage_trial(self, selected, payload):
-        if self.withdraw(selected):
+        # bootchain.py withdraws an armed candidate that fails its Stage 1 or downgrade check.
+        if self.withdraw(selected) and self.stage2_hold(self.target(), payload) is None:
             print(f'Stage 2 trial {selected} is already armed')
             return
         super().stage_trial(selected, payload)
@@ -241,6 +264,8 @@ class NixosUpdate(bootchain.Update):
                 return
         except OSError:
             pass
+        if target.is_file() and self.stage2_hold(target, payload):
+            return  # install leaves the ESP Stage 2 as it is, so no generation loses its trees.
         self.check_generations()
 
     def install(self):
@@ -260,11 +285,21 @@ class NixosUpdate(bootchain.Update):
             # Back to the live image: a newer candidate must not boot instead.
             self.withdraw(digest)
             return
+        if previous is not None and (hold := self.stage2_hold(target, payload)):
+            # The ESP stays as it is, so the DT ABI check of the listed generations
+            # does not apply; keep() still refuses a kernel the held image can't boot.
+            self.selected_generation = self.stage2_generation()
+            if self.supports_trial():
+                self.stage_trial(digest, payload)  # Withdraws a stale armed candidate, then keeps.
+            else:
+                self.keep(digest, target, hold)
+            return
         self.check_generations()
         if previous is not None and self.supports_trial():
             self.stage_trial(digest, payload)
         else:
             self.replace(target, previous, payload)
+        self.consume_downgrade_flag()
 
 
 def main(argv=None):
