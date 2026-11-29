@@ -202,12 +202,12 @@
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
-    "commit": "6a29bb1fb301209a5ed8e56d25b1756ccbfefa35",
+    "commit": "619dc6a05ac7f82542969e8690142f7f8e7f274b",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/6a29bb1fb301209a5ed8e56d25b1756ccbfefa35",
-    "archive_root": "kbd-light-6a29bb1fb301209a5ed8e56d25b1756ccbfefa35",
-    "sha256": "a08a032373ca2c47bde63a639556b973a94dd75ed14b986f29f1887680563401",
-    "nix_hash": "sha256-oIoDI3PKLEe95jpjlVa5c6lN117RS5hvKfGIdoBWNAE="
+    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/619dc6a05ac7f82542969e8690142f7f8e7f274b",
+    "archive_root": "kbd-light-619dc6a05ac7f82542969e8690142f7f8e7f274b",
+    "sha256": "8bfa327121f81667cc2787429d5aaa89e469c79e3dc885b82d9213fe1d402a6f",
+    "nix_hash": "sha256-i/oycSH4FmfMJ4dCnVqqieRpx549yIW4LZIT/h1AKm8="
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",
@@ -251,13 +251,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "4f0c04b785fa9d07f1c085474ee4c9f0f2f23ded",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/4f0c04b785fa9d07f1c085474ee4c9f0f2f23ded",
-    "archive_root": "fex-4f0c04b785fa9d07f1c085474ee4c9f0f2f23ded",
-    "sha256": "fe2170c698afca6816665d9383118bfc2151c47f635a6634bf19089975aa895a",
+    "commit": "d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
+    "archive_root": "fex-d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
+    "sha256": "b581392ca46a5a5e38b795e060bf0fa33692e3e5835774e572d2b5b51d15aa7a",
     "version": "2610",
-    "nix_hash": "sha256-/iFwxpivymgWZl2TgxGL/CFRxH9jWmY0vxkImXWqiVo=",
-    "submodules_commit": "4f0c04b785fa9d07f1c085474ee4c9f0f2f23ded",
+    "nix_hash": "sha256-tYE5LKRqWl44t5XgYL8PozaS4+WDV3TlctK1tR0Vqno=",
+    "submodules_commit": "d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",
