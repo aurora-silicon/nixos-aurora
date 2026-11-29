@@ -79,6 +79,7 @@ NEEDS = {
     'fido': ['aurora-fido'],
     'sep-sk': ['aurora-sep-sk'],
     'sep-luks': ['aurora-sep-luks'],
+    'sep-host-state': ['aurora-sep-host-state'],
     'omdrop-awdl': ['omdrop-awdl', 'omdrop-awdl/omdrop-plugin'],
     'xart': ['aurora-xart'],
 }
@@ -97,7 +98,7 @@ def archives():
         result[key] = (name, ([f'{mirror}/{mirror_name}'] if mirror and pin.get('redistribute_source', True) else []) + [pin['source_url']], pin['sha256'])
     for key, record in pins.items():
         for dependency, pin in record.get('extra_sources', {}).items():
-            name = f'{dependency}-{pin["commit"]}.tar.gz'
+            name = pin["archive_file"] if "archive_file" in pin else f'{dependency}-{pin["commit"]}.tar.gz'
             result[f'{key}/{dependency}'] = (name, [pin['source_url']], pin['sha256'])
     bindgen = json.loads((ROOT / 'bindgen/sources.json').read_text())
     name = f'rust-bindgen-{bindgen["version"]}.tar.gz'

@@ -62,6 +62,13 @@ in {
       destination = "/lib/udev/hwdb.d/60-aurora-dmi-vendor.hwdb";
       text = builtins.readFile ./60-aurora-dmi-vendor.hwdb;
     })
+    # Name Apple Silicon platform GPUs for switcheroo-control instead of
+    # falling back to "Unknown Graphics Controller".
+    (pkgs.writeTextFile {
+      name = "aurora-gpu-switcheroo-hwdb";
+      destination = "/lib/udev/hwdb.d/60-aurora-gpu-switcheroo.hwdb";
+      text = builtins.readFile ./60-aurora-gpu-switcheroo.hwdb;
+    })
     # The GPU card only renders (the display is the apple-drm card): tag it
     # mutter-device-ignore so mutter stops failing to open it at every login.
     (pkgs.writeTextFile {

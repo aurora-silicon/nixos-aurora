@@ -239,6 +239,9 @@ in {
       ./sep/0010-let-a-front-end-ask-whether-the-reader-needs-the-password.patch
       # From alarm-aurora (aurora-silicon/alarm-aurora#254).
       ./sep/0011-run-a-close-requested-during-suspend-after-resume.patch
+      # Full storage as FP_DEVICE_ERROR_DATA_FULL. Only safe with fprintd's
+      # apple-sep no-collection guard (0005 below); modules/sep.nix asserts it.
+      ./sep/0012-aurora-report-fingerprint-storage-full.patch
     ];
     postPatch = (old.postPatch or "") + ''
       install -Dm644 ${stableFile ./sep/apple-sep.h} aurora-uapi/linux/apple-sep.h
@@ -258,10 +261,15 @@ in {
       ./sep/0003-say-why-the-reader-needs-the-password.patch
       # Looks up fp_device_get_password_required() from libfprint 0010 at run time.
       ./sep/0004-dont-ask-for-a-finger-the-reader-will-not-take.patch
+      # DATA_FULL from apple-sep reports enroll-data-full instead of deleting
+      # a SEP print fprintd does not know (it may belong to another OS).
+      ./sep/0005-aurora-report-data-full-without-garbage-collection.patch
     ];
     postPatch = (old.postPatch or "") + ''
       ${final.python3.interpreter} ${stableFile ./sep/test_account_gate.py} src/device.c
+      ${final.python3.interpreter} ${stableFile ./sep/test_enroll_capacity.py} src/device.c --enroll-utils utils/enroll.c
     '';
+    passthru = (old.passthru or { }) // { auroraNoEnrollGc = 1; };
   });
   # Re-arms Touch ID with the password after a lockout: the PAM module that
   # modules/sep.nix puts after pam_unix, and the root service it asks.
@@ -286,6 +294,47 @@ in {
       description = "Re-arm Touch ID with the password after a lockout";
       homepage = "https://github.com/aurora-silicon/aurora-sep-userspace";
       license = final.lib.licenses.gpl2Only;
+      platforms = final.lib.platforms.linux;
+    };
+  };
+  # Recovers /var/lib/aurora-sep-host-state.bin after a power cut left a
+  # prefix of it: the helper, its unit and its preset ship in the shared SEP
+  # userspace (host-state/, aurora-silicon/aurora-sep-userspace#36) so Fedora
+  # and Arch run the same recovery. modules/sep.nix only orders the unit
+  # before the loader.
+  aurora-sep-host-state = final.stdenvNoCC.mkDerivation {
+    pname = "aurora-sep-host-state";
+    version = pins.aurora-sep-host-state.version;
+    src = source "aurora-sep-host-state";
+    sourceRoot = "${pins.aurora-sep-host-state.archive_root}/host-state";
+    nativeCheckInputs = [ final.python3 ];
+    makeFlags = [
+      "LIBEXECDIR=${placeholder "out"}/libexec"
+      "UNITDIR=${placeholder "out"}/lib/systemd/system"
+      "PRESETDIR=${placeholder "out"}/lib/systemd/system-preset"
+      "DOCDIR=${placeholder "out"}/share/doc/aurora-sep-host-state"
+    ];
+    doCheck = true;
+    checkTarget = "check";
+    postInstall = ''
+      # The shebang names the distribution python, which NixOS does not have
+      # under /usr; point it at the store interpreter, as the fido package
+      # does for its python daemons.
+      substituteInPlace $out/libexec/aurora-sep-host-state-repair \
+        --replace-fail "#!/usr/bin/python3 -I" "#!${final.python3.interpreter} -I"
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      AURORA_SEP_HOST_STATE="$TMPDIR/no-store.bin" AURORA_SEP_QUARANTINE="$TMPDIR/no-quarantine" \
+        $out/libexec/aurora-sep-host-state-repair
+      runHook postInstallCheck
+    '';
+    passthru.commit = pins.aurora-sep-host-state.commit;
+    meta = {
+      description = "Recover a truncated SEP host-state store after a power cut";
+      homepage = "https://github.com/aurora-silicon/aurora-sep-userspace";
+      license = final.lib.licenses.mit;
       platforms = final.lib.platforms.linux;
     };
   };
@@ -442,6 +491,10 @@ in {
     inherit (prev) mesa;
     src = source "mesa-aurora";
     inherit (pins.mesa-aurora) version commit;
+    nvkCrates = final.lib.mapAttrsToList (_: c: {
+      name = c.archive_file;
+      src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
+    }) (pins.mesa-aurora.extra_sources or { });
   }).overrideAttrs (old: {
     # Preserve the conventional interface without retaining LLVM in GL's closure.
     passthru = old.passthru // { opencl = final.aurora-rusticl; };
@@ -493,14 +546,15 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora18";
+    version = "${pins.aurora-audio.version}-aurora19";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
     patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
-      test -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test -s "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # MCA speaker PCMs wake on period interrupts: a chrony slew no longer
       # re-prepares the timer-scheduled sink (aurora-audio 4.1-14 on Fedora/ALARM).
       install -Dm644 ${stableFile ./patches/99-aurora-speaker-irq.conf} "$out/share/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf"
@@ -522,8 +576,9 @@ in {
         test -s "$out/share/asahi-audio/$board/mic.json"
       done
     '';
-    # asahi-audio#24: the built-in card stays on HiFi with nothing in the jack.
-    passthru = (old.passthru or { }) // { keepsBuiltinProfile = true; };
+    # aurora-audio >= 4.1-18 removes the legacy speaker graphs for speakerguardd v2;
+    # asahi-audio#36 drops asahi-keep-profile.lua and #44 adds asahi-jack-switch.lua.
+    passthru = (old.passthru or { }) // { noSpeakerGraphs = true; };
   });
   # A VRR-capable output defaults to variable refresh rate: the variable
   # variant of the preferred mode becomes the preferred one, which new monitor
@@ -546,6 +601,7 @@ in {
       ./patches/mutter-builtin-desktop-vrr.patch
       ./patches/mutter-power-save-onscreens-dispose.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
+      ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M

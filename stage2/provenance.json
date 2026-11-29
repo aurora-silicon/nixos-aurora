@@ -1,15 +1,15 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "08319234e5111150115b12ba58a6f098a7281d2b",
-  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/324",
-  "source_directory": "packages/update-m1n1",
+  "commit": "c43c164f196cf8669e2aced53b70660f82cd49fa",
+  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/520",
+  "source_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "f5eaff3c4da43244d1a0dc2f0d1fcab72fd236e81f8a601a1b487c9ac0b64cf9",
-    "test_bootchain.py": "f9ebf439d0b407bd3c93f0932dacac102c176ef6c19da0f3286d641216a7b758"
+    "bootchain.py": "17648c3a101eb05609bd6bb00606945fc77eb91b02387097a5b7ee3380d6ffaf",
+    "test_bootchain.py": "08ce05b5fb96531631d0631128088d9a76da92b562c285b7c3a8c37b38b9061e"
   },
   "dtb_abi": {
     "source": "packages/kernel-aurora/dtb-abi",
     "copy": "kernel/dtb-abi"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. nixos_stage2.py subclasses bootchain.Update for NixOS: the Stage 2 is the one built and checked with the system (modules/installed.nix) instead of one composed from /boot; the kernels that must keep booting are those of the configurations GRUB lists (profile generations up to boot.loader.grub.configurationLimit, named profiles and specialisations), each declaring its kernel's DT ABI generation in aurora-dtb-abi, with an undeclared configuration taking the generation of a listed one with the same kernel store path, else 0; the guard applies only when the ESP Stage 2 would change; receipts name the candidate SHA-256 in their kernel field; and an armed candidate that never booted is withdrawn when a later bootloader install selects other bytes (including the live image after a rollback). Attempts per candidate SHA-256 and staging on a trial boot after its commit are bootchain.py's own behaviour since fedora-aurora#207. Before anything is compared or written, install (and the pre-switch check) pass the built image through bootchain.py's sign(), so receipts and trials name the signed bytes."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. nixos_stage2.py subclasses bootchain.Update for NixOS: the Stage 2 is the one built and checked with the system (modules/installed.nix) instead of one composed from /boot; the kernels that must keep booting are those of the configurations GRUB lists (profile generations up to boot.loader.grub.configurationLimit, named profiles and specialisations), each declaring its kernel's DT ABI generation in aurora-dtb-abi, with an undeclared configuration taking the generation of a listed one with the same kernel store path, else 0; the guard applies only when the ESP Stage 2 would change; receipts name the candidate SHA-256 in their kernel field; and an armed candidate that never booted is withdrawn when a later bootloader install selects other bytes (including the live image after a rollback). Attempts per candidate SHA-256 and staging on a trial boot after its commit are bootchain.py's own behaviour since fedora-aurora#207. So are the checks that a Stage 2 goes only to the file this boot's Stage 1 loads and never takes the running Stage 2 back to an older aura (fedora-aurora#452, re-synced from #520); install applies them to its direct replacement too, and an armed candidate that fails them is withdrawn even when the same bytes are installed again. Before anything is compared or written, install (and the pre-switch check) pass the built image through bootchain.py's sign(), so receipts and trials name the signed bytes."
 }
