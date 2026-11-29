@@ -259,31 +259,145 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(ctxr.with_name('boot-ctxr.bin.prev').read_bytes(), b'GOOD-CTXR')
 
-    def test_explicit_boot_bin_is_trialled_and_committed_on_macho(self):
+    # --boot-file: a checked destination for an enrolled Stage 1 that loads
+    # another m1n1/ file than the packaged one (nixos-aurora#282).
+
+    def explicit(self, name='boot.bin'):
+        return nixos_stage2.NixosUpdate(self.root, self.env, boot_file=name)
+
+    def macho(self):
         self.put('/stage2/monitor-free', b'')
         self.put('/proc/device-tree/compatible', b'apple,j614s\0apple,t6040\0')
-        ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'UNUSED-CTXR')
-        self.env['AURORA_STAGE2_BOOT_FILE'] = 'boot.bin'
+        return self.put('/esp/m1n1/boot-ctxr.bin', b'UNUSED-CTXR')
+
+    def test_explicit_boot_bin_is_trialled_and_committed_on_macho(self):
+        ctxr = self.macho()
         payload = self.stage2(image(dtb('j614s', 't6040')))
-        self.install()
+        self.explicit().install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        # The previous image stays live until the trial commits.
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.trial_boot('m1n1/boot.bin.next')
         self.sane()
-        self.commit()
+        self.explicit().commit()
         self.assertEqual(self.target.read_bytes(), payload)
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(ctxr.read_bytes(), b'UNUSED-CTXR')
+
+    def test_explicit_boot_file_fallback_keeps_the_previous_image(self):
+        ctxr = self.macho()
+        self.stage2(image(dtb('j614s', 't6040')))
+        self.explicit().install()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')  # Stage 1 fell back.
+        with patch('builtins.print'):
+            self.explicit().commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(ctxr.read_bytes(), b'UNUSED-CTXR')
 
     def test_check_compares_the_explicit_boot_file(self):
-        self.put('/stage2/monitor-free', b'')
-        self.put('/proc/device-tree/compatible', b'apple,j614s\0apple,t6040\0')
-        self.env['AURORA_STAGE2_BOOT_FILE'] = 'boot.bin'
+        self.macho()
         payload = image(dtb('j614s', 't6040'))
         self.put('/stage2/ctxr/boot-ctxr-j614s.bin', payload)
         self.target.write_bytes(payload)
         self.generation(2, 'kernel-old', abi=0)
         # No change to the file Stage 1 loads: the unused CTXR file must not
         # cause an ABI refusal before the boot menu is updated.
-        nixos_stage2.NixosUpdate(self.root, self.env).check()
+        self.explicit().check()
+
+    def test_explicit_boot_ctxr_without_a_ctxr_selection_is_refused(self):
+        # No monitor-free marker: this Mac's Stage 1 loads the combined boot.bin.
+        self.put('/proc/device-tree/compatible', b'apple,j614s\0apple,t6040\0')
+        self.put('/esp/m1n1/boot-ctxr.bin', b'UNUSED-CTXR')
+        before = self.esp()
+        for mode in ('install', 'check', 'commit'):
+            with self.subTest(mode), self.assertRaisesRegex(Refused, 'needs a CTXR selection'):
+                getattr(self.explicit('boot-ctxr.bin'), mode)()
+        self.assertEqual(self.esp(), before)
+
+    def test_explicit_boot_file_that_does_not_exist_is_refused(self):
+        self.macho()
+        self.stage2(image(dtb('j614s', 't6040')))
+        self.target.unlink()
+        before = self.esp()
+        with self.assertRaisesRegex(Refused, 'm1n1/boot.bin does not exist'):
+            self.explicit().install()
+        self.assertEqual(self.esp(), before)
+
+    def test_explicit_boot_file_needs_a_stage1_that_trials(self):
+        # A direct replacement would drop the previous image before any boot proved the new one.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        before = self.esp()
+        for mode in ('install', 'check'):
+            with self.subTest(mode), self.assertRaisesRegex(Refused, 'needs aura Stage 1 1.0.0b4 or later'):
+                getattr(self.explicit(), mode)()
+        self.assertEqual(self.esp(), before)
+
+    def test_explicit_boot_bin_with_a_b5_stage1_running_it_is_accepted(self):
+        self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b5\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b5\0')
+        self.target.write_bytes(b'AURA##aura_ver##1.0.0b5\0GOOD-STAGE2')
+        self.put('/stage2/aura.bin', b'AURA##aura_ver##1.0.0b10\0')
+        self.stage2(image(dtb('j614s', 't6040'), aura=b'AURA##aura_ver##1.0.0b10\0'))
+        self.explicit().install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_explicit_boot_bin_holding_another_aura_than_the_running_one_is_held(self):
+        ctxr = self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b5\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b5\0')
+        self.target.write_bytes(b'AURA##aura_ver##1.0.0b10\0OTHER')
+        self.stage2(image(dtb('j614s', 't6040'), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        before = self.esp()
+        with patch('sys.stderr') as stderr:
+            self.explicit().install()
+        self.assertEqual(self.esp(), before)
+        self.assertIn('Stage 2 1.0.0b5 booted, but m1n1/boot.bin holds aura 1.0.0b10',
+                      ''.join(call.args[0] for call in stderr.write.call_args_list))
+        self.assertEqual(ctxr.read_bytes(), b'UNUSED-CTXR')
+
+    def test_explicit_boot_file_stage1_did_not_load_is_held(self):
+        # With #352's check: the name must be the bytes /chosen/aurora,boot-security records.
+        ctxr = self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(ctxr.read_bytes())
+        self.stage2(image(dtb('j614s', 't6040')))
+        before = self.esp()
+        with patch('sys.stderr') as stderr:
+            self.explicit().install()
+        self.assertEqual(self.esp(), before)
+        self.assertIn('Stage 1 loads m1n1/boot-ctxr.bin, not m1n1/boot.bin',
+                      ''.join(call.args[0] for call in stderr.write.call_args_list))
+        self.loaded(self.target.read_bytes())
+        self.explicit().install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_an_inherited_boot_file_variable_is_ignored(self):
+        # The name comes only from --boot-file; the commit and guard units start clean.
+        ctxr = self.macho()
+        self.env['AURORA_STAGE2_BOOT_FILE'] = 'boot.bin'
+        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
+        self.stage2(image(dtb('j614s', 't6040')))
+        self.install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(ctxr.read_bytes(), b'UNUSED-CTXR')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.candidate.exists())
+
+    def test_main_takes_the_boot_file_as_an_argument(self):
+        env = {key: str(self.root / value.lstrip('/')) if value.startswith('/') else value
+               for key, value in self.env.items()}
+        env.update(AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        with patch.dict(os.environ, env, clear=True), patch('sys.stderr') as stderr:
+            with self.assertRaises(SystemExit):
+                nixos_stage2.main(['--boot-file', '../elsewhere', 'install'])
+            self.assertEqual(nixos_stage2.main(['--boot-file', 'boot-ctxr.bin', 'install']), 1)
+        written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn('aurora-stage2 install: --boot-file boot-ctxr.bin needs a CTXR selection', written)
+        self.unchanged()
+        with self.assertRaisesRegex(Refused, 'invalid Stage 2 boot filename'):
+            self.explicit('../elsewhere')
 
     # The newest bootloader install decides the trial.
 

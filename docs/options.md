@@ -966,6 +966,10 @@ ESP Stage 2 filename configured in the enrolled Stage 1, relative to
 m1n1/. Null uses the packaged layout. Existing Mach-O installations
 may still load boot.bin and must select it explicitly. This changes
 the update and trial target, not the board-specific image or Stage 1.
+It is a checked destination: the file must exist, "boot-ctxr.bin"
+needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+previous image stays live until the trial commits), and the boot must
+show that Stage 1 loaded this file; otherwise nothing is written.
 
 **Type:** null or one of "boot.bin", "boot-ctxr.bin"
 

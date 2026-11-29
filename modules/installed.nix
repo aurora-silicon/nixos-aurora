@@ -34,8 +34,11 @@ let
   # Stage 2 goes through its stage2 hook before it is compared or written.
   signer = config.system.build.auroraStage2Signer or null;
   signerEnv = lib.optionalString (signer != null) "AURORA_STAGE2_SIGNER=${signer} ";
-  bootFileEnv = lib.optionalString (cfg.bootFile != null)
-    "AURORA_STAGE2_BOOT_FILE=${lib.escapeShellArg cfg.bootFile}";
+  # aurora.stage2.bootFile reaches every entry point as a command-line
+  # argument, never through the environment, so an inherited variable cannot
+  # move an install, check, commit or guard to another file.
+  bootFileArg = lib.optionalString (cfg.bootFile != null)
+    "--boot-file ${lib.escapeShellArg cfg.bootFile} ";
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
   # The Apple Silicon module's combined Stage 2: the same bytes the image ships
   # in m1n1/boot.bin, so an unchanged system never rewrites the ESP.
@@ -61,8 +64,7 @@ let
     name = "aurora-install-stage2";
     runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.aurora-stage2 ];
     # writeShellApplication supplies the shebang and strict mode.
-    text = lib.optionalString (cfg.bootFile != null) "export ${bootFileEnv}\n"
-      + lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ../scripts/install-stage2.sh);
+    text = lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ../scripts/install-stage2.sh);
   };
   # The boot-time side of a trial: commit (the default) or guard.
   commit = pkgs.writeShellApplication {
@@ -83,8 +85,7 @@ let
       AURORA_MONITOR_FREE_MARKER=${aura}/share/aura/monitor-free
       AURORA_CONFIGURATION_LIMIT=${configurationLimit}
       export ESP_ROOT ESP_DEVICE ESP_FSTYPE TARGET AURORA_MONITOR_FREE_MARKER AURORA_CONFIGURATION_LIMIT
-      ${lib.optionalString (cfg.bootFile != null) "export ${bootFileEnv}"}
-      exec aurora-stage2 "$mode"
+      exec aurora-stage2 ${bootFileArg}"$mode"
     '';
   };
   update = pkgs.writeShellApplication {
@@ -117,6 +118,10 @@ in {
         m1n1/. Null uses the packaged layout. Existing Mach-O installations
         may still load boot.bin and must select it explicitly. This changes
         the update and trial target, not the board-specific image or Stage 1.
+        It is a checked destination: the file must exist, "boot-ctxr.bin"
+        needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+        previous image stays live until the trial commits), and the boot must
+        show that Stage 1 loaded this file; otherwise nothing is written.
       '';
     };
     enable = lib.mkOption {
@@ -178,7 +183,7 @@ in {
     # install-grub.sh passes the configuration it makes the default as $1.
     boot.loader.grub.extraInstallCommands = lib.mkIf cfg.enable ''
       ${signerEnv}AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
-        ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
+        ${installStage2}/bin/aurora-install-stage2 ${bootFileArg}${stage2} ${lib.escapeShellArg esp} "''${1:-}"
     '';
     # Refuse device trees a listed configuration cannot boot before GRUB's menu
     # changes; the install step checks again.
@@ -186,7 +191,7 @@ in {
       case "$2" in
         switch|boot)
           ${signerEnv}AURORA_STAGE2_DIR=${stage2} ESP_ROOT=${lib.escapeShellArg esp} AURORA_TOPLEVEL="$1" \
-            ${bootFileEnv} AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 check
+            AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 ${bootFileArg}check
           ;;
       esac
     '';
