@@ -197,6 +197,7 @@ in {
   gnome-settings-daemon = prev.gnome-settings-daemon.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-settings-daemon-ambient-white-point.patch)
+      (stableFile ./patches/gnome-settings-daemon-ambient-brightness-neutral.patch)
     ];
     nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ final.dbus ];
     doCheck = true;
@@ -238,6 +239,9 @@ in {
       ./sep/0010-let-a-front-end-ask-whether-the-reader-needs-the-password.patch
       # From alarm-aurora (aurora-silicon/alarm-aurora#254).
       ./sep/0011-run-a-close-requested-during-suspend-after-resume.patch
+      # Full storage as FP_DEVICE_ERROR_DATA_FULL. Only safe with fprintd's
+      # apple-sep no-collection guard (0005 below); modules/sep.nix asserts it.
+      ./sep/0012-aurora-report-fingerprint-storage-full.patch
     ];
     postPatch = (old.postPatch or "") + ''
       install -Dm644 ${stableFile ./sep/apple-sep.h} aurora-uapi/linux/apple-sep.h
@@ -257,10 +261,15 @@ in {
       ./sep/0003-say-why-the-reader-needs-the-password.patch
       # Looks up fp_device_get_password_required() from libfprint 0010 at run time.
       ./sep/0004-dont-ask-for-a-finger-the-reader-will-not-take.patch
+      # DATA_FULL from apple-sep reports enroll-data-full instead of deleting
+      # a SEP print fprintd does not know (it may belong to another OS).
+      ./sep/0005-aurora-report-data-full-without-garbage-collection.patch
     ];
     postPatch = (old.postPatch or "") + ''
       ${final.python3.interpreter} ${stableFile ./sep/test_account_gate.py} src/device.c
+      ${final.python3.interpreter} ${stableFile ./sep/test_enroll_capacity.py} src/device.c --enroll-utils utils/enroll.c
     '';
+    passthru = (old.passthru or { }) // { auroraNoEnrollGc = 1; };
   });
   # Re-arms Touch ID with the password after a lockout: the PAM module that
   # modules/sep.nix puts after pam_unix, and the root service it asks.
@@ -288,6 +297,47 @@ in {
       platforms = final.lib.platforms.linux;
     };
   };
+  # Recovers /var/lib/aurora-sep-host-state.bin after a power cut left a
+  # prefix of it: the helper, its unit and its preset ship in the shared SEP
+  # userspace (host-state/, aurora-silicon/aurora-sep-userspace#36) so Fedora
+  # and Arch run the same recovery. modules/sep.nix only orders the unit
+  # before the loader.
+  aurora-sep-host-state = final.stdenvNoCC.mkDerivation {
+    pname = "aurora-sep-host-state";
+    version = pins.aurora-sep-host-state.version;
+    src = source "aurora-sep-host-state";
+    sourceRoot = "${pins.aurora-sep-host-state.archive_root}/host-state";
+    nativeCheckInputs = [ final.python3 ];
+    makeFlags = [
+      "LIBEXECDIR=${placeholder "out"}/libexec"
+      "UNITDIR=${placeholder "out"}/lib/systemd/system"
+      "PRESETDIR=${placeholder "out"}/lib/systemd/system-preset"
+      "DOCDIR=${placeholder "out"}/share/doc/aurora-sep-host-state"
+    ];
+    doCheck = true;
+    checkTarget = "check";
+    postInstall = ''
+      # The shebang names the distribution python, which NixOS does not have
+      # under /usr; point it at the store interpreter, as the fido package
+      # does for its python daemons.
+      substituteInPlace $out/libexec/aurora-sep-host-state-repair \
+        --replace-fail "#!/usr/bin/python3 -I" "#!${final.python3.interpreter} -I"
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      AURORA_SEP_HOST_STATE="$TMPDIR/no-store.bin" AURORA_SEP_QUARANTINE="$TMPDIR/no-quarantine" \
+        $out/libexec/aurora-sep-host-state-repair
+      runHook postInstallCheck
+    '';
+    passthru.commit = pins.aurora-sep-host-state.commit;
+    meta = {
+      description = "Recover a truncated SEP host-state store after a power cut";
+      homepage = "https://github.com/aurora-silicon/aurora-sep-userspace";
+      license = final.lib.licenses.mit;
+      platforms = final.lib.platforms.linux;
+    };
+  };
   aurora-firstboot = final.callPackage ./firstboot.nix { };
   aurora-power-budget = final.callPackage ./power-budget.nix { };
   aurora-secboot = final.callPackage ./secboot.nix { };
@@ -296,11 +346,13 @@ in {
     src = source "aurora-wifi-firmware";
     version = pins.aurora-wifi-firmware.version;
   };
-  # The legacy-to-speakerguardd-v2 upgrade tool (modules/speaker-upgrade.nix).
+  # The speakerguardd v2 upgrade tool (modules/speaker-upgrade.nix).
   aurora-speaker-upgrade = final.callPackage ./aurora-speaker-upgrade.nix {
     src = source "aurora-speaker-upgrade";
     version = pins.aurora-speaker-upgrade.version;
   };
+  # The speaker protection stack selector (modules/audio.nix).
+  aurora-speaker-stack = final.callPackage ./aurora-speaker-stack.nix { };
   aurora-avd-firmware = final.callPackage ./avd-fw.nix {
     src = source "avd-fw";
     version = pins.avd-fw.version;
@@ -412,7 +464,7 @@ in {
   linux-asahi = final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
     final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
-      inherit (final) lib callPackage path writeText openssl kmod binutils aurora-bindgen;
+      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
       src = source "kernel-aurora" // { rev = pins.kernel-aurora.commit; };
       pin = pins.kernel-aurora;
       llvmPackages = kernelLLVM;
@@ -439,6 +491,10 @@ in {
     inherit (prev) mesa;
     src = source "mesa-aurora";
     inherit (pins.mesa-aurora) version commit;
+    nvkCrates = final.lib.mapAttrsToList (_: c: {
+      name = c.archive_file;
+      src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
+    }) (pins.mesa-aurora.extra_sources or { });
   }).overrideAttrs (old: {
     # Preserve the conventional interface without retaining LLVM in GL's closure.
     passthru = old.passthru // { opencl = final.aurora-rusticl; };
@@ -490,25 +546,39 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora15";
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-restore-legacy-speaker-graphs.patch) ];
+    version = "${pins.aurora-audio.version}-aurora19";
+    # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
+    # speaker graph, speaker FIR or raw speaker volume lock is installed (the
+    # same patch as fedora-aurora and alarm-aurora aurora-audio).
+    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
-      test -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
+      test -s "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # MCA speaker PCMs wake on period interrupts: a chrony slew no longer
       # re-prepares the timer-scheduled sink (aurora-audio 4.1-14 on Fedora/ALARM).
       install -Dm644 ${stableFile ./patches/99-aurora-speaker-irq.conf} "$out/share/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf"
     '';
     # nixpkgs' fixup phase rewrites /usr paths to this output first.
     postFixup = (old.postFixup or "") + ''
-      for board in j316 j413 j616 j700; do
-        test -s "$out/share/asahi-audio/$board/graph.json"
-        grep -q "$out/share/asahi-audio/$board/graph.json" "$out/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
+      wp="$out/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
+      # No speaker graph, speaker FIR or speaker rule of the Asahi stack.
+      test -z "$(find "$out/share/asahi-audio" \( -name 'graph*.json' -o -name '*.wav' \) -print)"
+      if grep -Eq 'graph[^"/]*\.json|RawSpeakers|asahi-lock-volume' "$wp"; then
+        echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
+      fi
+      test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      # Every filter the rules create is installed: the microphone graphs.
+      for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
+        test -s "$f"
       done
-      test -s "$out/share/asahi-audio/j700/48.wav"
+      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j714; do
+        test -s "$out/share/asahi-audio/$board/mic.json"
+      done
     '';
-    # asahi-audio#24: the built-in card stays on HiFi with nothing in the jack.
-    passthru = (old.passthru or { }) // { keepsBuiltinProfile = true; legacySpeakerGraphs = true; };
+    # aurora-audio >= 4.1-18 removes the legacy speaker graphs for speakerguardd v2;
+    # asahi-audio#36 drops asahi-keep-profile.lua and #44 adds asahi-jack-switch.lua.
+    passthru = (old.passthru or { }) // { noSpeakerGraphs = true; };
   });
   # A VRR-capable output defaults to variable refresh rate: the variable
   # variant of the preferred mode becomes the preferred one, which new monitor
@@ -530,6 +600,8 @@ in {
       ./patches/mutter-pq-reference-luminance.patch
       ./patches/mutter-builtin-desktop-vrr.patch
       ./patches/mutter-power-save-onscreens-dispose.patch
+      ./patches/mutter-linear-backlight-perceptual-scale.patch
+      ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
@@ -558,47 +630,20 @@ in {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
   };
-  # Fedora Aurora's speakersafetyd-aurora-profiles: the J616s speaker model
-  # (speakersafetyd's J316 values with the J616 V/I sense layout) and the udev
-  # rule that starts the daemon for its card. The daemon reads its models from
-  # its own share directory, so they go into the package.
-  speakersafetyd = prev.speakersafetyd.overrideAttrs (old: {
-    # Downstream: a sense period read after a startup probe closed the speakers
-    # is skipped instead of panicking the daemon (every boot and PipeWire restart
-    # on an M2 Air). Any other invalid rate still fails safe. Same change as
-    # fedora-aurora/alarm-aurora speakersafetyd 2.0.1, on nixpkgs' 3.0.0.
-    patches = (old.patches or [ ]) ++ [
-      (stableFile ./speakersafetyd/0001-skip-a-sense-period-read-after-a-probe-closed-the-speakers.patch)
-    ];
-    postInstall = (old.postInstall or "") + ''
-      install -Dm644 ${stableFile ./speakersafetyd/j616.conf} $out/share/speakersafetyd/apple/j616.conf
-      install -Dm644 ${stableFile ./speakersafetyd/96-speakersafetyd-aurora.rules} \
-        $out/lib/udev/rules.d/96-speakersafetyd-aurora.rules
-    '';
-  });
-  speakerguardd = rustPackage "speakerguardd" ./locks/speakerguardd.Cargo.lock {
-    # The binary names its source in -V and the journal. The unit keeps its
-    # own start limit (five attempts in 60 s); only the J700 model is named.
-    env.SPEAKERGUARDD_COMMIT = builtins.substring 0 12 pins.speakerguardd.commit;
-    nativeBuildInputs = [ final.pkg-config ];
-    buildInputs = [ final.alsa-lib ];
-    postInstall = ''
-      mkdir -p $out/share/speakerguardd
-      cp -r conf/* $out/share/speakerguardd/
-      mkdir -p $out/lib/systemd/system $out/lib/udev/rules.d $out/libexec/speakerguardd
-      substitute speakerguardd.service $out/lib/systemd/system/speakerguardd.service \
-        --replace-fail "ExecStart=/usr/bin/speakerguardd -c /usr/share/speakerguardd --wait-for-card 30" \
-          "ExecStart=$out/bin/speakerguardd -c $out/share/speakerguardd -C AppleJ700 --wait-for-card 30"
-      cp 95-speakerguardd.rules $out/lib/udev/rules.d/
-      cp ${stableFile ./firmware/use-feedback-guard} $out/libexec/speakerguardd/use-feedback-guard
-      chmod +x $out/libexec/speakerguardd/use-feedback-guard
-      patchShebangs $out/libexec/speakerguardd/use-feedback-guard
-    '';
-  };
-  # speakerguardd 1.0 (the v2 branch): a new program, packaged beside the 0.1
-  # daemon above. modules/speakerguardd-v2.nix installs it with
-  # aurora.speakerguardd.v2.enable (on in the Aurora platform), and its gate
-  # keeps speakersafetyd in charge until aurora-speaker-upgrade switches.
+  # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
+  # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
+  # also sets up PipeWire and WirePlumber with asahi-audio) adds this package's
+  # unit and udev rule; an empty package leaves nothing of it to install, and
+  # modules/platform.nix masks speakersafetyd.service.
+  speakersafetyd = final.runCommand "speakersafetyd-not-shipped" {
+    meta.description = "Empty: speakerguardd v2 is the speaker protection on Aurora";
+  } "mkdir -p $out";
+  # nixpkgs' own build, unchanged and installed by nothing here: kept so that a
+  # user's explicit choice of speakersafetyd can still name it.
+  speakersafetyd-nixpkgs = prev.speakersafetyd;
+  # speakerguardd 1.0, the only speaker stack (packaged as speakerguardd-v2;
+  # the 0.1 daemon is gone). modules/speakerguardd-v2.nix installs it, and the
+  # Aurora platform always turns it on with aurora-speaker-upgrade.
   speakerguardd-v2 = let
     # The crates this package ships; the rig and benchmark crates stay out.
     crates = [ "-p" "sgv2-core" "-p" "sgv2-lv2" "-p" "sgv2-supervisor" "-p" "aurora-speaker-tuning" ];
@@ -623,7 +668,12 @@ in {
     # the gate's, which also runs as the older daemons' ExecCondition.
     buildInputs = [ final.python3 ];
     nativeCheckInputs = [ final.python3 ];
-    postCheck = "python3 -I packaging/session/test_provision.py";
+    postCheck = ''
+      python3 -I packaging/session/test_provision.py
+      python3 -I packaging/session/test_wiring.py
+      python3 -I packaging/session/test_verify.py
+      python3 -I packaging/session/test_session.py
+    '';
     postInstall = ''
       lx=$out/libexec/speakerguardd-v2
       mkdir -p $lx $out/lib/lv2/sgv2.lv2 $out/lib/systemd/system $out/lib/systemd/user
@@ -935,7 +985,7 @@ in {
   # patches as fedora-aurora's and alarm-aurora's omdrop-awdl; modules/awdl.nix
   # installs it with aurora.awdl.enable, off by default.
   omdrop-awdl = let
-    py = final.python3.withPackages (ps: [ ps.libarchive-c ps.pillow ps.dbus-python ps.pygobject3 ]);
+    py = final.python3.withPackages (ps: [ ps.ifaddr ps.libarchive-c ps.pillow ps.dbus-python ps.pygobject3 ps.zeroconf ]);
     plugin = let pin = pins.omdrop-awdl.extra_sources.omdrop-plugin; in final.fetchurl {
       name = "omdrop-plugin-${pin.commit}.tar.gz";
       url = pin.source_url;
@@ -1058,8 +1108,8 @@ in {
   # updater logic with its NixOS adapter.
   aurora-stage2 = final.callPackage ./stage2/package.nix { };
   aurora-bless = rustPackage "aurora-bless" ./locks/aurora-bless.Cargo.lock {
-    cargoBuildFlags = [ "-p" "asahi-bless" ];
-    cargoTestFlags = [ "-p" "asahi-bless" "-p" "apple-nvram" "-p" "aurora-nvram" ];
+    cargoBuildFlags = [ "-p" "aurora-bless" ];
+    cargoTestFlags = [ "-p" "aurora-bless" "-p" "apple-nvram" "-p" "aurora-nvram" ];
   };
   # NVRAM reader/writer from the aurora-bless workspace; parses the NVRAM v3
   # stores of current Macs. asahi-nvram stays as a name for old scripts.
@@ -1094,6 +1144,12 @@ in {
       unit=$out/lib/systemd/system/aurora-btsync.service
       install -Dm644 aurora-btsync/etc/systemd/system/aurora-btsync.service $unit
       substituteInPlace $unit --replace-fail /usr/bin/aurora-btsync $out/bin/aurora-btsync
+      resolve=$out/lib/systemd/system/aurora-btsync-resolve.service
+      install -Dm644 aurora-btsync/etc/systemd/system/aurora-btsync-resolve.service $resolve
+      substituteInPlace $resolve --replace-fail /usr/bin/aurora-btsync $out/bin/aurora-btsync
+      connect=$out/lib/systemd/system/aurora-btsync-connect.service
+      install -Dm644 aurora-btsync/etc/systemd/system/aurora-btsync-connect.service $connect
+      substituteInPlace $connect --replace-fail /usr/bin/aurora-btsync $out/bin/aurora-btsync
       ln -s aurora-btsync.service $out/lib/systemd/system/asahi-btsync.service
       install -Dm644 aurora-btsync/etc/udev/rules.d/96-aurora-btsync.rules $out/lib/udev/rules.d/96-aurora-btsync.rules
       install -Dm644 aurora-btsync/README.md -t $out/share/doc/aurora-btsync
@@ -1105,6 +1161,31 @@ in {
       homepage = "https://github.com/aurora-silicon/aurora-bless";
       license = final.lib.licenses.mit;
       mainProgram = "aurora-btsync";
+      platforms = [ "aarch64-linux" ];
+    };
+  };
+  # Wi-Fi networks saved in macOS, added to NetworkManager
+  # (modules/wifisync.nix), from the aurora-bless workspace.
+  aurora-wifisync = rustPackage "aurora-bless" ./locks/aurora-bless.Cargo.lock {
+    pname = "aurora-wifisync";
+    nativeBuildInputs = [ final.pkg-config ];
+    buildInputs = [ final.dbus ];
+    cargoBuildFlags = [ "-p" "aurora-wifisync" ];
+    cargoTestFlags = [ "-p" "aurora-wifisync" ];
+    postInstall = ''
+      unit=$out/lib/systemd/system/aurora-wifisync.service
+      install -Dm644 aurora-wifisync/etc/systemd/system/aurora-wifisync.service $unit
+      substituteInPlace $unit --replace-fail /usr/bin/aurora-wifisync $out/bin/aurora-wifisync
+      install -Dm644 aurora-wifisync/etc/udev/rules.d/96-aurora-wifisync.rules $out/lib/udev/rules.d/96-aurora-wifisync.rules
+      install -Dm644 aurora-wifisync/README.md -t $out/share/doc/aurora-wifisync
+      install -Dm644 LICENSE $out/share/licenses/aurora-wifisync/LICENSE
+    '';
+    passthru.commit = pins.aurora-bless.commit;
+    meta = {
+      description = "Join the Wi-Fi networks saved in macOS on Linux";
+      homepage = "https://github.com/aurora-silicon/aurora-bless";
+      license = final.lib.licenses.mit;
+      mainProgram = "aurora-wifisync";
       platforms = [ "aarch64-linux" ];
     };
   };

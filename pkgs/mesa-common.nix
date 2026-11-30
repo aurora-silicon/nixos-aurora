@@ -2,7 +2,7 @@
 { lib, mesa, src, version, llvmPackages, spirv-tools, stdenv
 , mesa-libclc, spirv-llvm-translator, lm_sensors, libunwind
 , rustc, rust-bindgen, rust-cbindgen, valgrind-light
-, commit, guest ? false }:
+, commit, guest ? false, nvkCrates ? [ ] }:
 (mesa.override { stdenv = if guest then stdenv else llvmPackages.stdenv; }).overrideAttrs (old: {
   inherit src version;
   passthru = (old.passthru or { }) // { auroraCommit = commit; };
@@ -11,7 +11,14 @@
       NIX_CFLAGS_COMPILE = "-ffile-prefix-map=/nix/store=/usr/src/nix -ffile-prefix-map=/build=/usr/src/mesa";
     };
   # The i686 BO-bind test fix is upstream since aurora-silicon/mesa#174.
-  patches = [ ];
+  # The host image copy test reads /proc/self/maps with %lx into uintptr_t,
+  # which fails the i686 guest build; carried until a pin includes
+  # aurora-silicon/mesa#1154.
+  patches = [
+    ../patches/mesa-host-image-copy-test-scnxptr.patch
+    ../patches/mesa-host-alias-offset-64bit.patch
+    ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
+  ];
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
   # IDs the drivers need explicitly, while shipping stripped guest libraries.
@@ -21,6 +28,8 @@
   postPatch = (old.postPatch or "") + lib.optionalString (!guest) ''
     substituteInPlace meson.build --replace-fail 'dirs : llvm_libdir' \
       "dirs : [llvm_libdir, '${lib.getLib llvmPackages.clang-unwrapped}/lib']"
+    mkdir -p subprojects/packagecache
+    ${lib.concatMapStringsSep "\n    " (c: "cp ${c.src} subprojects/packagecache/${c.name}") nvkCrates}
   '';
   preConfigure = lib.optionalString (!guest) (old.preConfigure or "") + ''
     export CC=${if guest then "${stdenv.cc}/bin/cc" else "${llvmPackages.clang}/bin/clang"}
@@ -40,8 +49,12 @@
     !(lib.elem (lib.getName input) (map lib.getName [ rustc rust-bindgen rust-cbindgen ])))
     old.nativeBuildInputs else old.nativeBuildInputs;
   mesonFlags = [
-    "-Dplatforms=x11,wayland" "-Dgallium-drivers=asahi,zink,softpipe"
-    "-Dvulkan-drivers=asahi" "-Dvulkan-layers=" "-Dglvnd=enabled"
+    "-Dplatforms=x11,wayland"
+    "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe"
+    "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau"}"
+    "-Damd-use-llvm=false" "-Ddraw-use-llvm=false"
+    "-Dgallium-va=${if guest then "disabled" else "enabled"}"
+    "-Dvulkan-layers=" "-Dglvnd=enabled" 
     "-Degl=enabled" "-Dgbm=enabled" "-Dglx=dri" "-Dgles1=enabled"
     "-Dgallium-rusticl=false" "-Dgles2=enabled" "-Dvideo-codecs=${if guest then "" else "all"}" "-Dexpat=enabled"
     "-Dzstd=enabled" "-Dlmsensors=${if guest then "disabled" else "enabled"}" "-Dlibunwind=disabled"
