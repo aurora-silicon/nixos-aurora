@@ -120,13 +120,16 @@ when the firewall reloads.
 
 Vendor firmware and calibration are read from this Mac's EFI partition at
 boot into `/run/aurora-firmware`; they are not embedded in the distributable
-Nix-store closure. Peripheral admission follows the handoff, and Bluetooth is
+Nix-store closure. A signed UKI (`aurora.secureBoot`) carries the archive's
+digest on its command line, and the initrd then uses only that archive: any
+other one on the EFI partition is refused and peripherals that need it stay
+off. A boot that is not signed (GRUB) takes the archive as it is. Peripheral admission follows the handoff, and Bluetooth is
 admitted by the runtime service before BlueZ. Broadcom radios, the Touch Bar
 digitizer and the ALS wait for successful extraction and the real-root firmware
 search path. PCI aliases
 select the installed Broadcom drivers. ALS calibration remains optional where
 the sensor supports operation without it.
-Model-specific speaker protection remains enabled.
+Speaker protection is speakerguardd v2, the only speaker stack (see [speakerguardd v2](speakerguardd-v2.md)).
 
 Steam and FEX use are described in [Gaming](gaming.md). The graphics integration
 is enabled by default; Steam and a FEX guest distribution are installed separately.
@@ -139,8 +142,8 @@ settings; they do not need separate imports. Full option details are in the
 
 | File in `modules/` | Role and configuration |
 | --- | --- |
-| `ane.nix` | Opt-in Apple Neural Engine (ANE) tools, compiler and `accel` permissions. `aurora.ane.enable` and `firmwarePackage`; Apple firmware must be supplied locally. See [ANE setup](ane.md). |
-| `audio.nix` | ALSA restore handling, the early sequencer and PipeWire volume/latency/AirPlay fixes. `aurora.audio.skipLockedControls` and `initrdSequencer`, both default on; the PipeWire daemon package is a `lib.mkDefault`. |
+| `ane.nix` | Opt-in Apple Neural Engine (ANE) tools and compiler. `aurora.ane.enable` and `firmwarePackage`; Apple firmware must be supplied locally. See [ANE setup](ane.md). |
+| `audio.nix` | ALSA restore handling, the early sequencer, PipeWire volume/latency/AirPlay fixes, and the `aurora-speaker-stack` opt-out selector. `aurora.audio.skipLockedControls` and `initrdSequencer` default on; `aurora.speakers.stack` defaults to `"sgv2"` (set `"speakersafetyd"` for the explicit user opt-out); the PipeWire daemon package is a `lib.mkDefault`. |
 | `awdl.nix` | Opt-in AirDrop userspace for supported Broadcom Wi-Fi, excluding the Neo's MediaTek. `aurora.awdl.enable` installs tools without creating `awdl0` or enabling discovery; `createAtBoot` is also off by default. See the option reference for activation commands. |
 | `boot-splash.nix` | Desktop Plymouth splash, early display coldplug and quiet GRUB defaults. Configure `boot.plymouth.*` and `boot.loader.*`; minimal has no splash by default. |
 | `branding.nix` | Aurora artwork and Plasma's About page. No Aurora-specific options. |
@@ -154,16 +157,18 @@ settings; they do not need separate imports. Full option details are in the
 | `flatpak.nix` | Installs and pins the local Aurora GL extensions for the locked Freedesktop runtimes. `aurora.flatpak.enable` and `package`; it does not add an application repository. |
 | `gnome-initial-setup.nix` | GNOME owner-account setup when an image layout is present. `aurora.gnomeInitialSetup.enable`; requires GDM and mutable users. |
 | `kbd-light.nix` | Ambient-light keyboard backlight control. `aurora.kbdLight.enable`, `package` and `settings`; the service skips machines without a keyboard backlight. |
+| `nixpkgs-grub.nix` | nixpkgs' GRUB module with its `install-grub.pl` patched to load `efi_uga` only on x86 EFI GRUB: arm64-efi GRUB has no such module, and every boot printed an error for it. Goes once nixpkgs has the change. No Aurora-specific options. |
 | `panel-nits.nix` | Built-in panel brightness shared with the boot loader and macOS through NVRAM `backlight-nits`: the panel starts at the loader's level, and the user's level is stored back (rate limited). `aurora.panelNits.enable` and `package`; machines without the panel backlight or the NVRAM device skip it. |
 | `btsync.nix` | Bluetooth pairings made in macOS, copied from NVRAM into BlueZ's storage before bluetoothd starts; keys of devices macOS paired again are refreshed and Linux-only pairings are left alone. `aurora.btsync.enable` and `package`. |
+| `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 | `parity.nix` | Records payload paths and source identities for finished-image verification. No Aurora-specific options. |
 | `plasma-setup.nix` | KDE owner-account setup when an image layout is present. `aurora.plasmaSetup.enable`; requires Plasma Login Manager and mutable users. |
-| `platform.nix` | Bluetooth, UPower, regulatory data, speaker protection and model-specific platform rules. No Aurora-specific options. |
-| `secure-boot.nix` | Opt-in signed UKIs for the secure boot path. `aurora.secureBoot.enable` writes `/etc/aurora/secboot.conf` and, after every bootloader install, runs `aurora-secboot uki build` for the default generation and the newest `generations` ones (kernel, initrd with its secrets, kernel parameters with `init=` and `lockdown=`), signed with the db key in `keyDir`, which stays out of the Nix store. UKIs of dropped generations are removed. `securePath` (owner keys only) makes the default generation's UKI `EFI/BOOT/BOOTAA64.EFI` and puts GRUB back when turned off. `adoptInstallerKey` (on by default, also without `enable`) moves an owner Stage 2 key the installer left on the ESP into `keyDir` at first boot. |
+| `platform.nix` | Bluetooth, UPower, regulatory data, speaker protection (speakerguardd v2 and aurora-speaker-upgrade on; speakersafetyd.service masked), the `/dev/accel` rule and `accel` group, and model-specific platform rules. No Aurora-specific options. |
+| `secure-boot.nix` | Opt-in signed UKIs for the secure boot path. `aurora.secureBoot.enable` writes `/etc/aurora/secboot.conf` and, after every bootloader install, runs `aurora-secboot uki build` for the default generation and the newest `generations` ones (kernel, initrd with its secrets, kernel parameters with `init=`, `lockdown=` and the vendor firmware digest `aurora.vendorfw=`, pinned in `keyDir/vendorfw.sha256` by the first build, `none` included), signed with the db key in `keyDir`, which stays out of the Nix store. UKIs of dropped generations are removed. `securePath` (owner keys only) makes the default generation's UKI `EFI/BOOT/BOOTAA64.EFI` and puts GRUB back when turned off. `adoptInstallerKey` (on by default, also without `enable`) moves an owner Stage 2 key the installer left on the ESP into `keyDir` at first boot. |
 | `sep.nix` | Touch ID/PAM integration; ordinary login still uses a password. `aurora.sep.greeterFingerprint.enable` adds GNOME greeter authentication. Logind defaults a short power-key press to suspend. The Secure Enclave OpenSSH provider is installed; device access requires explicitly configured `sep-key` group membership. See [Touch ID setup](../sep/README.md). |
 | `sep-luks.nix` | Opt-in Secure Enclave LUKS2 unlock. `aurora.sepLuks.enable` and `package` install aurora-sep-cryptenroll (volumes sealed to the Mac), aurora-sep-fde (volumes sealed to users' passwords, with volume owners and a recovery key) and the cryptsetup token plugin; nothing is enrolled until one is run on a volume. `passwordSync` (on with `enable`) runs pam_aurora_sep_fde after pam_unix in `passwd`, so a password change also changes the disk password. `initrd.enable` opens those volumes in the initrd, root included; `initrd.passwordUnlock` loads apple_sep there with `keystore_only=2` for password-sealed volumes. `bootChain` (`audit` by default, or `require`) sets the `boot-chain` line of `fde.conf`, which the initrd also carries. See `docs/luks-sep-owners.md` and `docs/luks-sep-initrd.md` in aurora-sep-userspace. |
-| `speaker-upgrade.nix` | `aurora.speakerguardd.upgrade.enable` (on in the Aurora platform; needs `aurora.speakerguardd.v2.enable`) installs the migration tool and runs its unit at boot: a Mac moves to v2 only when its own tuning passes the silent self-check, and a refused Mac keeps the legacy protection. See the [procedure](speakerguardd-v2.md). |
-| `speakerguardd-v2.nix` | `aurora.speakerguardd.v2.enable` (on in the Aurora platform) and `package`. Legacy protection remains installed and gated; v2 takes over only after aurora-speaker-upgrade's checks pass. Set both options to false to opt out. See [speakerguardd v2](speakerguardd-v2.md). |
+| `speaker-upgrade.nix` | `aurora.speakerguardd.upgrade.enable` (on in the Aurora platform; needs `aurora.speakerguardd.v2.enable`) installs the migration tool and runs its unit at boot: a Mac moves to v2 only when its own tuning passes the silent self-check, and a refused Mac keeps its speakers at the kernel's floor. See the [procedure](speakerguardd-v2.md). |
+| `speakerguardd-v2.nix` | `aurora.speakerguardd.v2.enable` (on in the Aurora platform) and `package`. The only speaker stack: speakersafetyd and speakerguardd 0.1 are not shipped. v2 takes over only after aurora-speaker-upgrade's checks pass; until then the kernel holds the speakers at its floor. Only `lib.mkForce false` turns either option off, which leaves the speakers at that floor. See [speakerguardd v2](speakerguardd-v2.md). |
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Malcontent shutdown and persistent NetworkManager dispatcher fixes through `aurora.systemFixes.*`, plus swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
