@@ -5,6 +5,7 @@
   configurePhase = ''
     runHook preConfigure
     meson setup tools --prefix="$out" --libdir=lib --buildtype=release "''${mesonFlags[@]}" \
+      -Dgallium-drivers=asahi,zink,softpipe -Dvulkan-drivers=asahi -Dgallium-va=disabled \
       -Dllvm=enabled -Dbuild-tests=false
   '';
   buildPhase = ''

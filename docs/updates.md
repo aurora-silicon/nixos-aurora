@@ -31,6 +31,17 @@ You can also select a source explicitly:
 sudo aurora-update --flake '/home/owner/my flake#macbook'
 ```
 
+When the Aurora input follows `channel-testing` or `channel-stable`, the
+channel ref is only a pointer. `aurora-update` takes the commit it names only if
+that commit is in the history of nixos-aurora's `main` branch, which changes
+only through reviewed pull requests, and only if it includes the commit
+installed now. It fetches `main`'s commit graph (no files) from GitHub to check,
+on every update, also when the channel has not moved. If the check fails, is
+interrupted, or GitHub cannot be reached, it puts the lockfile back exactly as
+it was and changes nothing. To take an announced rollback, pass
+`--allow-downgrade`; the commit must still be on `main`. Inputs that follow
+anything else (a fork, a local path, an exact commit) are not checked.
+
 After a successful local activation, this command remembers the canonical
 source for that exact `/run/current-system` target. Selection order is explicit
 `--flake`, matching-generation memory, `aurora.update.flake`, then the factory
@@ -152,6 +163,14 @@ NixOS generations and rollback:
   trees, which is what the DT ABI guard protects.
 - A switch back to a configuration from before this change runs that configuration's own installer, which
   replaces the file directly and does not know about `aura-try`. Do that only without an armed trial.
+- Only the file this boot's Stage 1 loads (fedora-aurora#452). A Stage 1 from aura 1.0.0b12 on records the
+  SHA-256 of the image it loaded in `/chosen/aurora,boot-security`, and the target must have it. With an
+  older Stage 1 that has `aura-try`, the target must exist and carry the running Stage 2's version.
+  Otherwise nothing is written to the ESP, the bootloader install still succeeds, and the installer says which
+  file Stage 1 loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin`.
+- Never an older aura: an image whose aura release is older than the running Stage 2's is not installed
+  unless `/var/lib/aurora-stage2/allow-downgrade` exists for that run (`sudo touch` it, then `sudo nixos-rebuild boot`; the install removes it once it has written or armed the older image, since `nixos-rebuild` does not pass the caller's environment through). An armed candidate that never booted and
+  fails either check is withdrawn, even when the same image is installed again.
 
 ### DT ABI generations
 
@@ -220,7 +239,8 @@ later updates use `sudo aurora-update`.
 
 One cumulative cache serves both channels. Deploying a cache release can advance
 `channel-testing`; `promote.yml` advances `channel-stable` after its approval,
-soak-time and signed-cache coverage checks. The `channels` branch records the
+soak-time and signed-cache coverage checks. Both move a channel only to a commit
+on `main`, as installed systems require. The `channels` branch records the
 live release and channel history in `channels.json`.
 
 Build jobs export **unsigned** candidate caches. Collection checks eligible source
