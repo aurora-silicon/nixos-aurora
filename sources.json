@@ -1,12 +1,12 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "844781f1b56b588d20a67a4f3616ca034ab7e411",
+    "commit": "d5e9949314fd89fd59a233b5707139aea0a3bf43",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/844781f1b56b588d20a67a4f3616ca034ab7e411",
-    "archive_root": "linux-844781f1b56b588d20a67a4f3616ca034ab7e411",
-    "sha256": "12a5055081ab4cc4786d954f54c79cd5a275471f667390fa698c20826028b8bd",
-    "nix_hash": "sha256-EqUFUIGrTMR4bZVPVMec1aJ1Rx9mc5D6aYwggmAouL0="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/d5e9949314fd89fd59a233b5707139aea0a3bf43",
+    "archive_root": "linux-d5e9949314fd89fd59a233b5707139aea0a3bf43",
+    "sha256": "c4f5fbf9200f2ada1ffd41b12710fc4fc0a3daf83fff0f2b492488063bf87b3f",
+    "nix_hash": "sha256-xPX7+SAPKtof/UGxJxD8T8Cj2vg//w8rSSSIBjv4ez8="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -28,12 +28,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "36623c0a4a5a3e2a94fedd5f0874258d8126648d",
+    "commit": "a4153c8fefd6d3acdf64020c624008637c158e8e",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/36623c0a4a5a3e2a94fedd5f0874258d8126648d",
-    "archive_root": "mesa-36623c0a4a5a3e2a94fedd5f0874258d8126648d",
-    "sha256": "7906acc54411e0c61b6c4a5539d555cc0831b95603c80d37311a2bcd49313336",
-    "nix_hash": "sha256-eQasxUQR4MYbbEpVOdVVzAgxuVYDyA03MRorzUkxMzY=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/a4153c8fefd6d3acdf64020c624008637c158e8e",
+    "archive_root": "mesa-a4153c8fefd6d3acdf64020c624008637c158e8e",
+    "sha256": "ed48fd88cddd5b3b02c3f81c09b5c0216b7c05a24c513e485654b8b1bc523687",
+    "nix_hash": "sha256-7Uj9iM3dWzsCw/gcCbXAIWt8BaJMUT5IVlS4sbxSNoc=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
