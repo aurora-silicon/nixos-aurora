@@ -51,7 +51,7 @@ jobs:
       # cache (or codeload with Retry-After backoff), verified against
       # sources.json, instead of fetchurl's three quick retries.
       - name: Fetch pinned sources with verification and rate-limit backoff
-        run: python3 scripts/prefetch-sources.py
+        run: python3 scripts/prefetch-sources.py --jobs 4
       - name: Build the pinned system and installer closures
         env:
           DESKTOP: ${{ inputs.desktop }}

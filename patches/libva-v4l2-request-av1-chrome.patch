@@ -13,7 +13,6 @@ Tested on MacBook Air M4 (J713, AVD): FFmpeg hardware decode byte-exact
 against libdav1d (360p, 1080p, end of stream); Chrome 156 WebCodecs and
 <video> playback on VaapiVideoDecoder. Host tests: meson test.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Akhil <akhile76@gmail.com>
 ---
  src/codec_av1.c      | 237 ++++++++++++++++++++++++++++++-------------
