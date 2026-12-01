@@ -20,7 +20,6 @@ Drop the stream and clear the prepared flag when the start fails, and
 clear it when the PCM is closed.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  spa/plugins/alsa/alsa-pcm.c | 16 ++++++++++++++--
  1 file changed, 14 insertions(+), 2 deletions(-)

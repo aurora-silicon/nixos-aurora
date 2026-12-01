@@ -22,7 +22,6 @@ External outputs keep the fullscreen-only behaviour, and a built-in
 output in a fixed refresh rate mode stays fixed, so choosing the fixed
 mode in Settings still turns it off.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 ---
  src/backends/native/meta-onscreen-native.c | 16 +++++++++++++++-
