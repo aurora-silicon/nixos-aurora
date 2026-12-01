@@ -12,7 +12,6 @@ dynamic IP configuration, as already done for software devices. Devices that
 lost their link are handled as before.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
 --- a/src/core/nm-manager.c
 +++ b/src/core/nm-manager.c

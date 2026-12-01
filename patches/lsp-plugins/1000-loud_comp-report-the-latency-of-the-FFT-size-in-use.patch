@@ -19,7 +19,6 @@ signal used when bypassing is out of step with the processed one.
 Set the rank first and take the latency afterwards, and size the dry
 delay line for the largest FFT, which needs 16384 frames.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  modules/lsp-plugins-loud-comp/src/main/plug/loud_comp.cpp | 5 +++--

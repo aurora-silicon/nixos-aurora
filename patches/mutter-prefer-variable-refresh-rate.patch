@@ -16,7 +16,6 @@ is active is unchanged: only while a fullscreen surface is a scanout
 candidate. Saved configurations, including one that picks the fixed
 variant, are applied as before, and Settings offers both.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/backends/native/meta-output-kms.c | 8 +++++++-

@@ -22,7 +22,6 @@ The status values are defined here when the UAPI header predates them.
 With a kernel that never sends RETRY during an enrolment, nor REJECTED,
 the driver behaves as before.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 diff --git a/libfprint/drivers/aurora/aurora.c b/libfprint/drivers/aurora/aurora.c

@@ -26,7 +26,6 @@ frames byte-exact across YouTube AV1 and H.264/HEVC/VP9/AV1 regressions;
 Chrome 156 <video> of the 8-tile YouTube stream on VaapiVideoDecoder,
 505 frames, 0 dropped, no fallback (without this change: fallback to dav1d).
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Akhil <akhile76@gmail.com>
 ---
  src/codec_av1.c      |  32 ++++++---
