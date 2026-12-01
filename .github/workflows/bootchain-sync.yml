@@ -1,0 +1,40 @@
+name: bootchain-sync
+
+# bootchain.py and test_bootchain.py are fedora-aurora's files byte for byte
+# (packages/update-aura is their one home). Fail if the copies here differ
+# from the manifest or the manifest from fedora-aurora at its pinned commit;
+# warn if fedora-aurora main has moved on since.
+
+on:
+  pull_request:
+    paths:
+      - stage2/bootchain.py
+      - stage2/test_bootchain.py
+      - stage2/provenance.json
+      - scripts/check-vendored-bootchain.py
+      - .github/workflows/bootchain-sync.yml
+  push:
+    branches: [main]
+    paths:
+      - stage2/bootchain.py
+      - stage2/test_bootchain.py
+      - stage2/provenance.json
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootchain-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-vendored-bootchain.py stage2/provenance.json --against-main
