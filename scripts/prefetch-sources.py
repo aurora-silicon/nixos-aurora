@@ -59,6 +59,7 @@ NEEDS = {
     'upower': ['upower-aurora'],
     'speakerguardd-v2': ['speakerguardd-v2'],
     'speaker-upgrade': ['aurora-speaker-upgrade', 'speakerguardd-v2'],
+    'speaker-stack': [],  # vendored in this Git source
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
@@ -97,7 +98,7 @@ def archives():
         result[key] = (name, ([f'{mirror}/{mirror_name}'] if mirror and pin.get('redistribute_source', True) else []) + [pin['source_url']], pin['sha256'])
     for key, record in pins.items():
         for dependency, pin in record.get('extra_sources', {}).items():
-            name = f'{dependency}-{pin["commit"]}.tar.gz'
+            name = pin["archive_file"] if "archive_file" in pin else f'{dependency}-{pin["commit"]}.tar.gz'
             result[f'{key}/{dependency}'] = (name, [pin['source_url']], pin['sha256'])
     bindgen = json.loads((ROOT / 'bindgen/sources.json').read_text())
     name = f'rust-bindgen-{bindgen["version"]}.tar.gz'

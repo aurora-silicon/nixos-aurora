@@ -23,15 +23,22 @@ ROOT = Path(__file__).resolve().parents[1]
 NIX = True
 # Source key -> the flake package the CI matrix builds.
 RECIPES = {'kernel-aurora': 'kernel', 'aura': 'aura', 'mesa-aurora': 'mesa',
-           'fex-emu': 'fex', 'aurora-steam-native': 'steam'}
+           'fex-emu': 'fex', 'aurora-steam-native': 'steam',
+           'speakerguardd-v2': 'speakerguardd-v2',
+           'aurora-speaker-upgrade': 'speaker-upgrade'}
 KINDS = {'kernel-aurora': 'kernel', 'mesa-aurora': 'mesa'}
 CI_WORKFLOWS = ['checks.yml']
-PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json', r'locks/aura\.Cargo\.lock']
+PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json',
+               r'locks/aura\.Cargo\.lock', r'locks/speakerguardd-v2\.Cargo\.lock']
 # Files that record a source commit outside sources.json.
 COMMIT_FILES = {'kernel-aurora': ['kernel/provenance.json'], 'aura': [], 'mesa-aurora': [],
-                'fex-emu': [], 'aurora-steam-native': []}
+                'fex-emu': [], 'aurora-steam-native': [],
+                'speakerguardd-v2': [], 'aurora-speaker-upgrade': []}
 # Where each Rust source's lock comes from inside its archive.
-CARGO_LOCKS = {'aura': ('rust/Cargo.lock', 'locks/aura.Cargo.lock')}
+CARGO_LOCKS = {
+    'aura': ('rust/Cargo.lock', 'locks/aura.Cargo.lock'),
+    'speakerguardd-v2': ('Cargo.lock', 'locks/speakerguardd-v2.Cargo.lock'),
+}
 
 
 def refresh_fex_submodules(root, item):
@@ -94,7 +101,7 @@ def update_recipe(root, item, today):
                 notes.append(f'{target} updated from the archive')
                 if tl.cargo_git_sources(new_lock) != tl.cargo_git_sources(old_lock):
                     item.setdefault('needs_review', []).append(
-                        'git dependencies changed; update importCargoLock outputHashes in pkgs/aura.nix')
+                        f'git dependencies changed; update importCargoLock outputHashes for {key}')
     if key == 'fex-emu':
         try:
             notes.extend(refresh_fex_submodules(root, item))
