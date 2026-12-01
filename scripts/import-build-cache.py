@@ -58,7 +58,14 @@ def import_build(commit, packages):
             raise ValueError('Unexpected artifact matrix size')
         for artifact in cache_inputs.newest_per_name(listing['artifacts']):
             if not artifact['expired']:
-                available.setdefault(artifact['name'], []).append((run['id'], run['head_sha'], artifact))
+                available.setdefault(artifact['name'], []).append((run, artifact))
+    jobs_cache = {}
+
+    def fetch_jobs(route, *, paginate=False):
+        if route not in jobs_cache:
+            jobs_cache[route] = cache_inputs.gh_json(route, paginate=paginate)
+        return jobs_cache[route]
+
     for package in packages:
         if package == 'fex-mesa' and guest_available:
             continue
@@ -71,8 +78,12 @@ def import_build(commit, packages):
             print(f'{package}: using standard Nix substitution or source build')
             continue
         imported = False
-        for run_id, source_commit, artifact in candidates:
-            with cache_inputs.authenticated_artifact(artifact, source_commit) as source:
+        for run_meta, artifact in candidates:
+            run_id, source_commit = run_meta['id'], run_meta['head_sha']
+            gcp_invocations = cache_inputs.gcp_build_invocations(run_meta, package, api=fetch_jobs)
+            provenance = {}
+            auth_kwargs = {'gcp_invocations': gcp_invocations, 'provenance': provenance} if gcp_invocations else {}
+            with cache_inputs.authenticated_artifact(artifact, source_commit, **auth_kwargs) as source:
                 verified = cache_inputs.verified_cache(source, expected[package])
                 if verified is None:
                     continue
@@ -87,8 +98,11 @@ def import_build(commit, packages):
                     raise ValueError('Conflicting authenticated NAR identities')
                 subprocess.run(['nix', 'copy', '--no-check-sigs', '--from', cache.as_uri(), *expected[package]['outputs']], check=True)
                 admitted_hashes.update(hashes)
-                proofs.append({'package': package, 'run': run_id, 'source_commit': source_commit, 'artifact': artifact['id'],
-                               'artifact_digest': artifact['digest'], 'expected': expected[package]})
+                record = {'package': package, 'run': run_id, 'source_commit': source_commit, 'artifact': artifact['id'],
+                          'artifact_digest': artifact['digest'], 'expected': expected[package]}
+                if provenance:
+                    record['gcp_provenance'] = {**provenance, 'run_id': run_id}
+                proofs.append(record)
                 imported = True
                 break
         if not imported:

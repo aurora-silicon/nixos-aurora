@@ -10,8 +10,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cache_inputs import (  # noqa: E402
     ROOT, REPOSITORY, MissingOutputs, authenticated_artifact, attests,
-    expected_outputs, gh_json, merge_file, newest_per_name, store_paths,
-    validate_build, verified_cache,
+    expected_outputs, gcp_build_invocations, gh_json, merge_file,
+    newest_per_name, store_paths, validate_build, verified_cache,
 )
 
 
@@ -30,14 +30,25 @@ def collect(runs, output, previous):
         listing = gh_json(f'repos/{REPOSITORY}/actions/runs/{run}/artifacts?per_page=100')
         if listing['total_count'] > 100:
             raise ValueError('Unexpected native artifact matrix size')
+        jobs_cache = {}
+
+        def fetch_jobs(route, *, paginate=False):
+            if route not in jobs_cache:
+                jobs_cache[route] = gh_json(route, paginate=paginate)
+            return jobs_cache[route]
+
         for artifact in newest_per_name(listing['artifacts']):
             match = re.fullmatch(r'nix-([a-z0-9-]+)-closure', artifact['name'])
             if match is None or match[1] not in needed:
                 continue
             if artifact['expired']:
                 continue
+            gcp_invocations = gcp_build_invocations(metadata, match[1], api=fetch_jobs)
+            provenance = {}
             with authenticated_artifact(artifact, metadata['head_sha'],
                                         require_attestation=attests(metadata['head_sha']),
+                                        gcp_invocations=gcp_invocations,
+                                        provenance=provenance,
                                         parent=output.parent) as source:
                 verified = verified_cache(source, expected[match[1]])
                 if verified is None:
@@ -56,8 +67,11 @@ def collect(runs, output, previous):
                         raise ValueError('Unexpected exported cache file')
                     merge_file(path, output / relative)
                 covered.update(paths)
-                records.append({'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
-                                'artifact_digest': artifact['digest'], 'package': match[1], 'build': build})
+                record = {'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
+                          'artifact_digest': artifact['digest'], 'package': match[1], 'build': build}
+                if provenance:
+                    record['gcp_provenance'] = {**provenance, 'run_id': metadata['id']}
+                records.append(record)
                 needed = {name for name in needed if not set(expected[name]['outputs']) <= covered}
     if needed:
         raise MissingOutputs(sorted(needed))
