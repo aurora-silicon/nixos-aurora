@@ -145,7 +145,8 @@ jobs:
     needs: evaluate
     if: needs.evaluate.outputs.packages != '[]'
     # Guest drivers contain x86 code and must be built on x86, as on Fedora.
-    runs-on: ${{ matrix.package == 'fex-mesa' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    # Heavy Arm64 main builds (kernel, mesa, aura) can run on the 32-vCPU Spot pool.
+    runs-on: ${{ matrix.package == 'fex-mesa' && 'ubuntu-24.04' || (vars.AURORA_NIXOS_GCP_ARM64 == 'on' && github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && contains(fromJSON('["kernel","mesa","aura"]'), matrix.package) && 'aurora-gcp-arm64' || 'ubuntu-24.04-arm') }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
     permissions:
@@ -162,6 +163,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        if: runner.environment == 'github-hosted'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -172,10 +174,10 @@ jobs:
             extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
-        if: matrix.package == 'flatpak-gl'
+        if: runner.environment == 'github-hosted' && matrix.package == 'flatpak-gl'
         run: nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
       - name: Prepare build capacity for Firefox
-        if: matrix.package == 'firefox'
+        if: runner.environment == 'github-hosted' && matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           # gkrust's rustc needs >10 GB next to the C++ jobs; keep the kernel OOM killer as the only
@@ -186,17 +188,20 @@ jobs:
           free -g
           df -h /nix "$GITHUB_WORKSPACE" || df -h
       - name: Fetch pinned sources with verification and rate-limit backoff
+        if: runner.environment == 'github-hosted'
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py "$PACKAGE"
       - name: Build the pinned Aurora hardware package
+        if: runner.environment == 'github-hosted'
         run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
       - name: Exercise graphics generation switch and rollback
-        if: matrix.package == 'graphics'
+        if: runner.environment == 'github-hosted' && matrix.package == 'graphics'
         run: |
           git fetch origin main
           nix shell --inputs-from . nixpkgs#clinfo nixpkgs#vulkan-tools -c bash scripts/test-graphics-generation "$(git rev-parse origin/main)"
       - name: Record output identity and closure
+        if: runner.environment == 'github-hosted'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           nix path-info --json --recursive "${outputs[@]}" > closure.json
@@ -204,11 +209,17 @@ jobs:
       # Build jobs never see the cache key: the export is unsigned, and the
       # publisher signs only metadata it has verified (publish-cache.yml).
       - name: Export an unsigned candidate cache
-        if: github.event_name != 'pull_request'
+        if: runner.environment == 'github-hosted' && github.event_name != 'pull_request'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           bash scripts/export-cache "$PWD/cache" "${outputs[@]}"
           nix store verify --store "file://$PWD/cache" --all --no-trust
+      - name: Build and export pinned Aurora hardware package on the 32-vCPU pool
+        if: runner.environment == 'self-hosted'
+        env:
+          PACKAGE: ${{ matrix.package }}
+          EXPORT_CACHE: ${{ github.event_name != 'pull_request' && '1' || '0' }}
+        run: bash .github/ci/build-nix-on-gcp.sh "$PACKAGE"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
