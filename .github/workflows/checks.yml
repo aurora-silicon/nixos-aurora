@@ -145,7 +145,7 @@ jobs:
     needs: evaluate
     if: needs.evaluate.outputs.packages != '[]'
     # Guest drivers contain x86 code and must be built on x86, as on Fedora.
-    runs-on: ${{ matrix.package == 'fex-mesa' && ((github.repository == 'aurora-silicon/nixos-aurora' && ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/pins/mesa-0f7256ed-1121' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'pins/mesa-0f7256ed-1121' && !endsWith(github.actor, '[bot]'))) && fromJSON('["self-hosted","aurora-buildbox","x64"]') || 'ubuntu-24.04') || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ matrix.package == 'fex-mesa' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
     permissions:
