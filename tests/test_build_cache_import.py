@@ -85,6 +85,60 @@ class BuildImportTests(unittest.TestCase):
             self.assertTrue(any(call.args[0][:3] == ['nix', 'copy', '--no-check-sigs']
                                 for call in run.call_args_list))
 
+    def test_gcp_built_kernel_passes_gcp_invocations_and_records_provenance(self):
+        path = '/nix/store/' + 'b' * 32 + '-kernel'
+        expected = {'kernel': {'drvPath': '/nix/store/current-kernel.drv', 'outputs': [path]}}
+        run_meta = {
+            **self.run, 'id': 42, 'head_branch': 'main', 'status': 'completed',
+            'event': 'push', 'workflow_id': module.cache_inputs.WORKFLOW_ID,
+        }
+        uri = f'https://github.com/{module.REPOSITORY}/actions/runs/42/attempts/1'
+        artifact = {'id': 9, 'name': 'nix-kernel-closure', 'expired': False,
+                    'size_in_bytes': 100, 'digest': 'sha256:fixture'}
+        job = {
+            'id': 73, 'run_id': 42, 'run_attempt': 1, 'name': 'hardware (kernel)',
+            'status': 'completed', 'conclusion': 'success',
+            'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64'],
+        }
+
+        def api(route, *, paginate=False):
+            if '/workflows/checks.yml/runs?' in route:
+                return {'workflow_runs': [run_meta]}
+            if '/artifacts?' in route:
+                return {'total_count': 1, 'artifacts': [artifact]}
+            if '/jobs?' in route:
+                self.assertTrue(paginate)
+                return [{'jobs': [job]}]
+            raise AssertionError(f'unexpected route: {route}')
+
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            seen_invocations = []
+
+            @contextmanager
+            def authenticated(art, commit, *, gcp_invocations=None, provenance=None):
+                self.assertEqual(art['id'], 9)
+                self.assertEqual(commit, self.commit)
+                seen_invocations.append(gcp_invocations)
+                if provenance is not None and gcp_invocations:
+                    provenance.update({'schema': 1, 'source_sha': commit,
+                                       'invocation_uri': uri, 'job_id': gcp_invocations[uri]})
+                yield cache
+
+            with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+                 patch.object(module.cache_inputs, 'gh_json', side_effect=api), \
+                 patch.object(module.cache_inputs, 'authenticated_artifact', side_effect=authenticated), \
+                 patch.object(module.cache_inputs, 'verified_cache', return_value=([], cache, {path})), \
+                 patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(module.subprocess, 'check_output', return_value=json.dumps({
+                     path: {'narHash': 'sha256-' + 'B' * 43 + '='}})):
+                proof = module.import_build(self.commit, ['kernel'])
+            self.assertEqual(seen_invocations, [{uri: 73}])
+            self.assertEqual(proof['inputs'][0]['gcp_provenance'], {
+                'schema': 1, 'source_sha': self.commit, 'run_id': 42,
+                'invocation_uri': uri, 'job_id': 73,
+            })
+
 
 if __name__ == '__main__':
     unittest.main()
