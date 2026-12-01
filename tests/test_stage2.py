@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -575,6 +576,50 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         marker = text.index('if [[ -e ${aura}/share/aura/monitor-free ]]; then')
         self.assertLess(marker, text.index('touch $out/monitor-free'))
         self.assertLess(marker, text.index('scripts/build-ctxr-stage2.sh}'))
+
+    def run_combined(self, dtbs, options=''):
+        """Run the installed module's combined Stage 2 recipe on a kernel's dtbs/apple."""
+        text = (ROOT / 'modules/installed.nix').read_text()
+        recipe = re.search(r"(?ms)^  combined = pkgs\.runCommand \"boot\.bin\" \{ \} ''\n(.*?)^  '';$", text)[1]
+        extra = re.search(r'(?ms)^    \$\{lib\.optionalString .*?\}\n', recipe)[0]
+        recipe = recipe.replace(extra, f'echo {shlex.quote(options)} >> $out\n' if options else '')
+        root = Path(self.recipe_dir.name)
+        (root / 'aura/lib/m1n1').mkdir(parents=True, exist_ok=True)
+        (root / 'aura/lib/m1n1/m1n1.bin').write_bytes(b'AURA-STAGE2-BINARY')
+        (root / 'uboot').mkdir(exist_ok=True)
+        (root / 'uboot/u-boot-nodtb.bin.gz').write_bytes(gzip.compress(b'u-boot', mtime=0))
+        apple = root / 'dtbs/apple'
+        shutil.rmtree(apple, ignore_errors=True)
+        apple.mkdir(parents=True)
+        for name, (board, chip) in dtbs.items():
+            (apple / name).write_bytes(full_device_tree(board, chip))
+        for name, value in (('aura', root / 'aura'), ('dtbs', apple), ('uboot', root / 'uboot')):
+            recipe = recipe.replace('${' + name + '}', str(value))
+        self.assertNotIn('${', recipe)
+        out = root / 'boot.bin'
+        result = subprocess.run(['bash', '-euc', recipe], capture_output=True, text=True,
+                                env=dict(os.environ, out=str(out), LC_ALL='C'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return out.read_bytes()
+
+    def test_the_combined_stage2_carries_only_the_mac_device_trees(self):
+        # The kernel builds iPhone, iPad and T2 trees too; update-m1n1 on Fedora
+        # and ALARM takes t6*.dtb and t81*.dtb only, and so does this build.
+        self.recipe_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.recipe_dir.cleanup)
+        macs = {'t6000-j314s.dtb': ('j314s', 't6000'), 't6040-j614s.dtb': ('j614s', 't6040'),
+                't6040-j616s.dtb': ('j616s', 't6040'), 't8103-j274.dtb': ('j274', 't8103'),
+                't8140-j700.dtb': ('j700', 't8140')}
+        others = {'s5l8960x-j71.dtb': ('j71', 's5l8960x'), 's8000-n71.dtb': ('n71', 's8000'),
+                  't7000-n56.dtb': ('n56', 't7000'), 't8012-j132.dtb': ('j132', 't8012'),
+                  't8015-n841.dtb': ('n841', 't8015')}
+        image = self.run_combined(macs | others)
+        found = check_stage2.check(image, b'AURA-STAGE2-BINARY', ['j700', 'j616s', 'j614s'])
+        self.assertEqual(found['boards'], sorted('apple,' + board for board, _ in macs.values()))
+        self.assertEqual(image, b'AURA-STAGE2-BINARY'
+                         + b''.join(full_device_tree(*macs[name]) for name in sorted(macs))
+                         + gzip.compress(b'u-boot', mtime=0))
+        self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
 
     def flag(self, name):
         return re.search(rf'(?m)^  {name} = (true|false);$', (ROOT / 'overlay.nix').read_text())[1] == 'true'
