@@ -266,14 +266,14 @@ class NativeCacheInputsTests(unittest.TestCase):
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
         )
-        for pkg in ('mesa', 'aura'):
+        for pkg in ('mesa', 'aura', 'rusticl', 'kwin', 'firefox'):
             self.assertEqual(
                 module.gcp_build_invocations(meta, pkg, jobs=[{**job, 'name': f'hardware ({pkg})'}]),
                 {uri: 73},
             )
         self.assertEqual(module.gcp_build_invocations(meta, 'mesa', jobs=[job]), {})
         self.assertEqual(module.gcp_build_invocations(meta, 'audio', jobs=[{**job, 'name': 'hardware (audio)'}]), {})
-        self.assertEqual(module.gcp_build_invocations(meta, 'firefox', jobs=[{**job, 'name': 'hardware (firefox)'}]), {})
+        self.assertEqual(module.gcp_build_invocations(meta, 'flatpak-gl', jobs=[{**job, 'name': 'hardware (flatpak-gl)'}]), {})
         self.assertEqual(
             module.gcp_build_invocations(meta, 'kernel', repository='other/nixos-aurora', jobs=[job]),
             {},
@@ -444,8 +444,9 @@ class NativeCacheInputsTests(unittest.TestCase):
     def test_checks_workflow_and_gcp_build_script_wiring(self):
         workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
-        self.assertIn("contains(fromJSON('[\"kernel\",\"mesa\",\"aura\"]'), matrix.package)", workflow)
-        self.assertIn("'aurora-gcp-arm64'", workflow)
+        for pkg in sorted(module.GCP_PACKAGES):
+            self.assertIn(f'"{pkg}"', workflow)
+        self.assertIn('aurora-gcp-arm64', workflow)
         self.assertIn("bash .github/ci/build-nix-on-gcp.sh", workflow)
         script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
         self.assertTrue(script.is_file())
