@@ -18,7 +18,11 @@ REPOSITORY = 'aurora-silicon/nixos-aurora'
 WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
-GCP_PACKAGES = frozenset({'aura', 'kernel', 'mesa'})
+GCP_PACKAGES = frozenset({
+    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
+    'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
+    'pipewire', 'plymouth', 'rusticl',
+})
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
 
