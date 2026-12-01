@@ -9,6 +9,7 @@ honours Retry-After) instead of fetchurl's three quick retries, which fail on
 codeload rate limits. Every archive is checked against sources.json first.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -122,23 +123,46 @@ def select_sources(packages, known):
     return sorted(key for key in selected if key in known)
 
 
+def prefetch(key, archive, temporary, token):
+    name, urls, digest = archive
+    store = subprocess.check_output(
+        ['nix-store', '--print-fixed-path', 'sha256', digest, name], text=True,
+    ).strip()
+    if subprocess.run(
+        ['nix-store', '--check-validity', store],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0:
+        return f'{key}: {store} (already in the Nix store)'
+
+    # Separate working directories preserve the archive basename even when two
+    # pins use the same name. Only the verified file enters the store.
+    with tempfile.TemporaryDirectory(dir=temporary) as directory:
+        path = Path(directory) / name
+        used = lib.download(urls, path, sha256=digest, token=token)
+        imported = subprocess.check_output(
+            ['nix-store', '--add-fixed', 'sha256', str(path)], text=True,
+        ).strip()
+    if imported != store:
+        raise ValueError(f'{key}: expected {store}, imported {imported}')
+    return f'{key}: {store} (from {used})'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('packages', nargs='*', help='flake packages about to be built (default: every source)')
+    parser.add_argument('--jobs', type=int, choices=range(1, 9), default=1,
+                        help='maximum concurrent archive imports (default: 1)')
     args = parser.parse_args()
     known = archives()
     try:
         wanted = select_sources(args.packages, known)
     except ValueError as error:
         parser.error(str(error))
-    with tempfile.TemporaryDirectory(prefix='aurora-prefetch-') as temporary:
-        for key in wanted:
-            name, urls, digest = known[key]
-            path = Path(temporary) / name
-            used = lib.download(urls, path, sha256=digest, token=os.environ.get('GH_TOKEN'))
-            store = subprocess.check_output(['nix-store', '--add-fixed', 'sha256', str(path)], text=True).strip()
-            path.unlink()
-            print(f'{key}: {store} (from {used})')
+    token = os.environ.get('GH_TOKEN')
+    with tempfile.TemporaryDirectory(prefix='aurora-prefetch-') as temporary, \
+            ThreadPoolExecutor(max_workers=args.jobs) as workers:
+        for result in workers.map(lambda key: prefetch(key, known[key], temporary, token), wanted):
+            print(result, flush=True)
 
 
 if __name__ == '__main__':
