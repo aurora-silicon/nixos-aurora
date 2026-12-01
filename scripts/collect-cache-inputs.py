@@ -20,6 +20,7 @@ def collect(runs, output, previous):
         raise ValueError('Use a new candidate cache directory')
     expected = expected_outputs()
     covered = store_paths(previous) if previous else set()
+    previous_narinfos = {Path(path).name.split('-', 1)[0] + '.narinfo' for path in covered}
     needed = {name for name, item in expected.items() if not set(item['outputs']) <= covered}
     output.mkdir(parents=True)
     records = []
@@ -54,18 +55,45 @@ def collect(runs, output, previous):
                 if verified is None:
                     continue
                 build, cache, paths = verified
-                for path in cache.rglob('*'):
+                needed_nars = set()
+                narinfos = []
+                for path in sorted(cache.rglob('*')):
                     if path.is_dir():
                         continue
                     relative = path.relative_to(cache)
-                    if not (relative.name == 'nix-cache-info' and len(relative.parts) == 1
-                            or re.fullmatch(r'[a-z0-9]{32}[.]narinfo', str(relative))
-                            or re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', str(relative))):
-                        # closure.json is evidence, not a cache object.
-                        if str(relative) == 'closure.json':
+                    if relative.name == 'nix-cache-info' and len(relative.parts) == 1:
+                        merge_file(path, output / relative)
+                    elif re.fullmatch(r'[a-z0-9]{32}[.]narinfo', str(relative)):
+                        if relative.name in previous_narinfos:
+                            # Reuse the immutable signed entry from the base snapshot.
+                            # Re-exporting an already-published dependency risks
+                            # conflicting with a non-deterministic rebuild (e.g.
+                            # buildFHSEnv) that was not substituted during CI.
                             continue
+                        narinfos.append((path, relative))
+                    elif re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', str(relative)):
+                        if path.is_symlink() or not path.is_file():
+                            raise ValueError('Cache input must be a regular file')
+                        continue
+                    elif str(relative) == 'closure.json':
+                        # closure.json is evidence, not a cache object.
+                        continue
+                    else:
                         raise ValueError('Unexpected exported cache file')
+                for path, relative in narinfos:
+                    if path.is_symlink() or not path.is_file():
+                        raise ValueError('Cache input must be a regular file')
+                    urls = [line.removeprefix('URL: ') for line in path.read_text().splitlines()
+                            if line.startswith('URL: ')]
+                    if len(urls) != 1 or not re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', urls[0]):
+                        raise ValueError('Unexpected exported NAR path')
+                    needed_nars.add(urls[0])
                     merge_file(path, output / relative)
+                for nar in sorted(needed_nars):
+                    source_nar = cache / nar
+                    if source_nar.is_symlink() or not source_nar.is_file():
+                        raise ValueError('Missing exported NAR archive')
+                    merge_file(source_nar, output / nar)
                 covered.update(paths)
                 record = {'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
                           'artifact_digest': artifact['digest'], 'package': match[1], 'build': build}
