@@ -157,6 +157,95 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertTrue({'--all', '--no-trust'}.issubset(command))
         self.assertTrue(run.call_args.kwargs['check'])
 
+    def test_collect_skips_already_published_dependencies_and_avoids_rebuild_conflict(self):
+        from contextlib import contextmanager
+        import importlib.util
+
+        scripts = Path(__file__).resolve().parents[1] / 'scripts'
+
+        def load(name, filename):
+            spec = importlib.util.spec_from_file_location(name, scripts / filename)
+            loaded = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(loaded)
+            return loaded
+
+        collector = load('collect_cache_inputs_test', 'collect-cache-inputs.py')
+        publication = load('prepare_cache_publication_test', 'prepare-cache-publication.py')
+
+        dep_hash = 'a' * 32
+        new_hash = 'b' * 32
+        dep_path = f'/nix/store/{dep_hash}-steam-fhsenv-rootfs'
+        new_path = f'/nix/store/{new_hash}-steam'
+        base = 'https://github.com/aurora-silicon/nixos-aurora/releases/download/cache-testing-previous'
+
+        previous = self.root / 'previous'
+        previous.mkdir()
+        (previous / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (previous / f'{dep_hash}.narinfo').write_text(
+            f'StorePath: {dep_path}\nURL: {base}/prevdep.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:prevfile\nFileSize: 12\n'
+            'NarHash: sha256:prevnar\nNarSize: 100\nReferences: \nSig: test:prev-sig\n')
+
+        unpacked = self.root / 'unpacked'
+        cache = unpacked / 'cache'
+        (cache / 'nar').mkdir(parents=True)
+        (cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (cache / 'nar/rebuiltdep.nar.zst').write_bytes(b'non-deterministic rebuild')
+        (cache / 'nar/newpkg.nar.zst').write_bytes(b'new steam wrapper')
+        # Rebuilt dependency has a different NarHash/NarSize than previous.
+        (cache / f'{dep_hash}.narinfo').write_text(
+            f'StorePath: {dep_path}\nURL: nar/rebuiltdep.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:rebuiltfile\nFileSize: 25\n'
+            'NarHash: sha256:rebuiltnar\nNarSize: 200\nReferences: \n')
+        (cache / f'{new_hash}.narinfo').write_text(
+            f'StorePath: {new_path}\nURL: nar/newpkg.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:newfile\nFileSize: 17\n'
+            f'NarHash: sha256:newnar\nNarSize: 50\nReferences: {dep_hash}-steam-fhsenv-rootfs\n')
+
+        expected = {'steam': {'drvPath': '/nix/store/steam.drv', 'outputs': [new_path]}}
+        artifact = {'id': 42, 'name': 'nix-steam-closure', 'expired': False, 'digest': 'sha256:art'}
+        build = [{'drvPath': '/nix/store/steam.drv', 'outputs': {'out': new_path}}]
+
+        @contextmanager
+        def fake_artifact(*_args, **_kwargs):
+            yield unpacked
+
+        def fake_gh(route):
+            if route.endswith('/actions/runs/99'):
+                return self.metadata
+            if route.endswith('/actions/runs/99/artifacts?per_page=100'):
+                return {'total_count': 1, 'artifacts': [artifact]}
+            raise AssertionError('unexpected route: ' + route)
+
+        candidate = self.root / 'candidate'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=fake_gh), \
+             patch.object(collector, 'attests', return_value=False), \
+             patch.object(collector, 'authenticated_artifact', side_effect=fake_artifact), \
+             patch.object(collector, 'verified_cache', return_value=(build, cache, {dep_path, new_path})), \
+             patch.object(collector.subprocess, 'run') as git_run, \
+             patch.object(collector.subprocess, 'check_output', return_value='c' * 40):
+            git_run.return_value.returncode = 0
+            proof = collector.collect(['99'], candidate, previous)
+
+        self.assertEqual(len(proof['native_inputs']), 1)
+        self.assertTrue((candidate / f'{new_hash}.narinfo').is_file())
+        self.assertTrue((candidate / 'nar/newpkg.nar.zst').is_file())
+        self.assertFalse((candidate / f'{dep_hash}.narinfo').exists())
+        self.assertFalse((candidate / 'nar/rebuiltdep.nar.zst').exists())
+
+        # Preparing the publication merges the new output with previous's
+        # immutable signed dependency without raising a signed-identity conflict.
+        (candidate / f'{new_hash}.narinfo').write_text(
+            (candidate / f'{new_hash}.narinfo').read_text() + 'Sig: test:new-sig\n')
+        pub_out = self.root / 'publication'
+        records = publication.prepare(
+            candidate, pub_out, base.replace('previous', 'next'), previous,
+            commit='c' * 40, expected=expected)
+        self.assertEqual([r['store_path'] for r in records], [new_path])
+        self.assertEqual((pub_out / 'site/cache' / f'{dep_hash}.narinfo').read_bytes(),
+                         (previous / f'{dep_hash}.narinfo').read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()
