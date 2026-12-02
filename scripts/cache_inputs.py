@@ -110,6 +110,11 @@ def current_build(record, expected):
             and set(record[0]['outputs'].values()) == set(expected['outputs']))
 
 
+def narinfo_identity(path):
+    """Every narinfo field except signatures, which independent exports may differ in."""
+    return [line for line in path.read_text().splitlines() if not line.startswith('Sig: ')]
+
+
 def merge_file(source, target):
     if source.is_symlink() or not source.is_file():
         raise ValueError('Cache input must be a regular file')
@@ -120,9 +125,7 @@ def merge_file(source, target):
             # Keep the first valid signature only when every other field agrees.
             if source.suffix != '.narinfo':
                 raise ValueError('Conflicting cache transport: ' + source.name)
-            without_signatures = lambda p: [line for line in p.read_text().splitlines()
-                                             if not line.startswith('Sig: ')]
-            if without_signatures(source) != without_signatures(target):
+            if narinfo_identity(source) != narinfo_identity(target):
                 raise ValueError('Conflicting cache identity: ' + source.name)
     else:
         shutil.copyfile(source, target)

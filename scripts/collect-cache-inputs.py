@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cache_inputs import (  # noqa: E402
     ROOT, REPOSITORY, MissingOutputs, authenticated_artifact, attests,
     expected_outputs, gcp_build_invocations, gh_json, merge_file,
-    newest_per_name, store_paths, validate_build, verified_cache,
+    narinfo_identity, newest_per_name, store_paths, validate_build, verified_cache,
 )
 
 
@@ -24,6 +24,8 @@ def collect(runs, output, previous):
     needed = {name for name, item in expected.items() if not set(item['outputs']) <= covered}
     output.mkdir(parents=True)
     records = []
+    served = {}
+    superseded = []
     for run in runs:
         metadata = gh_json(f'repos/{REPOSITORY}/actions/runs/{run}')
         validate_build(metadata, lambda commit: subprocess.run(
@@ -80,15 +82,46 @@ def collect(runs, output, previous):
                         continue
                     else:
                         raise ValueError('Unexpected exported cache file')
+                own_outputs = set(expected[match[1]]['outputs'])
+                origin = {'package': match[1], 'run': run, 'artifact_id': artifact['id']}
                 for path, relative in narinfos:
                     if path.is_symlink() or not path.is_file():
                         raise ValueError('Cache input must be a regular file')
-                    urls = [line.removeprefix('URL: ') for line in path.read_text().splitlines()
-                            if line.startswith('URL: ')]
+                    lines = path.read_text().splitlines()
+                    urls = [line.removeprefix('URL: ') for line in lines if line.startswith('URL: ')]
                     if len(urls) != 1 or not re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', urls[0]):
                         raise ValueError('Unexpected exported NAR path')
+                    stores = [line.removeprefix('StorePath: ') for line in lines if line.startswith('StorePath: ')]
+                    if len(stores) != 1:
+                        raise ValueError('Unexpected exported store path')
+                    own = stores[0] in own_outputs
+                    target = output / relative
+                    if target.exists() and narinfo_identity(path) != narinfo_identity(target):
+                        # Separate jobs rebuild shared, non-deterministic
+                        # dependencies (graphics carries its own lavapipe).
+                        # Each package's own job supplies its declared
+                        # outputs, so out and debug come from one build;
+                        # otherwise the first authenticated export is kept.
+                        kept = served[relative.name]
+                        if kept['own'] == own:
+                            if own:
+                                raise ValueError('Conflicting cache identity: ' + relative.name)
+                            superseded.append({'store_path': stores[0], 'kept': kept['origin'],
+                                               'skipped': origin})
+                            continue
+                        if kept['own']:
+                            superseded.append({'store_path': stores[0], 'kept': kept['origin'],
+                                               'skipped': origin})
+                            continue
+                        superseded.append({'store_path': stores[0], 'kept': origin,
+                                           'skipped': kept['origin']})
+                        del served[relative.name]
+                        target.unlink()
+                        if all(entry['url'] != kept['url'] for entry in served.values()):
+                            (output / kept['url']).unlink(missing_ok=True)
                     needed_nars.add(urls[0])
-                    merge_file(path, output / relative)
+                    merge_file(path, target)
+                    served.setdefault(relative.name, {'own': own, 'url': urls[0], 'origin': origin})
                 for nar in sorted(needed_nars):
                     source_nar = cache / nar
                     if source_nar.is_symlink() or not source_nar.is_file():
@@ -107,7 +140,7 @@ def collect(runs, output, previous):
         raise ValueError('The previous snapshot already covers every current output')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     return {'schema': 1, 'commit': commit, 'expected': expected, 'native_inputs': records,
-            'previous_metadata': previous is not None}
+            'superseded_copies': superseded, 'previous_metadata': previous is not None}
 
 
 def main():
