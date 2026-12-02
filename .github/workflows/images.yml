@@ -20,16 +20,11 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
-      use_gcp: ${{ steps.gate.outputs.use_gcp }}
       system_ref: ${{ steps.gate.outputs.system_ref }}
       stage2_ref: ${{ steps.gate.outputs.stage2_ref }}
     steps:
       - id: gate
         env:
-          AURORA_NIXOS_GCP_ARM64: ${{ vars.AURORA_NIXOS_GCP_ARM64 }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref }}
-          REPO_NAME: ${{ github.repository }}
           DESKTOP: ${{ inputs.desktop }}
           CHANNEL: ${{ inputs.channel || 'testing' }}
         run: |
@@ -41,17 +36,9 @@ jobs:
             stage2_ref="$system_ref.config.system.build.auroraStage2"
           fi
           printf 'system_ref=%s\nstage2_ref=%s\n' "$system_ref" "$stage2_ref" >> "$GITHUB_OUTPUT"
-          if [[ "$AURORA_NIXOS_GCP_ARM64" == "on" \
-             && "$REPO_NAME" == "aurora-silicon/nixos-aurora" \
-             && "$REF_NAME" == "refs/heads/main" \
-             && "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "use_gcp=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "use_gcp=false" >> "$GITHUB_OUTPUT"
-          fi
   closures:
     needs: plan
-    runs-on: ${{ needs.plan.outputs.use_gcp == 'true' && fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
@@ -71,7 +58,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
-        if: runner.environment == 'github-hosted'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -82,7 +68,6 @@ jobs:
             extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Import this commit's verified hardware builds
-        if: runner.environment == 'github-hosted'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -92,10 +77,8 @@ jobs:
       # cache (or codeload with Retry-After backoff), verified against
       # sources.json, instead of fetchurl's three quick retries.
       - name: Fetch pinned sources with verification and rate-limit backoff
-        if: runner.environment == 'github-hosted'
         run: python3 scripts/prefetch-sources.py --jobs 4
       - name: Build and export pinned system and installer closures
-        if: runner.environment == 'github-hosted'
         env:
           DESKTOP: ${{ inputs.desktop }}
         run: |
@@ -122,12 +105,6 @@ jobs:
             --aura ./aura \
             --grub ./grub \
             --stage2 ./result-stage2
-      - name: Build and export pinned system and installer closures on the 32-vCPU pool
-        if: runner.environment == 'self-hosted'
-        env:
-          DESKTOP: ${{ inputs.desktop }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/ci/build-image-closures-on-gcp.sh "$DESKTOP"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
@@ -175,20 +152,18 @@ jobs:
           ARTIFACT_ID: ${{ needs.closures.outputs.artifact_id }}
           ARTIFACT_DIGEST: sha256:${{ needs.closures.outputs.artifact_digest }}
           DESKTOP: ${{ inputs.desktop }}
-          USE_GCP: ${{ needs.plan.outputs.use_gcp }}
         run: |
           python3 scripts/image_closures.py import \
             --run-id "$RUN_ID" \
             --artifact-id "$ARTIFACT_ID" \
             --artifact-digest "$ARTIFACT_DIGEST" \
             --desktop "$DESKTOP" \
-            --use-gcp "$USE_GCP" \
+            --use-gcp false \
             --output build-import.json
       - name: Realize and verify image closures
         env:
           SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
           STAGE2_REF: ${{ needs.plan.outputs.stage2_ref }}
-          USE_GCP: ${{ needs.plan.outputs.use_gcp }}
         run: |
           nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
           nix build --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
@@ -197,9 +172,6 @@ jobs:
           nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
           python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
           python3 scripts/dbus-service-names.py ./system
-          if [[ "$USE_GCP" == "true" ]]; then
-            nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
-          fi
       - name: Assemble the installer filesystem bundle
         env:
           DESKTOP: ${{ inputs.desktop }}

@@ -444,14 +444,16 @@ class NativeCacheInputsTests(unittest.TestCase):
     def test_checks_workflow_and_gcp_build_script_wiring(self):
         workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
-        for pkg in sorted(module.GCP_PACKAGES):
-            self.assertIn(f'"{pkg}"', workflow)
-        self.assertIn('aurora-gcp-arm64', workflow)
-        self.assertIn("bash .github/ci/build-nix-on-gcp.sh", workflow)
+        hardware, kernel = workflow.split('  hardware:\n')[1].split('  kernel:\n')
+        self.assertNotIn('aurora-gcp-arm64', hardware)
+        self.assertIn('max-parallel: 2', hardware)
+        self.assertNotIn('max-parallel', kernel)
+        self.assertIn('aurora-gcp-arm64', kernel)
+        self.assertIn('name: hardware (${{ matrix.package }})', kernel)
+        self.assertIn('bash .github/ci/build-nix-on-gcp.sh', hardware)
         script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
-        # The dispatcher and the native driver must admit the same package names.
         selector = script.read_text().split('case "$package" in', 1)[1].split(') ;;', 1)[0]
-        self.assertEqual(set(selector.strip().split('|')), module.GCP_PACKAGES)
+        self.assertEqual(set(selector.strip().split('|')), {'kernel', 'kernel-edge'})
         subprocess.run(['bash', '-n', str(script)], check=True)
 
 

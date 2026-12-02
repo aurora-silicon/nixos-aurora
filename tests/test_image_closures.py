@@ -2,7 +2,6 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -145,16 +144,12 @@ class ImageClosuresTests(unittest.TestCase):
             self.assertEqual(len(copy_cmds), 1)
             self.assertEqual(copy_cmds[0][-2:], [P_BASE, P_TOP])
 
-    def test_images_workflow_and_gcp_script_wiring(self):
+    def test_new_images_require_hosted_closure_provenance(self):
         workflow = (module.ROOT / '.github/workflows/images.yml').read_text()
-        self.assertIn('AURORA_NIXOS_GCP_ARM64', workflow)
-        self.assertIn('"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]', workflow)
-        self.assertIn('bash .github/ci/build-image-closures-on-gcp.sh', workflow)
+        self.assertNotIn('aurora-gcp-arm64', workflow)
+        self.assertEqual(workflow.count('runs-on: ubuntu-24.04-arm'), 2)
         self.assertIn('scripts/image_closures.py import', workflow)
-        self.assertIn('runs-on: ubuntu-24.04-arm', workflow)
-        script = module.ROOT / '.github/ci/build-image-closures-on-gcp.sh'
-        self.assertTrue(script.is_file())
-        subprocess.run(['bash', '-n', str(script)], check=True)
+        self.assertIn('--use-gcp false', workflow)
 
 
 if __name__ == '__main__':

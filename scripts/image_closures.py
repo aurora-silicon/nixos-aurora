@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Export and authenticate prebuilt unsigned NixOS image closures.
 
-Used by images.yml to split heavy Arm64 Nix compilation (on the 32-vCPU
-aurora-gcp-arm64 pool or hosted fallback) from privileged image assembly and
-GitHub-hosted provenance attestation on ubuntu-24.04-arm.
+The hosted ARM closure build exports an attested archive for the separate
+image assembly job. Historical archives can also carry GCP provenance.
 """
 import argparse
 from collections import deque

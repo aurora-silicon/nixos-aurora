@@ -3,7 +3,7 @@ set -euo pipefail
 
 package=${1:?package required}
 case "$package" in
-  aura|docker|fex|firefox|fprintd|kernel|kernel-edge|kwin|lavapipe|lavapipe-edge|libfprint|libva-v4l2-request-avd|mesa|mesa-edge|mutter|pipewire|plymouth|rusticl|rusticl-edge) ;;
+  kernel|kernel-edge) ;;
   *) exit 2 ;;
 esac
 
