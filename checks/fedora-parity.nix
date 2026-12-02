@@ -106,10 +106,10 @@ let
           && !(lib.elem value.pkgs.omdrop-awdl config.systemd.packages);
         "aurora-diag stays off unless asked for, as on Fedora and ALARM" = !config.aurora.diag.enable
           && !(lib.elem value.pkgs.aurora-diag config.environment.systemPackages);
-        "Flatpak uses the Aurora repository" = config.services.flatpak.enable
+        "Flatpak and FEX use the native Mesa revision" = config.services.flatpak.enable
           && config.aurora.flatpak.enable
-          && config.aurora.flatpak.package.commit == pkgs.aurora-flatpak-gl.commit
-          && config.aurora.flatpak.package.commit == pkgs.aurora-fex-mesa.commit;
+          && config.aurora.flatpak.package.commit == config.hardware.graphics.package.auroraCommit
+          && config.aurora.fexMesa.package.commit == config.hardware.graphics.package.auroraCommit;
         "the image installs and pins GL before desktop login" =
           lib.elem "multi-user.target" config.systemd.services.aurora-flatpak-gl.wantedBy
           && lib.elem "display-manager.service" config.systemd.services.aurora-flatpak-gl.before;
