@@ -168,21 +168,14 @@ index 0000000..03f9ff7
 +        g_test_add_func ("/color/ambient/limits", test_limits);
 +        g_test_add_func ("/color/ambient/ramp", test_ramp);
 +        g_test_add_func ("/color/ambient/compose", test_compose);
-+        int ret;
-+        test_bus = g_test_dbus_new (G_TEST_DBUS_NONE);
-+        g_test_dbus_up (test_bus);
-+        g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (test_bus), TRUE);
-+        ret = g_test_run ();
-+        g_test_dbus_down (test_bus);
-+        g_clear_object (&test_bus);
-+        return ret;
++        return g_test_run ();
 +}
 diff --git a/plugins/color/ambient-service-test.c b/plugins/color/ambient-service-test.c
 new file mode 100644
 index 0000000..b88015f
 --- /dev/null
 +++ b/plugins/color/ambient-service-test.c
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,396 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + *
 + * Runs the ambient white point object against fake iio-sensor-proxy and
@@ -570,7 +563,14 @@ index 0000000..b88015f
 +        g_test_add ("/color/ambient-service/no-colour-channel", Fixture, NULL, setup, test_no_colour_channel, teardown);
 +        g_test_add ("/color/ambient-service/no-reading", Fixture, NULL, setup, test_no_reading, teardown);
 +        g_test_add ("/color/ambient-service/pause", Fixture, NULL, setup, test_pause, teardown);
-+        return g_test_run ();
++        int ret;
++        test_bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++        g_test_dbus_up (test_bus);
++        g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (test_bus), TRUE);
++        ret = g_test_run ();
++        g_test_dbus_down (test_bus);
++        g_clear_object (&test_bus);
++        return ret;
 +}
 diff --git a/plugins/color/ambient-test-vectors.h b/plugins/color/ambient-test-vectors.h
 new file mode 100644
