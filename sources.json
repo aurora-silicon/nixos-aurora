@@ -21,21 +21,21 @@
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
-    "commit": "16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "version": "1.0.0b18",
-    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "archive_root": "aura-16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "sha256": "7458c050b28bd6a273ed76ade25ac6a663eb63349a1bdb46c01174032d6af763",
-    "nix_hash": "sha256-dFjAULKL1qJz7Xat4lrGpmPrYzSaG9tGwBF0Ay1q92M="
+    "commit": "b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "version": "1.0.0b19",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "archive_root": "aura-b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "sha256": "8d72ae02d2a131743d454d4c060b10c831cd7ed1281d6f75f18825f3dae05a0b",
+    "nix_hash": "sha256-jXKuAtKhMXQ9RU1MBgsQyDHNftEoHW918Ygl89rgWgs="
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "1ee10f7efb8b5b282f10a8c6322addfe2d606164",
+    "commit": "5c0d5fe1a222edac2ffad2face9c720a443b7c06",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/1ee10f7efb8b5b282f10a8c6322addfe2d606164",
-    "archive_root": "u-boot-1ee10f7efb8b5b282f10a8c6322addfe2d606164",
-    "sha256": "461b01126aa66c5b1f60412cabd7dc5f0d2b7b5f813252349b07292b5b4ee401",
-    "nix_hash": "sha256-RhsBEmqmbFsfYEEsq9fcXw0re1+BMlI0mwcpK1tO5AE="
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/5c0d5fe1a222edac2ffad2face9c720a443b7c06",
+    "archive_root": "u-boot-5c0d5fe1a222edac2ffad2face9c720a443b7c06",
+    "sha256": "a12b42e7bc54e349726b9ec60d58feeaaf137c6ef8ad8e1091a9236f32d381c7",
+    "nix_hash": "sha256-oStC57xU40lya57GDVj+6q8TfG74rY4QkakjbzLTgcc="
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
@@ -135,12 +135,12 @@
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "b6ed8eccab66715249669fc3f68f2be0a37972fb",
+    "commit": "eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/b6ed8eccab66715249669fc3f68f2be0a37972fb",
-    "archive_root": "speakerguardd-b6ed8eccab66715249669fc3f68f2be0a37972fb",
-    "sha256": "74f9238a5514044f5caba1f1d9af3f273dc3b4fdee16a74ebe76231a722b13c5",
-    "nix_hash": "sha256-dPkjilUUBE9cq6Hx2a8/Jz3DtP3uFqdOvnYjGnIrE8U="
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
+    "archive_root": "speakerguardd-eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
+    "sha256": "021ac63c3e486c4ee1d7d70b7859e3520addf1dde3c99df5bda36992acf06f5b",
+    "nix_hash": "sha256-AhrGPD5IbE7h19cLeFnjUgrd8d3jyZ31vaNpkqzwb1s="
   },
   "alsa-ucm-conf-aurora": {
     "repository": "https://github.com/aurora-silicon/alsa-ucm-conf-asahi",
@@ -448,12 +448,12 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "b6ed8eccab66715249669fc3f68f2be0a37972fb",
+    "commit": "eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/b6ed8eccab66715249669fc3f68f2be0a37972fb",
-    "archive_root": "speakerguardd-b6ed8eccab66715249669fc3f68f2be0a37972fb",
-    "sha256": "74f9238a5514044f5caba1f1d9af3f273dc3b4fdee16a74ebe76231a722b13c5",
-    "nix_hash": "sha256-dPkjilUUBE9cq6Hx2a8/Jz3DtP3uFqdOvnYjGnIrE8U="
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
+    "archive_root": "speakerguardd-eccb71c2a71ffc3b9cd9b6653c264b7469f612e0",
+    "sha256": "021ac63c3e486c4ee1d7d70b7859e3520addf1dde3c99df5bda36992acf06f5b",
+    "nix_hash": "sha256-AhrGPD5IbE7h19cLeFnjUgrd8d3jyZ31vaNpkqzwb1s="
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
