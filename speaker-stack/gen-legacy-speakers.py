@@ -7,8 +7,9 @@ usage: gen-legacy-speakers.py <aurora-speaker-stack> <full install root> <output
 
 From the install's WirePlumber configuration it keeps the speaker graph
 rules (create-filter rules whose graph is a graph*.json), the ALSA rules for
-the same speaker PCMs or for the node the graphs target, and the raw speaker
-volume lock. It copies those graphs, every FIR they load and the lock script
+the same speaker PCMs or for the node the graphs target, the raw speaker
+volume lock, and the main profile's requirements for the lock and for
+node.software-dsp (which turns graph rules into filters). It copies those graphs, every FIR they load and the lock script
 to the output root and writes one WirePlumber fragment that is installed
 outside wireplumber.conf.d: aurora-speaker-stack links it in only when the
 user selects speakersafetyd. Every speaker PCM the fragment names is then
@@ -92,8 +93,9 @@ def main(tool_path, full, out):
     if len(lock) != 1 or not isinstance(lock[0].get("provides"), str):
         raise SystemExit(f"the install has no single {tool.LEGACY_VOLUME_LOCK_SCRIPT} component")
     feature = lock[0]["provides"]
-    if profiles.get(tool.WP_PROFILE, {}).get(feature) != "required":
-        raise SystemExit(f"the install's {tool.WP_PROFILE} profile does not require {feature}")
+    for need in (feature, tool.WP_SOFTWARE_DSP):
+        if profiles.get(tool.WP_PROFILE, {}).get(need) != "required":
+            raise SystemExit(f"the install's {tool.WP_PROFILE} profile does not require {need}")
 
     if out.exists():
         shutil.rmtree(out)
@@ -106,7 +108,7 @@ def main(tool_path, full, out):
         ("monitor.alsa.rules", alsa_rules),
         ("node.software-dsp.rules", speaker_rules),
         ("wireplumber.components", lock),
-        ("wireplumber.profiles", {tool.WP_PROFILE: {feature: "required"}}),
+        ("wireplumber.profiles", {tool.WP_PROFILE: {feature: "required", tool.WP_SOFTWARE_DSP: "required"}}),
     ]
     body = ("# The Asahi speaker DSP (graphs, raw speaker node, raw speaker volume lock)\n"
             "# for speakersafetyd. Generated from asahi-audio by gen-legacy-speakers.py.\n"

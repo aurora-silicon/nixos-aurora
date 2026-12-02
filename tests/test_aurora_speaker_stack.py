@@ -726,13 +726,17 @@ class LegacyDspPackageTests(unittest.TestCase):
         self.assertFalse(self.mod.enable_legacy_dsp(root=self.root))
         self.assertFalse(self.link.is_symlink())
 
-    def _live_select(self, ready, restart_rc=0):
+    def _live_select(self, ready, restart_rc=0, helper=None, stop_rc=0):
         live_fragment = self.fragment
         live_link = self.link
+        self.calls = []
 
         def fake_run(cmd, check=False, env=None):
+            self.calls.append((list(cmd), live_link.is_symlink()))
             if cmd == ["systemctl", "restart", "speakersafetyd.service"]:
                 return mock.Mock(returncode=restart_rc, stdout="", stderr="failed" if restart_rc else "")
+            if helper and cmd == [helper, "session-stop"]:
+                return mock.Mock(returncode=stop_rc, stdout="", stderr="pipewire.service stuck" if stop_rc else "")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         with mock.patch("os.geteuid", return_value=0), \
@@ -742,12 +746,12 @@ class LegacyDspPackageTests(unittest.TestCase):
                                return_value=[{"card": "0", "id": "AppleJ314", "interface_control": "dual"}]), \
              mock.patch.object(self.mod, "install_speakersafetyd"), \
              mock.patch.object(self.mod, "legacy_dsp_ready", return_value=ready), \
-             mock.patch.object(self.mod, "find_provision_helper", return_value=None), \
-             mock.patch.object(self.mod, "switch_kernel_interlock", return_value=True), \
+             mock.patch.object(self.mod, "find_provision_helper", return_value=helper), \
+             mock.patch.object(self.mod, "switch_kernel_interlock", return_value=True) as self.switch_mock, \
              mock.patch.object(self.mod, "systemd_running", return_value=True), \
              mock.patch("shutil.which", return_value="/usr/bin/systemctl"), \
              mock.patch.object(self.mod, "run_cmd", side_effect=fake_run), \
-             mock.patch.object(self.mod, "mask_units"), \
+             mock.patch.object(self.mod, "mask_units") as self.mask_mock, \
              mock.patch.object(self.mod, "unmask_and_preset_units"), \
              mock.patch.object(self.mod, "install_speakersafetyd_dropin"), \
              mock.patch.object(self.mod, "remove_speakersafetyd_dropin"):
@@ -763,6 +767,25 @@ class LegacyDspPackageTests(unittest.TestCase):
         self.link.symlink_to(self.fragment)
         self.assertEqual(self._live_select(ready=False), 1)
         self.assertTrue(self.link.is_symlink())
+
+    def test_live_session_stop_failure_changes_nothing(self):
+        helper = "/usr/libexec/speakerguardd-v2/speakerguardd-provision"
+        self.assertEqual(self._live_select(ready=True, helper=helper, stop_rc=1), 1)
+        self.assertFalse(self.link.is_symlink())
+        self.assertFalse(self.cfg.exists())
+        self.switch_mock.assert_not_called()
+        self.mask_mock.assert_not_called()
+        cmds = [c for c, _ in self.calls]
+        self.assertNotIn([helper, "deactivate", "--graph-unit", "speakerguardd-v2-graph.service"], cmds)
+        # What did stop starts again, after the link is gone.
+        self.assertIn(([helper, "session-start"], False), self.calls)
+
+    def test_live_session_stop_success_switches(self):
+        helper = "/usr/libexec/speakerguardd-v2/speakerguardd-provision"
+        self.assertEqual(self._live_select(ready=True, helper=helper, stop_rc=0), 0)
+        self.assertTrue(self.link.is_symlink())
+        self.switch_mock.assert_called_once_with("speakersafetyd")
+        self.assertEqual([c for c, _ in self.calls][-1], [helper, "session-start"])
 
     def test_live_select_links_and_restart_failure_unlinks(self):
         self.assertEqual(self._live_select(ready=True), 0)
