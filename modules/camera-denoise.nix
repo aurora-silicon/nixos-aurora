@@ -88,6 +88,7 @@ in {
 
   config = lib.mkIf cfg.enable {
     services.pipewire.enable = lib.mkDefault true;
+    services.pipewire.wireplumber.configPackages = [ cfg.package ];
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
     systemd.user.services.aurora-camera-denoise.wantedBy = [ "pipewire.service" ];
