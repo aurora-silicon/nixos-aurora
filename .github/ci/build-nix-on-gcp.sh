@@ -3,7 +3,7 @@ set -euo pipefail
 
 package=${1:?package required}
 case "$package" in
-  aura|docker|fex|firefox|fprintd|kernel|kwin|lavapipe|libfprint|libva-v4l2-request-avd|mesa|mutter|pipewire|plymouth|rusticl) ;;
+  aura|docker|fex|firefox|fprintd|kernel|kernel-edge|kwin|lavapipe|lavapipe-edge|libfprint|libva-v4l2-request-avd|mesa|mesa-edge|mutter|pipewire|plymouth|rusticl|rusticl-edge) ;;
   *) exit 2 ;;
 esac
 
@@ -62,7 +62,7 @@ podman run --rm --pull=missing --security-opt=no-new-privileges \
     git config --global --add safe.directory /src
     avail=$(df --output=avail -B1 /nix | tail -1)
     if (( avail < 64424509440 )); then
-      nix store gc --max-freed 42949672960
+      nix store gc --max 42949672960
     fi
     nix shell --inputs-from . nixpkgs#python3 nixpkgs#jq -c bash -euo pipefail -c '\''
       python3 scripts/prefetch-sources.py "$PACKAGE"

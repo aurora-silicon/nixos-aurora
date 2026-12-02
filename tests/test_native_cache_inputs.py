@@ -449,7 +449,9 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertIn('aurora-gcp-arm64', workflow)
         self.assertIn("bash .github/ci/build-nix-on-gcp.sh", workflow)
         script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
-        self.assertTrue(script.is_file())
+        # The dispatcher and the native driver must admit the same package names.
+        selector = script.read_text().split('case "$package" in', 1)[1].split(') ;;', 1)[0]
+        self.assertEqual(set(selector.strip().split('|')), module.GCP_PACKAGES)
         subprocess.run(['bash', '-n', str(script)], check=True)
 
 

@@ -66,7 +66,7 @@ podman run --rm --pull=missing --security-opt=no-new-privileges \
     git config --global --add safe.directory /src
     avail=$(df --output=avail -B1 /nix | tail -1)
     if (( avail < 32212254720 )); then
-      nix store gc --max-freed 21474836480
+      nix store gc --max 21474836480
     fi
     nix shell --inputs-from . nixpkgs#python3 nixpkgs#jq nixpkgs#gh -c bash -euo pipefail -c '\''
       python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL"
