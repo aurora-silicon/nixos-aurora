@@ -183,6 +183,27 @@ class ImageProofTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'graphics driver tree does not use'):
             self.prove()
 
+    def test_accepts_the_boot_drive_path_nixos_grub_writes(self):
+        name = Path(self.kernel).name + '-Image'
+        self.write('/boot/grub/grub.cfg', (
+            'menuentry "NixOS - Default" --class nixos --unrestricted {\n'
+            'search --no-floppy --fs-uuid --set=drive1 --hint="${aurora_disk}," 4C33-0B4D\n'
+            f'  linux ($drive1)//kernels/{name} init={self.system}/init quiet\n'
+            '  initrd ($drive1)//kernels/initrd\n}\n'))
+        record = self.prove()
+        self.assertEqual(record['files']['kernelImageSHA256'],
+                         'sha256:' + hashlib.sha256(b'kernel bytes').hexdigest())
+
+    def test_rejects_a_drive_no_search_sets_or_another_kernel_on_it(self):
+        name = Path(self.kernel).name + '-Image'
+        for config in (f'  linux ($drive2)//kernels/{name} init={self.system}/init\n',
+                       'search --fs-uuid --set=drive1 4C33-0B4D\n'
+                       f'  linux ($drive1)//kernels/other-Image init={self.system}/init\n'):
+            with self.subTest(config=config):
+                self.write('/boot/grub/grub.cfg', config)
+                with self.assertRaisesRegex(ValueError, 'GRUB does not boot the Edge generation'):
+                    self.prove()
+
     def test_rejects_a_replaced_boot_kernel(self):
         self.boot.write_text('other bytes')
         with self.assertRaisesRegex(ValueError, 'kernel copied to /boot'):
