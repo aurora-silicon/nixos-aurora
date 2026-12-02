@@ -793,13 +793,28 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         return run_cmd
 
     def test_running_wireplumber_of_a_session(self):
-        got = self._live_sessions(self._run(), [(1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/wp"})])
-        self.assertEqual(got["alice (running wireplumber)"][0], [Path("/opt/wp")])
+        got = self._live_sessions(self._run(), [(41, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/wp"})])
+        self.assertEqual(got["alice (wireplumber pid 41)"][0], [Path("/opt/wp")])
         self.assertNotIn("alice", got)  # its running daemon is what counts
 
+    def test_two_wireplumbers_of_one_user_are_both_checked(self):
+        # The reviewers' reproducer: a second daemon of the same user.
+        got = self._live_sessions(self._run(), [(41, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/a"}),
+                                                 (42, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/b"})])
+        self.assertEqual(got["alice (wireplumber pid 41)"][0], [Path("/opt/a")])
+        self.assertEqual(got["alice (wireplumber pid 42)"][0], [Path("/opt/b")])
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="opt/b")
+        system = self.mod.wp_search_dirs(self.root)
+        with self.sessions(("alice (wireplumber pid 41)", system and ([Path("/usr/share/wireplumber")], [Path("/usr/share/wireplumber")])),
+                           ("alice (wireplumber pid 42)", ([Path("/opt/b"), Path("/usr/share/wireplumber")], [Path("/usr/share/wireplumber")]))):
+            text = " ".join(self.problems())
+        self.assertRegex(text, r"for alice \(wireplumber pid 42\): .*does not require node.software-dsp")
+        self.assertNotRegex(text, r"pid 41\)")
+
     def test_running_system_wide_wireplumber(self):
-        got = self._live_sessions(self._run(), [(976, {"XDG_CONFIG_DIRS": "/etc/pw-xdg", "HOME": "/var/lib/pipewire"})])
-        self.assertEqual(got["pipewire (running wireplumber)"][0][:2],
+        got = self._live_sessions(self._run(), [(77, 976, {"XDG_CONFIG_DIRS": "/etc/pw-xdg", "HOME": "/var/lib/pipewire"})])
+        self.assertEqual(got["pipewire (wireplumber pid 77)"][0][:2],
                          [Path("/var/lib/pipewire/.config/wireplumber"), Path("/etc/pw-xdg/wireplumber")])
 
     def test_logged_in_session_from_its_service_manager(self):
@@ -808,7 +823,7 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
 
     def test_sessions_that_cannot_be_read(self):
         self.assertIsNone(self._live_sessions(self._run(manager_rc=1), [])["alice"])
-        self.assertIsNone(self._live_sessions(self._run(), [(1000, None)])["alice (running wireplumber)"])
+        self.assertIsNone(self._live_sessions(self._run(), [(41, 1000, None)])["alice (wireplumber pid 41)"])
         self.assertIsNone(self._live_sessions(self._run(login_rc=1), [])["logged-in sessions"])
 
     def test_wireplumber_processes(self):
@@ -821,7 +836,7 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         (proc / "43").mkdir()
         (proc / "43/status").write_text("Name:\tpipewire\nUid:\t1000\t1000\t1000\t1000\n", encoding="utf-8")
         self.assertEqual(self.mod._wireplumber_processes(proc),
-                         [(1000, {"XDG_CONFIG_HOME": "/x", "WIREPLUMBER_CONFIG_DIR": "/opt/wp"}), (976, None)])
+                         [(41, 1000, {"XDG_CONFIG_HOME": "/x", "WIREPLUMBER_CONFIG_DIR": "/opt/wp"}), (42, 976, None)])
 
     def test_ready_reports_every_problem_and_refuses(self):
         self.fir.unlink()

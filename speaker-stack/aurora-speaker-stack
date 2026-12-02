@@ -627,8 +627,8 @@ def _regular_users(root: Path | None) -> list[tuple[str, int, Path]]:
     return users
 
 
-def _wireplumber_processes(proc: Path = Path("/proc")) -> list[tuple[int, dict[str, str] | None]]:
-    """(uid, environment or None if unreadable) of every running wireplumber."""
+def _wireplumber_processes(proc: Path = Path("/proc")) -> list[tuple[int, int, dict[str, str] | None]]:
+    """(pid, uid, environment or None if unreadable) of every running wireplumber."""
     found = []
     for status in sorted(proc.glob("[0-9]*/status")):
         try:
@@ -644,7 +644,7 @@ def _wireplumber_processes(proc: Path = Path("/proc")) -> list[tuple[int, dict[s
             env = dict(item.split("=", 1) for item in raw.decode("utf-8", "replace").split("\0") if "=" in item)
         except OSError:
             env = None
-        found.append((int(owner.group(1)), env))
+        found.append((int(status.parent.name), int(owner.group(1)), env))
     return found
 
 
@@ -673,11 +673,11 @@ def wp_sessions(root: Path | None = None) -> list[tuple[str | None, tuple[list[P
         all_names = {u.pw_uid: (u.pw_name, Path(u.pw_dir)) for u in pwd.getpwall()}
     except Exception:
         all_names = {}
-    for uid, env in _wireplumber_processes():
+    for pid, uid, env in _wireplumber_processes():
+        # One entry per daemon: a user can run more than one.
         name, home = all_names.get(uid, (f"uid {uid}", None))
         running.add(name)
-        key = f"{name} (running wireplumber)"
-        out[key] = None if env is None else wp_dirs_for_env(env, home)
+        out[f"{name} (wireplumber pid {pid})"] = None if env is None else wp_dirs_for_env(env, home)
     if shutil.which("loginctl"):
         res = run_cmd(["loginctl", "list-users", "--no-legend"])
         if res.returncode != 0:
