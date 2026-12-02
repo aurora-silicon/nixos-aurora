@@ -1,0 +1,108 @@
+Restore the speaker graph rules of the four boards that speakerguardd v2
+voices from Apple tuning (J316, J413, J616, J700) and install their graphs
+and the J700 FIR again. Applied only to the copy of the tree that
+aurora-audio-legacy-speakers is cut from (gen-legacy-speakers.py); the
+aurora-audio package itself installs no speaker graph.
+
+diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
+--- a/conf/wireplumber.conf	2026-12-03 02:49:05.000000000 +1100
++++ b/conf/wireplumber.conf	2026-12-03 07:30:49.340446179 +1100
+@@ -292,8 +292,17 @@
+     }
+ 
+     # J413 (MacBook Air 15", M2, 2023)
+-    # J413 speakers: speakerguardd v2 builds the speaker graph from this Mac's
+-    # own Apple tuning (Plan A); asahi-audio provides no speaker graph here.
++    {
++        matches = [
++            { api.alsa.path = "hw:AppleJ413,1" }
++        ]
++        actions = {
++            create-filter = {
++                filter-path = "/usr/share/asahi-audio/j413/graph.json"
++                hide-parent = true
++            }
++        }
++    }
+     {
+         matches = [
+             { api.alsa.path = "hw:AppleJ413HPAI,0" }
+@@ -379,8 +388,17 @@
+     }
+ 
+     # J316 (MacBook Pro 16", M1 Pro/Max, 2021)
+-    # J316 speakers: speakerguardd v2 builds the speaker graph from this Mac's
+-    # own Apple tuning (Plan A); asahi-audio provides no speaker graph here.
++    {
++        matches = [
++            { api.alsa.path = "hw:AppleJ316,1" }
++        ]
++        actions = {
++            create-filter = {
++                filter-path = "/usr/share/asahi-audio/j316/graph.json"
++                hide-parent = true
++            }
++        }
++    }
+     {
+         matches = [
+             { api.alsa.path = "hw:AppleJ316HPAI,0" }
+@@ -680,8 +698,17 @@
+             }
+         }
+     }
+-    # J616 speakers: speakerguardd v2 builds the speaker graph from this Mac's
+-    # own Apple tuning (Plan A); asahi-audio provides no speaker graph here.
++    {
++        matches = [
++            { api.alsa.path = "hw:AppleJ616,1" }
++        ]
++        actions = {
++            create-filter = {
++                filter-path = "/usr/share/asahi-audio/j616/graph.json"
++                hide-parent = true
++            }
++        }
++    }
+ 
+     # J714 (MacBook Pro 14", M5 Pro/Max)
+     {
+@@ -711,8 +738,17 @@
+     }
+ 
+     # J700 (MacBook Neo, A18 Pro, 2026)
+-    # J700 speakers: speakerguardd v2 builds the speaker graph from this Mac's
+-    # own Apple tuning (Plan A); asahi-audio provides no speaker graph here.
++    {
++        matches = [
++            { api.alsa.path = "hw:AppleJ700,1" }
++        ]
++        actions = {
++            create-filter = {
++                filter-path = "/usr/share/asahi-audio/j700/graph.json"
++                hide-parent = true
++            }
++        }
++    }
+     {
+         matches = [
+             { api.alsa.path = "hw:AppleJ700AOP,1" }
+diff --color -ruN a/Makefile b/Makefile
+--- a/Makefile	2026-12-03 02:49:05.000000000 +1100
++++ b/Makefile	2026-12-03 07:30:49.340808849 +1100
+@@ -69,15 +69,7 @@
+ 	install -pm0644 -t $(DESTDIR)/$(DATA_DIR)/asahi-audio/$@/ $(wildcard firs/$@/*)
+ 
+ 
+-# Boards whose speakers speakerguardd v2 drives from the Mac's own Apple tuning
+-# (Plan A, voicing_pre): no asahi-audio speaker graph is installed for them.
+-# Their FIRs stay where an alias graph of another board still uses them
+-# (j316 for j416/j516/j616, j413 for j613); the microphone graphs stay.
+-V2_SPEAKER_BOARDS = j316 j413 j616 j700
+-
+ install: aliases core j274 j293 j313 j314 j316 j413 j415 j375 j604 j614 j616 j700 j714
+-	for b in $(V2_SPEAKER_BOARDS); do rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/$$b/graph.json; done
+-	rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/j700/48.wav
+ 
+ uninstall:
+ 	rm -rf $(DESTDIR)/$(DATA_DIR)/asahi-audio/

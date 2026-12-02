@@ -42,7 +42,17 @@ preserved or restored and the command exits non-zero.
 .PP
 \fBspeakersafetyd\fR protects the amplifiers only; the speaker voicing and the
 raw speaker volume lock come from the Asahi speaker DSP graph in WirePlumber,
-which \fBaurora-audio\fR no longer installs. Before switching, the command
+which \fBaurora-audio\fR itself no longer installs. The opt-out also installs
+\fBaurora-audio-legacy-speakers\fR (the Asahi speaker graphs, FIRs and volume
+lock), whose WirePlumber fragment
+.I /usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf
+is linked into
+.I /etc/wireplumber/wireplumber.conf.d/
+only while \fBspeakersafetyd\fR is selected; \fBselect sgv2\fR and the upgrade
+migration of a default install remove the link. On NixOS the module adds the
+package to WirePlumber's configuration while \fBaurora.speakers.stack\fR is
+\fBspeakersafetyd\fR, and the check runs after \fBnixos-rebuild switch\fR
+(restoring the previous configuration if it fails). Before switching, the command
 checks that this Mac's complete speaker DSP chain is installed: a WirePlumber
 rule creating a speaker graph for the speaker PCM, the graph and every FIR it
 loads, the rule giving the speaker PCM the node name the graph targets, and the
@@ -103,6 +113,10 @@ Arch Linux ARM) so the per-bind kernel interlock is armed before
 .TP
 .I /etc/nixos/aurora-speaker-stack.nix
 Generated NixOS module override written on NixOS systems.
+.TP
+.I /etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf
+Link to the \fBaurora-audio-legacy-speakers\fR fragment, present only while
+\fBspeakersafetyd\fR is selected (Fedora and Arch Linux ARM).
 .SH SEE ALSO
 .BR aurora-speaker-upgrade (8),
 .BR systemctl (1)

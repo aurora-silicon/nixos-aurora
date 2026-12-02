@@ -379,6 +379,12 @@ WP_SCRIPT_DIRS = (
     Path("/etc/wireplumber/scripts"),
 )
 LEGACY_VOLUME_LOCK_SCRIPT = "device/asahi-lock-volume.lua"
+# The opt-in package that carries the Asahi speaker DSP; its WirePlumber
+# fragment is installed outside wireplumber.conf.d and linked in only while
+# speakersafetyd is selected.
+LEGACY_DSP_PACKAGE = "aurora-audio-legacy-speakers"
+LEGACY_DSP_FRAGMENT = Path("/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf")
+LEGACY_DSP_LINK = Path("/etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf")
 # The profile the WirePlumber daemon runs; a component loads when the profile
 # requires the feature it provides.
 WP_PROFILE = "main"
@@ -473,6 +479,16 @@ def _under(root: Path | None, path: Path) -> Path:
     return root / path.relative_to("/") if root is not None else path
 
 
+def _resolve_under(root: Path | None, path: Path) -> Path:
+    """Follow symlinks the way the target system would, with / at root."""
+    for _ in range(40):
+        if not path.is_symlink():
+            return path
+        target = Path(os.readlink(path))
+        path = _under(root, target) if target.is_absolute() else path.parent / target
+    return path
+
+
 def _wp_fragments(root: Path | None = None) -> list[tuple[Path, dict]]:
     """WirePlumber conf.d fragments in load order; a later dir overrides a same-named file."""
     chosen: dict[str, Path] = {}
@@ -483,7 +499,10 @@ def _wp_fragments(root: Path | None = None) -> list[tuple[Path, dict]]:
                 chosen[f.name] = f
     out = []
     for name in sorted(chosen):
-        path = chosen[name]
+        path = _resolve_under(root, chosen[name])
+        if not path.is_file():
+            # A dangling link (its package removed) configures nothing.
+            continue
         try:
             out.append((path, parse_spa_json(path.read_text(encoding="utf-8"))))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -685,44 +704,77 @@ def unmask_and_preset_units(
 
 
 def install_speakersafetyd(distro: str) -> None:
-    """Install speakersafetyd using the host package manager."""
+    """Install speakersafetyd and the legacy speaker DSP with the host package manager."""
+    packages = ("speakersafetyd", LEGACY_DSP_PACKAGE)
     if distro == "fedora":
-        if run_cmd(["rpm", "-q", "speakersafetyd"]).returncode == 0:
+        query = ["rpm", "-q"]
+        missing = [p for p in packages if run_cmd(query + [p]).returncode != 0]
+        if not missing:
             return
         dnf = shutil.which("dnf5") or shutil.which("dnf")
         if not dnf:
-            raise RuntimeError("dnf not found; install speakersafetyd manually")
-        say("installing speakersafetyd from Fedora repositories")
+            raise RuntimeError(f"dnf not found; install {' '.join(missing)} manually")
+        say(f"installing {' '.join(missing)}")
         # The Aurora repository (priority=1) may still carry the retired
         # speakersafetyd-*.aurora* builds, which aurora-audio obsoletes. With
         # them visible, dnf hides Fedora's speakersafetyd behind the higher
         # priority repository and answers "Nothing to do" with exit 0, so
-        # exclude them and confirm the package is really installed.
-        res = subprocess.run([dnf, "install", "-y", "--exclude=speakersafetyd-*.aurora*", "speakersafetyd"])
+        # exclude them and confirm the packages are really installed.
+        res = subprocess.run([dnf, "install", "-y", "--exclude=speakersafetyd-*.aurora*", *missing])
         if res.returncode != 0:
-            raise RuntimeError(f"{dnf} install speakersafetyd failed (exit {res.returncode})")
-        if run_cmd(["rpm", "-q", "speakersafetyd"]).returncode != 0:
-            raise RuntimeError(f"{dnf} reported success but speakersafetyd is not installed")
+            raise RuntimeError(f"{dnf} install {' '.join(missing)} failed (exit {res.returncode})")
     elif distro == "alarm":
-        if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode == 0:
+        query = ["pacman", "-Q"]
+        missing = [p for p in packages if run_cmd(query + [p]).returncode != 0]
+        if not missing:
             return
         pacman = shutil.which("pacman")
         if not pacman:
-            raise RuntimeError("pacman not found; install speakersafetyd manually")
-        say("installing speakersafetyd via pacman")
-        res = subprocess.run([pacman, "-S", "--needed", "--noconfirm", "speakersafetyd"])
+            raise RuntimeError(f"pacman not found; install {' '.join(missing)} manually")
+        say(f"installing {' '.join(missing)} via pacman")
+        res = subprocess.run([pacman, "-S", "--needed", "--noconfirm", *missing])
         if res.returncode != 0:
-            raise RuntimeError(f"pacman install speakersafetyd failed (exit {res.returncode})")
-        if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode != 0:
-            raise RuntimeError("pacman reported success but speakersafetyd is not installed")
+            raise RuntimeError(f"pacman install {' '.join(missing)} failed (exit {res.returncode})")
     elif distro == "nixos":
         # NixOS installs packages declaratively via nixos-rebuild.
         return
     else:
         raise RuntimeError(
-            "unsupported distribution for automatic package install; "
-            "install speakersafetyd manually and re-run with --no-install"
+            "unsupported distribution for automatic package install; install "
+            f"{' and '.join(packages)} manually and re-run with --no-install"
         )
+    still = [p for p in missing if run_cmd(query + [p]).returncode != 0]
+    if still:
+        raise RuntimeError(f"the package manager reported success but {' '.join(still)} is not installed")
+
+
+def legacy_dsp_link(root: Path | None = None) -> Path:
+    return _under(root, LEGACY_DSP_LINK)
+
+
+def enable_legacy_dsp(*, root: Path | None = None) -> bool:
+    """Link the legacy speaker DSP fragment into WirePlumber's configuration.
+
+    Returns True when this call created the link (so a refusal can take it
+    away again), False when it was already there or the package is absent.
+    """
+    if not _under(root, LEGACY_DSP_FRAGMENT).is_file():
+        return False
+    link = legacy_dsp_link(root)
+    if link.is_symlink() and os.readlink(link) == str(LEGACY_DSP_FRAGMENT):
+        return False
+    if link.exists() or link.is_symlink():
+        raise RuntimeError(f"{link} exists and is not aurora-speaker-stack's link; move it away first")
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(LEGACY_DSP_FRAGMENT)
+    return True
+
+
+def disable_legacy_dsp(*, root: Path | None = None) -> None:
+    """Remove aurora-speaker-stack's link to the legacy speaker DSP fragment (only that link)."""
+    link = legacy_dsp_link(root)
+    if link.is_symlink() and os.readlink(link) == str(LEGACY_DSP_FRAGMENT):
+        link.unlink()
 
 
 def write_nixos_dropin(stack: str, dropin: Path = NIXOS_DROPIN) -> None:
@@ -771,6 +823,7 @@ def _rollback_speakersafetyd_selection(
 ) -> None:
     """Restore previous config and v2 units after a failed speakersafetyd switch."""
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     restore_file(config_path, prior_config)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
@@ -805,8 +858,6 @@ def cmd_select(args: argparse.Namespace) -> int:
         if stack == "speakersafetyd" and not args.no_switch and root is None:
             if not kernel_supports_stack("speakersafetyd"):
                 return 1
-            if not legacy_dsp_ready():
-                return 1
         dropin = (root / "etc/nixos/aurora-speaker-stack.nix") if root else NIXOS_DROPIN
         prior_dropin = dropin.read_bytes() if dropin.is_file() else None
         write_nixos_dropin(stack, dropin)
@@ -821,6 +872,14 @@ def cmd_select(args: argparse.Namespace) -> int:
                         "(check your NixOS configuration)"
                     )
                     return res.returncode
+                # The module brings the legacy speaker DSP with the rebuild:
+                # check it now, and go back to the previous configuration
+                # if it is incomplete (interlock-apply refuses it anyway).
+                if stack == "speakersafetyd" and not legacy_dsp_ready():
+                    restore_file(dropin, prior_dropin)
+                    subprocess.run(["nixos-rebuild", "switch"])
+                    say(f"restored previous {dropin} and rebuilt")
+                    return 1
             else:
                 say(
                     f'add `aurora.speakers.stack = "{stack}";` to your NixOS flake '
@@ -838,8 +897,11 @@ def cmd_select(args: argparse.Namespace) -> int:
                 return 1
         if not args.no_install and root is None:
             install_speakersafetyd(distro)
+        linked = enable_legacy_dsp(root=root)
         if not args.no_switch and root is None:
             if not legacy_dsp_ready():
+                if linked:
+                    disable_legacy_dsp(root=root)
                 return 1
 
         prior_config = config_path.read_bytes() if config_path.is_file() else None
@@ -897,6 +959,7 @@ def cmd_select(args: argparse.Namespace) -> int:
 
     # stack == "sgv2"
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     write_selection(stack, config_path)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
@@ -942,6 +1005,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     # Default (no override or explicit sgv2): drop any legacy opt-in drop-in,
     # mask legacy units and enable sgv2 presets.
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
         SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),

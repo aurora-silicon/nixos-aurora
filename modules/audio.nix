@@ -31,9 +31,13 @@
       runs speakerguardd v2 with `aurora-speaker-upgrade`. Setting
       `"speakersafetyd"` is an explicit user opt-out that disables
       speakerguardd v2 and `aurora-speaker-upgrade`, adds nixpkgs'
-      `speakersafetyd` systemd unit and udev rules, installs the privileged
+      `speakersafetyd` systemd unit and udev rules, adds the Asahi speaker
+      graphs, FIRs and raw speaker volume lock (`aurora-audio-legacy-speakers`)
+      to WirePlumber, installs the privileged
       `aurora-speaker-stack interlock-apply` `ExecStartPre` hook, and writes
       `/etc/aurora/speaker-stack.conf` so upgrades preserve the choice.
+      interlock-apply refuses to release the speakers on a Mac without an
+      Asahi speaker graph.
     '';
   };
   config = lib.mkMerge [
@@ -65,6 +69,11 @@
       };
       systemd.packages = [ pkgs.speakersafetyd-nixpkgs ];
       services.udev.packages = [ pkgs.speakersafetyd-nixpkgs ];
+      # speakersafetyd protects the amplifiers only: the speaker voicing and
+      # the raw speaker volume lock are the Asahi speaker graphs, which
+      # aurora-audio no longer ships. interlock-apply refuses without them.
+      services.pipewire.wireplumber.configPackages = [ pkgs.aurora-audio-legacy-speakers ];
+      services.pipewire.extraLv2Packages = [ pkgs.bankstown-lv2 pkgs.lsp-plugins ];
       environment.etc."aurora/speaker-stack.conf".text = "stack=speakersafetyd\n";
     })
   ];
