@@ -368,16 +368,15 @@ def switch_kernel_interlock(target: str, sys_sound: Path = Path("/sys/class/soun
 # FIRs) and the raw speaker volume lock come from the Asahi speaker graph in
 # WirePlumber. Without that graph WirePlumber offers the raw speaker PCM itself
 # as the speaker sink, so the switch is refused unless the whole chain exists.
-WP_CONF_DIRS = (
-    Path("/usr/share/wireplumber/wireplumber.conf.d"),
-    Path("/run/current-system/sw/share/wireplumber/wireplumber.conf.d"),
-    Path("/etc/wireplumber/wireplumber.conf.d"),
+# WirePlumber's search locations, highest priority first. On NixOS the
+# daemon reads its configuration from the store paths in its own
+# XDG_DATA_DIRS; the module writes them to WP_DIRS_FILE for root tools.
+WP_DIRS = (
+    Path("/etc/wireplumber"),
+    Path("/usr/share/wireplumber"),
+    Path("/run/current-system/sw/share/wireplumber"),
 )
-WP_SCRIPT_DIRS = (
-    Path("/usr/share/wireplumber/scripts"),
-    Path("/run/current-system/sw/share/wireplumber/scripts"),
-    Path("/etc/wireplumber/scripts"),
-)
+WP_DIRS_FILE = Path("/etc/aurora/wireplumber-data-dirs")
 LEGACY_VOLUME_LOCK_SCRIPT = "device/asahi-lock-volume.lua"
 # The opt-in package that carries the Asahi speaker DSP; its WirePlumber
 # fragment is installed outside wireplumber.conf.d and linked in only while
@@ -491,44 +490,131 @@ def _resolve_under(root: Path | None, path: Path) -> Path:
     return path
 
 
-def _wp_fragments(root: Path | None = None) -> list[tuple[Path, dict]]:
-    """WirePlumber conf.d fragments in load order; a later dir overrides a same-named file."""
+def wp_search_dirs(root: Path | None = None) -> list[Path]:
+    """WirePlumber's data/config directories (unrooted), highest priority first."""
+    listed = _under(root, WP_DIRS_FILE)
+    if listed.is_file():
+        shares = [p for p in listed.read_text(encoding="utf-8").strip().split(":") if p]
+        return [WP_DIRS[0]] + [Path(p) / "wireplumber" for p in shares]
+    return list(WP_DIRS)
+
+
+def _parse_conf_file(path: Path):
+    try:
+        return parse_spa_json(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError(f"cannot read WirePlumber configuration {path}: {exc}") from exc
+
+
+def wp_merge(base: dict, frag: dict) -> dict:
+    """WirePlumber's fragment merge: objects merge, arrays append, `override.` replaces."""
+    out = dict(base)
+    for key, value in frag.items():
+        if key.startswith("override."):
+            out[key[len("override."):]] = value
+        elif isinstance(out.get(key), dict) and isinstance(value, dict):
+            out[key] = wp_merge(out[key], value)
+        elif isinstance(out.get(key), list) and isinstance(value, list):
+            out[key] = out[key] + value
+        else:
+            out[key] = value
+    return out
+
+
+def wp_effective_config(root: Path | None = None) -> tuple[dict, list[Path]]:
+    """The configuration the WirePlumber daemon ends up with, and its search dirs."""
+    dirs = wp_search_dirs(root)
+    conf: dict = {}
+    for d in dirs:
+        main = _resolve_under(root, _under(root, d / "wireplumber.conf"))
+        if main.is_file():
+            conf = _parse_conf_file(main)
+            break
     chosen: dict[str, Path] = {}
-    for d in WP_CONF_DIRS:
-        dd = _under(root, d)
+    for d in reversed(dirs):  # a higher-priority dir shadows a same-named fragment
+        dd = _under(root, d / "wireplumber.conf.d")
         if dd.is_dir():
             for f in dd.glob("*.conf"):
                 chosen[f.name] = f
-    out = []
     for name in sorted(chosen):
         path = _resolve_under(root, chosen[name])
         if not path.is_file():
             # A dangling link (its package removed) configures nothing.
             continue
+        frag = _parse_conf_file(path)
+        if isinstance(frag, dict):
+            conf = wp_merge(conf, frag)
+    return conf, dirs
+
+
+def _match_value(want: str, have: str) -> bool:
+    negate = want.startswith("!")
+    if negate:
+        want = want[1:]
+    if want.startswith("~"):
         try:
-            out.append((path, parse_spa_json(path.read_text(encoding="utf-8"))))
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            raise RuntimeError(f"cannot read WirePlumber configuration {path}: {exc}") from exc
-    return out
+            hit = re.search(want[1:], have) is not None
+        except re.error:
+            hit = False
+    else:
+        hit = want == have
+    return hit != negate
 
 
-def _rule_matches_pcm(rule: dict, pcms: list[str]) -> bool:
+def _rule_applies(rule: dict, pcm: str) -> str:
+    """'yes', 'no' or 'maybe' (the rule also depends on properties not known here)."""
+    verdict = "no"
     for m in rule.get("matches") or []:
-        if not isinstance(m, dict):
+        if not isinstance(m, dict) or not m:
             continue
-        want = m.get("api.alsa.path")
-        if not isinstance(want, str):
+        known_false = False
+        unknown = False
+        for key, want in m.items():
+            if key == "api.alsa.path" and isinstance(want, str):
+                if not _match_value(want, pcm):
+                    known_false = True
+            else:
+                unknown = True
+        if known_false:
             continue
-        for pcm in pcms:
-            if want.startswith("~"):
-                try:
-                    if re.search(want[1:], pcm):
-                        return True
-                except re.error:
-                    continue
-            elif want == pcm:
-                return True
-    return False
+        if not unknown:
+            return "yes"
+        verdict = "maybe"
+    return verdict
+
+
+def _effective_node_name(rules: list, pcm: str) -> tuple[str | None, bool]:
+    """The node.name the ALSA rules leave on this PCM (the last match wins), and
+    whether a rule that may or may not apply could change it."""
+    name, uncertain = None, False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        nn = ((rule.get("actions") or {}).get("update-props") or {}).get("node.name")
+        if not isinstance(nn, str):
+            continue
+        applies = _rule_applies(rule, pcm)
+        if applies == "yes":
+            name = nn
+        elif applies == "maybe" and nn != name:
+            uncertain = True
+    return name, uncertain
+
+
+def _effective_graphs(rules: list, pcm: str) -> tuple[list[str], bool]:
+    paths, uncertain = [], False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        fp = ((rule.get("actions") or {}).get("create-filter") or {}).get("filter-path")
+        if not isinstance(fp, str):
+            continue
+        applies = _rule_applies(rule, pcm)
+        if applies == "yes":
+            paths.append(fp)
+        elif applies == "maybe":
+            uncertain = True
+    return paths, uncertain
 
 
 def speaker_playback_pcms(card: dict[str, str], sys_sound: Path = Path("/sys/class/sound")) -> list[str]:
@@ -569,29 +655,16 @@ def legacy_dsp_problems(
     pcms = speaker_playback_pcms(card, sys_sound)
     if not pcms:
         return [f"{label}: no speaker playback PCM found"]
-    frags = _wp_fragments(root)
-    graphs = []
-    names: dict[str, list[str]] = {}
-    components: dict[str, str | None] = {}
-    profile: dict = {}
-    for _path, conf in frags:
-        for rule in conf.get("node.software-dsp.rules") or []:
-            if isinstance(rule, dict) and _rule_matches_pcm(rule, pcms):
-                fp = ((rule.get("actions") or {}).get("create-filter") or {}).get("filter-path")
-                if isinstance(fp, str):
-                    graphs.append(fp)
-        for rule in conf.get("monitor.alsa.rules") or []:
-            if isinstance(rule, dict) and _rule_matches_pcm(rule, pcms):
-                nn = ((rule.get("actions") or {}).get("update-props") or {}).get("node.name")
-                if isinstance(nn, str):
-                    names.setdefault(nn, []).append(_path.name)
-        for comp in conf.get("wireplumber.components") or []:
-            if isinstance(comp, dict) and isinstance(comp.get("name"), str):
-                provides = comp.get("provides")
-                components[comp["name"]] = provides if isinstance(provides, str) else None
-        main = (conf.get("wireplumber.profiles") or {}).get(WP_PROFILE)
-        if isinstance(main, dict):
-            profile.update(main)
+    conf, dirs = wp_effective_config(root)
+    profile = (conf.get("wireplumber.profiles") or {}).get(WP_PROFILE)
+    profile = profile if isinstance(profile, dict) else {}
+    components = {
+        c["name"]: c.get("provides")
+        for c in conf.get("wireplumber.components") or []
+        if isinstance(c, dict) and isinstance(c.get("name"), str)
+    }
+    dsp_rules = conf.get("node.software-dsp.rules") or []
+    alsa_rules = conf.get("monitor.alsa.rules") or []
 
     problems = []
     if profile.get(WP_SOFTWARE_DSP) != "required":
@@ -599,40 +672,58 @@ def legacy_dsp_problems(
             f"{label}: WirePlumber's {WP_PROFILE} profile does not require {WP_SOFTWARE_DSP}, "
             "so no speaker DSP graph would be created"
         )
-    if not graphs:
-        problems.append(f"{label}: no WirePlumber rule creates a speaker DSP graph for {', '.join(pcms)}")
-    for gp in graphs:
-        gpath = _under(root, Path(gp))
+    lock_feature = components.get(LEGACY_VOLUME_LOCK_SCRIPT)
+    lock_on_disk = any(
+        _resolve_under(root, _under(root, d / "scripts" / LEGACY_VOLUME_LOCK_SCRIPT)).is_file() for d in dirs
+    )
+    if not (isinstance(lock_feature, str) and profile.get(lock_feature) == "required" and lock_on_disk):
+        problems.append(f"{label}: the raw speaker volume lock ({LEGACY_VOLUME_LOCK_SCRIPT}) is not installed and loaded")
+
+    # One speaker PCM must carry exactly one graph, with every file present,
+    # whose target is the node name the ALSA rules finally give that PCM.
+    pcm_problems = []
+    for pcm in pcms:
+        graphs, graph_unsure = _effective_graphs(dsp_rules, pcm)
+        if graph_unsure:
+            pcm_problems.append(f"{label}: a speaker DSP rule for {pcm} depends on properties that cannot be checked")
+            continue
+        if not graphs:
+            continue
+        if len(set(graphs)) != 1:
+            pcm_problems.append(f"{label}: {pcm} matches more than one speaker DSP graph ({', '.join(sorted(set(graphs)))})")
+            continue
+        gp = graphs[0]
         try:
-            graph = parse_spa_json(gpath.read_text(encoding="utf-8"))
+            graph = parse_spa_json(_under(root, Path(gp)).read_text(encoding="utf-8"))
         except FileNotFoundError:
-            problems.append(f"{label}: speaker DSP graph {gp} is not installed")
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} is not installed")
             continue
         except (OSError, UnicodeDecodeError, ValueError) as exc:
-            problems.append(f"{label}: cannot read speaker DSP graph {gp}: {exc}")
+            pcm_problems.append(f"{label}: cannot read speaker DSP graph {gp}: {exc}")
             continue
         missing = [f for f in _filter_files(graph) if not _under(root, Path(f)).is_file()]
         if missing:
-            problems.append(f"{label}: speaker DSP graph {gp} needs missing files: {', '.join(missing)}")
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} needs missing files: {', '.join(missing)}")
+            continue
         pb = graph.get("playback.props") if isinstance(graph, dict) else None
-        target = None
-        if isinstance(pb, dict):
-            target = pb.get("target.object") or pb.get("node.target")
+        target = (pb.get("target.object") or pb.get("node.target")) if isinstance(pb, dict) else None
         if not isinstance(target, str):
-            problems.append(f"{label}: speaker DSP graph {gp} names no target speaker node")
-        elif target not in names:
-            problems.append(
-                f"{label}: speaker DSP graph {gp} targets {target}, but no WirePlumber rule "
-                f"gives the speaker PCM that node name"
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} names no target speaker node")
+            continue
+        name, name_unsure = _effective_node_name(alsa_rules, pcm)
+        if name_unsure:
+            pcm_problems.append(f"{label}: an ALSA rule that cannot be checked may rename {pcm}")
+            continue
+        if name != target:
+            pcm_problems.append(
+                f"{label}: speaker DSP graph {gp} targets {target}, but the WirePlumber rules "
+                f"name {pcm} {name or '(no name)'}"
             )
-    lock_on_disk = any(
-        _under(root, d / LEGACY_VOLUME_LOCK_SCRIPT).is_file() for d in WP_SCRIPT_DIRS
-    )
-    lock_feature = components.get(LEGACY_VOLUME_LOCK_SCRIPT)
-    lock_loaded = lock_feature is not None and profile.get(lock_feature) == "required"
-    if not lock_loaded or not lock_on_disk:
-        problems.append(f"{label}: the raw speaker volume lock ({LEGACY_VOLUME_LOCK_SCRIPT}) is not installed and loaded")
-    return problems
+            continue
+        return problems  # a complete chain on this PCM
+    if not pcm_problems:
+        pcm_problems.append(f"{label}: no WirePlumber rule creates a speaker DSP graph for {', '.join(pcms)}")
+    return problems + pcm_problems
 
 
 def legacy_dsp_ready(sys_sound: Path = Path("/sys/class/sound")) -> bool:

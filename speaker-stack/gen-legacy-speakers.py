@@ -117,18 +117,23 @@ def main(tool_path, full, out):
     body += "".join(f"{k} = {json.dumps(v, indent=2)}\n" for k, v in sections)
     frag.write_text(body, encoding="utf-8")
 
-    # Check every exact speaker PCM with the tool's own check.
-    tool.WP_CONF_DIRS = (FRAGMENT_DIR,)
-    tool.WP_SCRIPT_DIRS = (WP_SCRIPTS,)
+    # Check every exact speaker PCM with the tool's own check, on a view of
+    # the output with the fragment where WirePlumber would read it.
+    tool.WP_DIRS = (WP_CONF.parent,)
+    tool.WP_DIRS_FILE = Path("/nonexistent/aurora-wireplumber-data-dirs")
     checked = []
     with tempfile.TemporaryDirectory() as tmp:
+        view = Path(tmp) / "view"
+        shutil.copytree(out, view, symlinks=True)
+        (view / WP_CONF.relative_to("/")).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(frag, view / WP_CONF.relative_to("/") / FRAGMENT_NAME)
         for p in sorted(speaker_paths):
             m = re.fullmatch(r"hw:([^,]+),(\d+)", p)
             if not m:
                 continue
-            sys_sound = Path(tmp) / m.group(1)
+            sys_sound = Path(tmp) / "sys" / m.group(1)
             (sys_sound / f"pcmC0D{m.group(2)}p").mkdir(parents=True)
-            problems = tool.legacy_dsp_problems({"card": "0", "id": m.group(1)}, root=out, sys_sound=sys_sound)
+            problems = tool.legacy_dsp_problems({"card": "0", "id": m.group(1)}, root=view, sys_sound=sys_sound)
             if problems:
                 raise SystemExit("\n".join(problems))
             checked.append(m.group(1))

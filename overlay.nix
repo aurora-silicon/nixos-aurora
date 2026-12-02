@@ -609,6 +609,8 @@ in {
       install -Dm644 LICENSE "$out/share/licenses/aurora-audio-legacy-speakers/LICENSE"
       runHook postInstall
     '';
+    # WirePlumber's module puts these on the daemon's LV2_PATH.
+    passthru.requiredLv2Packages = [ final.bankstown-lv2 final.lsp-plugins ];
     meta = {
       description = "Asahi speaker DSP for the speakersafetyd user opt-out";
       license = final.lib.licenses.mit;

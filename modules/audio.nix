@@ -72,8 +72,18 @@
       # speakersafetyd protects the amplifiers only: the speaker voicing and
       # the raw speaker volume lock are the Asahi speaker graphs, which
       # aurora-audio no longer ships. interlock-apply refuses without them.
+      # WirePlumber creates the graphs in its own process: the plugins go on
+      # its LV2 path (the package also lists them as requiredLv2Packages).
       services.pipewire.wireplumber.configPackages = [ pkgs.aurora-audio-legacy-speakers ];
-      services.pipewire.extraLv2Packages = [ pkgs.bankstown-lv2 pkgs.lsp-plugins ];
+      services.pipewire.wireplumber.extraLv2Packages = [ pkgs.bankstown-lv2 pkgs.lsp-plugins ];
+      # The daemon reads its configuration from the store paths in its own
+      # XDG_DATA_DIRS; the root interlock check reads the same directories.
+      environment.etc."aurora/wireplumber-data-dirs".text =
+        let
+          wpEnv = if config.services.pipewire.systemWide
+            then config.systemd.services.wireplumber.environment
+            else config.systemd.user.services.wireplumber.environment;
+        in "${wpEnv.XDG_DATA_DIRS}\n";
       environment.etc."aurora/speaker-stack.conf".text = "stack=speakersafetyd\n";
     })
   ];
