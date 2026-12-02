@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       packages: ${{ steps.plan.outputs.packages }}
+      kernels: ${{ steps.plan.outputs.kernels }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -144,12 +145,11 @@ jobs:
   hardware:
     needs: evaluate
     if: needs.evaluate.outputs.packages != '[]'
-    # Guest drivers contain x86 code and must be built on x86, as on Fedora.
-    # FEX guest Mesa builds on x86. Heavy native builds can use the 32-vCPU pool.
-    runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || (vars.AURORA_NIXOS_GCP_ARM64 == 'on' && github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && contains(fromJSON('["aura","docker","fex","firefox","fprintd","kernel","kernel-edge","kwin","lavapipe","lavapipe-edge","libfprint","libva-v4l2-request-avd","mesa","mesa-edge","mutter","pipewire","plymouth","rusticl","rusticl-edge"]'), matrix.package) && fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm') }}
+    # FEX guest Mesa contains x86 code. All other hosted packages build on ARM.
+    runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
-    permissions:
+    permissions: &package-permissions
       contents: read
       id-token: write
       attestations: write
@@ -158,7 +158,7 @@ jobs:
       max-parallel: 2
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -250,3 +250,21 @@ jobs:
             graphics-generation/*.sha256
           if-no-files-found: ignore
           retention-days: 14
+
+  kernel:
+    # The cache verifier resolves this display name for both old and new runs.
+    name: hardware (${{ matrix.package }})
+    needs: evaluate
+    if: needs.evaluate.outputs.kernels != '[]'
+    runs-on: >-
+      ${{ vars.AURORA_NIXOS_GCP_ARM64 == 'on' &&
+      github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 180
+    permissions: *package-permissions
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.evaluate.outputs.kernels) }}
+    steps: *package-steps

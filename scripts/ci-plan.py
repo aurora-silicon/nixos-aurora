@@ -7,6 +7,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+KERNEL_PACKAGES = {'kernel', 'kernel-edge'}
 
 
 def select(current, previous=None, requested=(), changed_paths=()):
@@ -48,7 +49,9 @@ def main():
         previous = derivations(before)
         changed_paths = subprocess.check_output([
             'git', 'diff', '--name-only', before, os.environ['GITHUB_SHA']], text=True).splitlines()
-    print('packages=' + json.dumps(select(current, previous, requested, changed_paths)))
+    selected = select(current, previous, requested, changed_paths)
+    print('packages=' + json.dumps([p for p in selected if p not in KERNEL_PACKAGES]))
+    print('kernels=' + json.dumps([p for p in selected if p in KERNEL_PACKAGES]))
 
 
 if __name__ == '__main__':
