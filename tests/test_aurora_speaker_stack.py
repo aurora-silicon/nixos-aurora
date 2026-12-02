@@ -571,12 +571,82 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         etc.write_text("monitor.alsa.rules = []\n", encoding="utf-8")
         self.assertNotEqual(self.problems(), [])
 
+    def frag(self, name, text, where="usr/share/wireplumber"):
+        path = self.root / where / "wireplumber.conf.d" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_later_override_empties_the_graph_rules(self):
+        self.frag("99-zz.conf", "override.node.software-dsp.rules = []\n")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_later_fragment_appends_rules(self):
+        self.frag("99-zz.conf", "node.software-dsp.rules = []\nmonitor.alsa.rules = []\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_later_alsa_rule_renames_the_speaker_pcm(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.renamed" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "targets alsa_output.platform-sound.RawSpeakers, but the WirePlumber rules name hw:AppleJ314,1 alsa_output.renamed")
+
+    def test_earlier_rename_is_overridden_by_the_last_match(self):
+        self.frag("10-aa.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.renamed" } } }
+]""")
+        self.assertEqual(self.problems(), [])
+
+    def test_rename_that_cannot_be_checked_refuses(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1", media.class = "Audio/Sink" } ]
+    actions = { update-props = { node.name = "alsa_output.maybe" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "may rename hw:AppleJ314,1")
+
+    def test_negated_match_does_not_apply(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "!hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.other" } } }
+]""")
+        self.assertEqual(self.problems(), [])
+
+    def test_two_graphs_for_one_pcm_refuse(self):
+        self.frag("99-zz.conf", """node.software-dsp.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { create-filter = { filter-path = "/usr/share/asahi-audio/j314/other.json" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "more than one speaker DSP graph")
+
+    def test_main_config_is_the_base_of_the_merge(self):
+        main = self.root / "usr/share/wireplumber/wireplumber.conf"
+        main.write_text("wireplumber.profiles = { main = { node.software-dsp = disabled, custom.asahi = disabled } }\n",
+                        encoding="utf-8")
+        self.assertEqual(self.problems(), [])  # the fragment's required wins
+        self.conf.write_text(self.CONF.replace("wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = required } }", ""),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_wireplumber_data_dirs_file_lists_the_service_dirs(self):
+        # NixOS: the daemon's own XDG_DATA_DIRS (store paths), not /usr/share.
+        store = self.root / "nix/store/xyz-wireplumber-configs/share"
+        (store / "wireplumber").mkdir(parents=True)
+        (self.root / "usr/share/wireplumber").rename(store / "wireplumber" / "x")
+        (store / "wireplumber" / "x" / "wireplumber.conf.d").rename(store / "wireplumber" / "wireplumber.conf.d")
+        (store / "wireplumber" / "x" / "scripts").rename(store / "wireplumber" / "scripts")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates")
+        listed = self.root / "etc/aurora/wireplumber-data-dirs"
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_text("/nix/store/xyz-wireplumber-configs/share:/nix/store/abc-wireplumber/share\n", encoding="utf-8")
+        self.assertEqual(self.problems(), [])
+
     def test_ready_reports_every_problem_and_refuses(self):
         self.fir.unlink()
         err = io.StringIO()
         with mock.patch.object(self.mod, "find_speaker_cards", return_value=[self.card]), \
-             mock.patch.object(self.mod, "WP_CONF_DIRS", (self.conf.parent,)), \
-             mock.patch.object(self.mod, "WP_SCRIPT_DIRS", (self.lock.parent.parent,)), \
+             mock.patch.object(self.mod, "WP_DIRS", (self.conf.parent.parent,)), \
+             mock.patch.object(self.mod, "WP_DIRS_FILE", self.root / "absent"), \
              mock.patch.object(self.mod, "_under", lambda root, path: path), \
              mock.patch("sys.stderr", err):
             conf = self.CONF.replace("/usr/share/asahi-audio/j314/graph.json", str(self.graph))

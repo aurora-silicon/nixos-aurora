@@ -43,7 +43,11 @@ which `aurora-audio` no longer ships. Before switching, the command checks
 that this Mac's complete speaker DSP chain is installed: a WirePlumber rule
 that creates a speaker graph for the Mac's speaker PCM, the graph and every
 FIR it loads, the rule that gives the speaker PCM the node name the graph
-targets, and the loaded `asahi-lock-volume.lua` script. If any part is
+targets, and the loaded `asahi-lock-volume.lua` script. It reads the
+system's WirePlumber configuration the way WirePlumber merges it (search
+path priority, fragment order, `override.` sections, and the last ALSA rule
+that names the speaker PCM); a user's own `~/.config/wireplumber` is not
+checked. If any part is
 missing, it lists what is missing and changes nothing, so `speakerguardd` v2
 stays in charge. The same check runs before `speakersafetyd` starts on every
 boot: if the chain goes missing later, the interlock stays held and the
