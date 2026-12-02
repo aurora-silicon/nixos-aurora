@@ -480,7 +480,7 @@ node.software-dsp.rules = [
 wireplumber.components = [
     { name = device/asahi-lock-volume.lua, type = script/lua, provides = custom.asahi }
 ]
-wireplumber.profiles = { main = { custom.asahi = required } }
+wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = required } }
 """
     GRAPH = """{
     "filter.graph": { "nodes": [
@@ -544,12 +544,18 @@ wireplumber.profiles = { main = { custom.asahi = required } }
         self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
 
     def test_volume_lock_profile_in_another_fragment(self):
-        self.conf.write_text(self.CONF.replace("wireplumber.profiles = { main = { custom.asahi = required } }", ""),
-                             encoding="utf-8")
+        self.conf.write_text(self.CONF.replace("custom.asahi = required, ", ""), encoding="utf-8")
         self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
         (self.conf.parent / "98-profile.conf").write_text(
             "wireplumber.profiles = { main = { custom.asahi = required } }\n", encoding="utf-8")
         self.assertEqual(self.problems(), [])
+
+    def test_software_dsp_not_required_by_the_profile(self):
+        self.conf.write_text(self.CONF.replace(", node.software-dsp = required", ""), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+        self.conf.write_text(self.CONF.replace("node.software-dsp = required", "node.software-dsp = disabled"),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
 
     def test_volume_lock_script_missing(self):
         self.lock.unlink()
