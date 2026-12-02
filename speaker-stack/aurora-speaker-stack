@@ -377,6 +377,12 @@ WP_DIRS = (
     Path("/run/current-system/sw/share/wireplumber"),
 )
 WP_DIRS_FILE = Path("/etc/aurora/wireplumber-data-dirs")
+# speakerguardd v2 links its runtime speaker graph, raw-PCM and microphone
+# rules into the seat user's configuration from here. The switch removes the
+# speaker ones (provision deactivate), the microphone one names no speaker
+# PCM, and with v2 masked the directory is empty after a reboot, so they are
+# not checked.
+V2_GRAPH_RUNTIME = Path("/run/speakerguardd-graph")
 LEGACY_VOLUME_LOCK_SCRIPT = "device/asahi-lock-volume.lua"
 # The opt-in package that carries the Asahi speaker DSP; its WirePlumber
 # fragment is installed outside wireplumber.conf.d and linked in only while
@@ -521,30 +527,106 @@ def wp_merge(base: dict, frag: dict) -> dict:
     return out
 
 
-def wp_effective_config(root: Path | None = None) -> tuple[dict, list[Path]]:
-    """The configuration the WirePlumber daemon ends up with, and its search dirs."""
-    dirs = wp_search_dirs(root)
+def _is_v2_runtime_link(root: Path | None, path: Path) -> bool:
+    if not path.is_symlink():
+        return False
+    target = Path(os.readlink(path))
+    return target.is_absolute() and (target == V2_GRAPH_RUNTIME or V2_GRAPH_RUNTIME in target.parents)
+
+
+def wp_effective_config(root: Path | None = None, user_dir: Path | None = None) -> tuple[dict, list[Path]]:
+    """The configuration the WirePlumber daemon ends up with, and its search dirs.
+
+    As in WirePlumber: the main wireplumber.conf from the highest-priority
+    location; then the conf.d fragments location by location from the lowest
+    priority to the highest, each location's in name order; a fragment is
+    skipped when a higher-priority location has one of the same name.
+    user_dir is a session's own configuration (highest priority).
+    """
+    dirs = ([user_dir] if user_dir is not None else []) + wp_search_dirs(root)
     conf: dict = {}
     for d in dirs:
         main = _resolve_under(root, _under(root, d / "wireplumber.conf"))
         if main.is_file():
             conf = _parse_conf_file(main)
             break
-    chosen: dict[str, Path] = {}
-    for d in reversed(dirs):  # a higher-priority dir shadows a same-named fragment
+    listing = []
+    for d in dirs:
         dd = _under(root, d / "wireplumber.conf.d")
-        if dd.is_dir():
-            for f in dd.glob("*.conf"):
-                chosen[f.name] = f
-    for name in sorted(chosen):
-        path = _resolve_under(root, chosen[name])
-        if not path.is_file():
-            # A dangling link (its package removed) configures nothing.
-            continue
-        frag = _parse_conf_file(path)
-        if isinstance(frag, dict):
-            conf = wp_merge(conf, frag)
+        files = sorted(dd.glob("*.conf"), key=lambda f: f.name) if dd.is_dir() else []
+        listing.append([f for f in files if not _is_v2_runtime_link(root, f)])
+    for idx in range(len(dirs) - 1, -1, -1):
+        higher = {f.name for files in listing[:idx] for f in files}
+        for f in listing[idx]:
+            if f.name in higher:
+                continue
+            path = _resolve_under(root, f)
+            if not path.is_file():
+                # A dangling link (its package removed) configures nothing.
+                continue
+            frag = _parse_conf_file(path)
+            if isinstance(frag, dict):
+                conf = wp_merge(conf, frag)
     return conf, dirs
+
+
+def _regular_users(root: Path | None) -> list[tuple[str, int, Path]]:
+    users = []
+    try:
+        if root is None:
+            import pwd
+            entries = [(u.pw_name, u.pw_uid, u.pw_dir) for u in pwd.getpwall()]
+        else:
+            entries = []
+            for line in _under(root, Path("/etc/passwd")).read_text(encoding="utf-8").splitlines():
+                f = line.split(":")
+                if len(f) >= 7 and f[2].isdigit():
+                    entries.append((f[0], int(f[2]), f[5]))
+    except OSError:
+        return []
+    for name, uid, home in entries:
+        if 1000 <= uid < 60000 and home:
+            users.append((name, uid, Path(home)))
+    return users
+
+
+def wp_user_config_dirs(root: Path | None = None) -> list[tuple[str, Path | None]]:
+    """Each user's own WirePlumber configuration (None: it cannot be checked).
+
+    Users with a ~/.config/wireplumber, and every logged-in user, whose
+    XDG_CONFIG_HOME is read from the user's service manager.
+    """
+    out: dict[str, Path | None] = {}
+    users = _regular_users(root)
+    for name, _uid, home in users:
+        d = home / ".config" / "wireplumber"
+        if _under(root, d).is_dir():
+            out[name] = d
+    if root is None and shutil.which("loginctl"):
+        res = run_cmd(["loginctl", "list-users", "--no-legend"])
+        logged_in = []
+        if res.returncode == 0:
+            for line in (res.stdout or "").splitlines():
+                f = line.split()
+                if len(f) >= 2 and f[0].isdigit() and 1000 <= int(f[0]) < 60000:
+                    logged_in.append(f[1])
+        homes = {name: home for name, _uid, home in users}
+        for name in logged_in:
+            env = run_cmd(["systemctl", "--user", "-M", f"{name}@", "show-environment"])
+            if env.returncode != 0:
+                out[name] = None
+                continue
+            xdg = None
+            for line in (env.stdout or "").splitlines():
+                if line.startswith("XDG_CONFIG_HOME="):
+                    xdg = line.split("=", 1)[1]
+            if xdg:
+                out[name] = Path(xdg) / "wireplumber"
+            elif name in homes:
+                out[name] = homes[name] / ".config" / "wireplumber"
+            else:
+                out[name] = None
+    return sorted(out.items())
 
 
 def _match_value(want: str, have: str) -> bool:
@@ -655,7 +737,19 @@ def legacy_dsp_problems(
     pcms = speaker_playback_pcms(card, sys_sound)
     if not pcms:
         return [f"{label}: no speaker playback PCM found"]
-    conf, dirs = wp_effective_config(root)
+    sessions = wp_user_config_dirs(root)
+    problems: list[str] = []
+    for user, user_dir in sessions or [(None, None)]:
+        if user is not None and user_dir is None:
+            problems.append(f"{label}: cannot check the WirePlumber configuration of {user}'s session")
+            continue
+        who = label if user is None else f"{label} for {user}"
+        problems += _legacy_dsp_chain_problems(who, pcms, root, user_dir)
+    return problems
+
+
+def _legacy_dsp_chain_problems(label: str, pcms: list[str], root: Path | None, user_dir: Path | None) -> list[str]:
+    conf, dirs = wp_effective_config(root, user_dir)
     profile = (conf.get("wireplumber.profiles") or {}).get(WP_PROFILE)
     profile = profile if isinstance(profile, dict) else {}
     components = {
