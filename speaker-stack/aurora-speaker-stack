@@ -379,6 +379,9 @@ WP_SCRIPT_DIRS = (
     Path("/etc/wireplumber/scripts"),
 )
 LEGACY_VOLUME_LOCK_SCRIPT = "device/asahi-lock-volume.lua"
+# The profile the WirePlumber daemon runs; a component loads when the profile
+# requires the feature it provides.
+WP_PROFILE = "main"
 _SPA_SEPARATORS = set(",:=")
 _SPA_DELIMS = set("{}[]") | _SPA_SEPARATORS | {'"', "#"}
 
@@ -548,7 +551,8 @@ def legacy_dsp_problems(
     frags = _wp_fragments(root)
     graphs = []
     names: dict[str, list[str]] = {}
-    components = set()
+    components: dict[str, str | None] = {}
+    profile: dict = {}
     for _path, conf in frags:
         for rule in conf.get("node.software-dsp.rules") or []:
             if isinstance(rule, dict) and _rule_matches_pcm(rule, pcms):
@@ -562,7 +566,11 @@ def legacy_dsp_problems(
                     names.setdefault(nn, []).append(_path.name)
         for comp in conf.get("wireplumber.components") or []:
             if isinstance(comp, dict) and isinstance(comp.get("name"), str):
-                components.add(comp["name"])
+                provides = comp.get("provides")
+                components[comp["name"]] = provides if isinstance(provides, str) else None
+        main = (conf.get("wireplumber.profiles") or {}).get(WP_PROFILE)
+        if isinstance(main, dict):
+            profile.update(main)
 
     problems = []
     if not graphs:
@@ -594,7 +602,9 @@ def legacy_dsp_problems(
     lock_on_disk = any(
         _under(root, d / LEGACY_VOLUME_LOCK_SCRIPT).is_file() for d in WP_SCRIPT_DIRS
     )
-    if LEGACY_VOLUME_LOCK_SCRIPT not in components or not lock_on_disk:
+    lock_feature = components.get(LEGACY_VOLUME_LOCK_SCRIPT)
+    lock_loaded = lock_feature is not None and profile.get(lock_feature) == "required"
+    if not lock_loaded or not lock_on_disk:
         problems.append(f"{label}: the raw speaker volume lock ({LEGACY_VOLUME_LOCK_SCRIPT}) is not installed and loaded")
     return problems
 
