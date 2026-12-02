@@ -270,6 +270,18 @@ The aurora-diag package to use.
 
 **Declared in:** [diag.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/diag.nix)
 
+## `aurora.edge.enable`
+
+Whether to enable Aurora's Edge kernel and Mesa packages, including the matching FEX and Flatpak graphics providers.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Example:** `true`
+
+**Declared in:** [edge.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/edge.nix)
+
 ## `aurora.fexMesa.enable`
 
 Mount x86_64 and i686 Aurora Mesa over the guest rootfs at

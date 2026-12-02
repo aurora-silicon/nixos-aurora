@@ -30,8 +30,10 @@ NEEDS = {
     'plymouth-theme-aurora': [],  # theme and artwork are vendored in this Git source
     'logos': [],  # licensed artwork is vendored in this Git source
     'kernel': ['kernel-aurora', 'bindgen'],
+    'kernel-edge': ['kernel-aurora-edge', 'bindgen'],
     'bindgen': ['bindgen'],
     'userpages': ['kernel-aurora'],
+    'userpages-edge': ['kernel-aurora-edge'],
     'fex': ['fex-emu'],
     'steam': ['aurora-steam-native'],
     'proton': ['proton'],
@@ -43,6 +45,11 @@ NEEDS = {
     'graphics': ['mesa-aurora'],
     'fex-mesa': ['mesa-aurora'],
     'flatpak-gl': ['mesa-aurora'],
+    'mesa-edge': ['mesa-aurora-edge'],
+    'rusticl-edge': ['mesa-aurora-edge'],
+    'lavapipe-edge': ['mesa-aurora-edge'],
+    'fex-mesa-edge': ['mesa-aurora-edge'],
+    'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
@@ -94,7 +101,8 @@ def archives():
     for key, pin in pins.items():
         # FEX's recipe calls its main fetchurl archive fex, while the shared
         # mirror tracks the source key fex-emu. Both names must stay exact.
-        name = f'{"fex" if key == "fex-emu" else key}-{pin["commit"]}.tar.gz'
+        prefix = "fex" if key == "fex-emu" else key.removesuffix('-edge')
+        name = f'{prefix}-{pin["commit"]}.tar.gz'
         mirror_name = pin.get('archive_file', f'{key}-{pin["commit"]}.tar.gz')
         result[key] = (name, ([f'{mirror}/{mirror_name}'] if mirror and pin.get('redistribute_source', True) else []) + [pin['source_url']], pin['sha256'])
     for key, record in pins.items():
@@ -159,9 +167,15 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     token = os.environ.get('GH_TOKEN')
+    # Edge and Testing can share a fixed-output archive and fetch it once.
+    archives_by_identity = {}
+    for key in wanted:
+        name, _, digest = known[key]
+        archives_by_identity.setdefault((name, digest), key)
     with tempfile.TemporaryDirectory(prefix='aurora-prefetch-') as temporary, \
             ThreadPoolExecutor(max_workers=args.jobs) as workers:
-        for result in workers.map(lambda key: prefetch(key, known[key], temporary, token), wanted):
+        for result in workers.map(lambda key: prefetch(key, known[key], temporary, token),
+                                  archives_by_identity.values()):
             print(result, flush=True)
 
 

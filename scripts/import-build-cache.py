@@ -16,6 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_inputs  # noqa: E402
 REPOSITORY = cache_inputs.REPOSITORY
+IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura',
+                  'avd-fw', 'alsa-utils', 'graphics', 'lavapipe', 'rusticl')
+EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-edge', 'audio',
+                       'ucm', 'aura', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
+                       'userpages-edge')
+GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
 
 
 def validate_run(metadata, commit, ancestor=None):
@@ -35,13 +41,13 @@ def import_build(commit, packages):
     admitted_hashes = {}
     # Routine images can use the already published, signed guest output. This
     # does not build foreign code on the ARM host or change Nix's trust policy.
-    guest_available = False
-    if 'fex-mesa' in packages:
+    guests_available = set()
+    for package in sorted(GUEST_PACKAGES.intersection(packages)):
         cached = subprocess.run(['nix', 'copy', '--from', 'https://aurorasilicon.org/nixos-aurora/cache',
-                                 *expected['fex-mesa']['outputs']], capture_output=True, text=True)
-        guest_available = cached.returncode == 0
-        if guest_available:
-            proofs.append({'package': 'fex-mesa', 'source': 'signed-cache', 'expected': expected['fex-mesa']})
+                                 *expected[package]['outputs']], capture_output=True, text=True)
+        if cached.returncode == 0:
+            guests_available.add(package)
+            proofs.append({'package': package, 'source': 'signed-cache', 'expected': expected[package]})
     listing = cache_inputs.gh_json(
         f'repos/{REPOSITORY}/actions/workflows/checks.yml/runs?per_page=100')
     runs = sorted(listing['workflow_runs'], key=lambda run: run['id'], reverse=True)
@@ -67,12 +73,12 @@ def import_build(commit, packages):
         return jobs_cache[route]
 
     for package in packages:
-        if package == 'fex-mesa' and guest_available:
+        if package in guests_available:
             continue
         candidates = available.get('nix-' + package + '-closure', [])
         if not candidates:
-            if package == 'fex-mesa':
-                raise ValueError('Build and attest fex-mesa for this commit before building its ARM image')
+            if package in GUEST_PACKAGES:
+                raise ValueError(f'Build and attest {package} for this commit before building its ARM image')
             # Native outputs may come from the signed cache or a normal Nix
             # source build. Candidate imports merely avoid repeated work.
             print(f'{package}: using standard Nix substitution or source build')
@@ -106,8 +112,8 @@ def import_build(commit, packages):
                 imported = True
                 break
         if not imported:
-            if package == 'fex-mesa':
-                raise ValueError('Build the current fex-mesa derivation before building its ARM image')
+            if package in GUEST_PACKAGES:
+                raise ValueError(f'Build the current {package} derivation before building its ARM image')
             print(f'{package}: no current candidate; using standard Nix substitution or source build')
     return {'schema': 1, 'commit': commit, 'inputs': proofs, 'narHashes': admitted_hashes}
 
@@ -115,8 +121,12 @@ def import_build(commit, packages):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--packages', nargs='+', default=['fex-mesa'])
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument('--packages', nargs='+')
+    target.add_argument('--image-channel', choices=('testing', 'stable', 'pinned', 'edge'))
     args = parser.parse_args()
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    proof = import_build(commit, args.packages)
+    packages = args.packages or (EDGE_IMAGE_PACKAGES if args.image_channel == 'edge' else
+                                 IMAGE_PACKAGES if args.image_channel else ('fex-mesa',))
+    proof = import_build(commit, packages)
     args.output.write_text(json.dumps(proof, indent=2) + '\n')

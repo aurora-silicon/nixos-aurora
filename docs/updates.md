@@ -273,7 +273,7 @@ snapshot containing both rather than replacing the live cache with it.
 | `publish-cache.yml` | Manual, after a successful main build, or every six hours with `AUTO_PUBLISH_TESTING`. Collects and publishes a signed snapshot, or reuses existing signed outputs. `deploy=yes` or `AUTO_DEPLOY_TESTING` activates it. |
 | `deploy-cache.yml` | Verifies a cache release and builds documentation in parallel, then deploys one Pages site. `advance-testing=false` leaves the channel ref unchanged; an intentional downgrade uses `allow-downgrade=true` and the `stable-promotion` environment. |
 | `promote.yml` | Promotes a tested commit through `stable-promotion`; `STABLE_MIN_SOAK_HOURS` sets the minimum soak interval. |
-| `images.yml` | Builds a selected profile and checked Stage 2. `channel` selects the generated configuration's update channel. |
+| `images.yml` | Builds a selected profile and checked Stage 2. `channel` selects the generated configuration's update channel. Edge also selects the Edge kernel and Mesa. |
 | `publish-payload.yml` | Manually publishes a signed installer payload from a successful image run. Signing uses `catalog-signing`. |
 
 Start with a publication dry run, then publish and deploy:
@@ -308,7 +308,7 @@ Signing (`testing-signing`) and cache releases accept only commits on main, so t
 
 - `sources.json` carries `kernel-aurora-edge` and `mesa-aurora-edge`, with their own `kernel/edge/config` and `kernel/edge/provenance.json`. `tracking.json` never tracks them: they move only in a train PR.
 - `packages.aarch64-linux` exports the Edge kernel and Mesa, built and cached like every hardware output.
-- `aurora.edge.enable` (set by Edge images) selects them for the system kernel, `hardware.graphics.package` and the FEX guest Mesa.
-- An Edge image emits `edge-image-proof.json` (schema 2) with its kernel image and `libvulkan_asahi.so` digests.
+- `aurora.edge.enable` selects the Edge kernel and the matching native, FEX and Flatpak Mesa packages. Edge images set the option in `/etc/nixos/machine.nix` and lock the exact image commit while following `channel-edge`.
+- Dispatch `images.yml` on main with `channel=edge` for each Edge profile. The image job verifies the copied GRUB kernel and the active native graphics package against the installed NixOS closure. It attests the filesystem archive and its byte-identical detached `edge-image-proof.json` (schema 2).
 
-Until those land, `images.yml` does not offer `channel=edge` and `channel-edge` cannot move: the gate refuses every commit.
+The release train uses the NixOS image commit as its snapshot. `channel-edge` moves to that commit after central adoption and signed-cache coverage.

@@ -57,6 +57,9 @@ podman run --rm --pull=missing --security-opt=no-new-privileges \
   -v "$nix_cache:/root/.cache/nix" \
   -v "$build_tmp:/tmp" \
   -e "DESKTOP=$desktop" \
+  -e "SYSTEM_REF=${SYSTEM_REF:?system flake attribute required}" \
+  -e "STAGE2_REF=${STAGE2_REF:?Stage 2 flake attribute required}" \
+  -e "IMAGE_CHANNEL=${IMAGE_CHANNEL:?image channel required}" \
   -e "GH_TOKEN=$GH_TOKEN" \
   -e "NIX_CONFIG=$nix_config" \
   "$image" bash -euo pipefail -c '
@@ -66,15 +69,14 @@ podman run --rm --pull=missing --security-opt=no-new-privileges \
       nix store gc --max-freed 21474836480
     fi
     nix shell --inputs-from . nixpkgs#python3 nixpkgs#jq nixpkgs#gh -c bash -euo pipefail -c '\''
-      python3 scripts/import-build-cache.py --output build-import.json \
-        --packages fex-mesa flatpak-gl kernel mesa audio ucm aura avd-fw alsa-utils graphics lavapipe rusticl
+      python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL"
       python3 scripts/prefetch-sources.py --jobs 8
       printf "Building NixOS %s image closures with 32 cores (max-jobs=4, cores=8)\n" "$DESKTOP"
-      nix build --cores 8 --max-jobs 4 --print-build-logs --out-link system ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.toplevel"
-      nix build --cores 8 --max-jobs 4 --out-link installer ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.nixos-install"
+      nix build --cores 8 --max-jobs 4 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
+      nix build --cores 8 --max-jobs 4 --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
       nix build --cores 8 --max-jobs 4 --out-link aura .#aura
-      nix build --cores 8 --max-jobs 4 --out-link grub ".#nixosConfigurations.aurora-$DESKTOP.pkgs.grub2_efi"
-      nix build --cores 8 --max-jobs 4 --print-build-logs --out-link result-stage2 .#checks.aarch64-linux.stage2
+      nix build --cores 8 --max-jobs 4 --out-link grub "$SYSTEM_REF.pkgs.grub2_efi"
+      nix build --cores 8 --max-jobs 4 --print-build-logs --out-link result-stage2 "$STAGE2_REF"
       python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
       python3 scripts/dbus-service-names.py ./system
       # Run all checks that do not require uid-range (flatpak-sandbox runs in the hosted assembly job).

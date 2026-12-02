@@ -7,9 +7,9 @@ on:
         options: [minimal, kde, gnome]
         default: minimal
       channel:
-        description: Update channel /etc/nixos follows (its flake.lock pins this build's commit either way)
+        description: Update channel /etc/nixos follows. Edge also selects the Edge packages.
         type: choice
-        options: [testing, stable, pinned]
+        options: [testing, stable, pinned, edge]
         default: testing
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       use_gcp: ${{ steps.gate.outputs.use_gcp }}
+      system_ref: ${{ steps.gate.outputs.system_ref }}
+      stage2_ref: ${{ steps.gate.outputs.stage2_ref }}
     steps:
       - id: gate
         env:
@@ -28,7 +30,17 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref }}
           REPO_NAME: ${{ github.repository }}
+          DESKTOP: ${{ inputs.desktop }}
+          CHANNEL: ${{ inputs.channel || 'testing' }}
         run: |
+          [[ "$DESKTOP" =~ ^(kde|gnome|minimal)$ && "$CHANNEL" =~ ^(testing|stable|pinned|edge)$ ]]
+          system_ref=".#nixosConfigurations.aurora-$DESKTOP"
+          stage2_ref=.#checks.aarch64-linux.stage2
+          if [[ "$CHANNEL" == edge ]]; then
+            system_ref+=-edge
+            stage2_ref="$system_ref.config.system.build.auroraStage2"
+          fi
+          printf 'system_ref=%s\nstage2_ref=%s\n' "$system_ref" "$stage2_ref" >> "$GITHUB_OUTPUT"
           if [[ "$AURORA_NIXOS_GCP_ARM64" == "on" \
              && "$REPO_NAME" == "aurora-silicon/nixos-aurora" \
              && "$REF_NAME" == "refs/heads/main" \
@@ -41,6 +53,10 @@ jobs:
     needs: plan
     runs-on: ${{ needs.plan.outputs.use_gcp == 'true' && fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 180
+    env:
+      SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
+      STAGE2_REF: ${{ needs.plan.outputs.stage2_ref }}
+      IMAGE_CHANNEL: ${{ inputs.channel || 'testing' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -70,8 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/import-build-cache.py --output build-import.json \
-            --packages fex-mesa flatpak-gl kernel mesa audio ucm aura avd-fw alsa-utils graphics lavapipe rusticl
+          python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL"
       # Kernel-derived tools (cpupower and others) are not in the Aurora cache
       # and need the kernel archive; take every pinned archive from the source
       # cache (or codeload with Retry-After backoff), verified against
@@ -84,13 +99,13 @@ jobs:
         env:
           DESKTOP: ${{ inputs.desktop }}
         run: |
-          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.toplevel"
-          nix build --out-link installer ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.nixos-install"
+          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
+          nix build --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
           nix build --out-link aura .#aura
-          nix build --out-link grub ".#nixosConfigurations.aurora-$DESKTOP.pkgs.grub2_efi"
+          nix build --out-link grub "$SYSTEM_REF.pkgs.grub2_efi"
           # The Stage 2 installed systems refresh on rebuild, checked for the
           # same aura, the MacBook Neo's device tree and one U-Boot member.
-          nix build --print-build-logs --out-link result-stage2 .#checks.aarch64-linux.stage2
+          nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
           python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
           # dbus-broker logs an error for each D-Bus name it reads twice.
           python3 scripts/dbus-service-names.py ./system
@@ -171,14 +186,15 @@ jobs:
             --output build-import.json
       - name: Realize and verify image closures
         env:
-          DESKTOP: ${{ inputs.desktop }}
+          SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
+          STAGE2_REF: ${{ needs.plan.outputs.stage2_ref }}
           USE_GCP: ${{ needs.plan.outputs.use_gcp }}
         run: |
-          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.toplevel"
-          nix build --out-link installer ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.nixos-install"
+          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
+          nix build --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
           nix build --out-link aura .#aura
-          nix build --out-link grub ".#nixosConfigurations.aurora-$DESKTOP.pkgs.grub2_efi"
-          nix build --print-build-logs --out-link result-stage2 .#checks.aarch64-linux.stage2
+          nix build --out-link grub "$SYSTEM_REF.pkgs.grub2_efi"
+          nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
           python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
           python3 scripts/dbus-service-names.py ./system
           if [[ "$USE_GCP" == "true" ]]; then
@@ -196,6 +212,10 @@ jobs:
         if: success()
         with:
           subject-path: out/*-filesystems.tar.zst
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: success() && inputs.channel == 'edge'
+        with:
+          subject-path: out/*-installer/edge-image-proof.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -206,5 +226,6 @@ jobs:
             out/*-filesystems.tar.zst*
             out/*-installer/image.json
             out/*-installer/closure.json
+            out/*-installer/edge-image-proof.json
             build-import.json
           retention-days: 14
