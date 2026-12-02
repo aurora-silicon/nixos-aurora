@@ -3,7 +3,7 @@
 
 The image builder first locks flake.nix against the exact commit the image
 was built from. This rewrites the `aurora` input to follow the channel ref
-(`channel-testing` or `channel-stable`) and records that ref as the lock's
+(`channel-testing`, `channel-stable` or `channel-edge`) and records that ref as the lock's
 `original` while leaving the locked commit untouched, so:
 
 - the first rebuild uses exactly the image's commit, offline from GitHub's

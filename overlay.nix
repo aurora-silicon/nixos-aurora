@@ -12,7 +12,7 @@ let
   # ships as packages/kernel-aurora/dtb-abi. Raise it only for a device tree
   # change older kernels cannot boot with: Stage 2 updates then wait until no
   # configuration GRUB lists has an older generation (docs/updates.md).
-  kernelDtbAbi = let value = final.lib.fileContents ./kernel/dtb-abi; in
+  kernelDtbAbi = configDir: let value = final.lib.fileContents (configDir + "/dtb-abi"); in
     assert final.lib.assertMsg (builtins.match "0|[1-9][0-9]*" value != null)
       "kernel/dtb-abi must hold one non-negative integer";
     final.lib.toInt value;
@@ -40,7 +40,8 @@ let
   '';
   pins = builtins.fromJSON (builtins.readFile ./sources.json);
   source = name: final.fetchurl {
-    name = "${name}-${pins.${name}.commit}.tar.gz";
+    # Reuse the same fixed-output archive when Edge and Testing share a revision.
+    name = "${final.lib.removeSuffix "-edge" name}-${pins.${name}.commit}.tar.gz";
     url = pins.${name}.source_url;
     hash = pins.${name}.nix_hash;
   };
@@ -54,16 +55,54 @@ let
   guestPkgs = system: import final.path { inherit system; };
   x86 = guestPkgs "x86_64-linux";
   x86_32 = guestPkgs "i686-linux";
-  mesaCompilerTools = x86.callPackage ./pkgs/mesa-compiler-tools.nix {
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
+  kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
+    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
+      # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
+      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
+      inherit configDir kernelCtxrExecmem;
+      src = source sourceName // { rev = pins.${sourceName}.commit; };
+      pin = pins.${sourceName};
+      llvmPackages = kernelLLVM;
+      kernelDtbAbi = kernelDtbAbi configDir;
+      kernelPatches = _kernelPatches;
+    }))) { };
+  userpages = name: final.callPackage ./pkgs/userpages.nix {
+    src = source name;
+    pin = pins.${name};
   };
-  guestMesa = packages: packages.callPackage ./mesa.nix {
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-    guest = true;
-    compilerTools = mesaCompilerTools;
+  graphicsPackages = name: rusticl: let
+    pin = pins.${name};
+    src = source name;
+    args = { inherit src; inherit (pin) version commit; };
+    hostArgs = args // { inherit (prev) mesa; };
+    mesaCompilerTools = x86.callPackage ./pkgs/mesa-compiler-tools.nix args;
+    guestMesa = packages: packages.callPackage ./mesa.nix (args // {
+      guest = true;
+      compilerTools = mesaCompilerTools;
+    });
+  in {
+    mesa = (final.callPackage ./mesa.nix (hostArgs // {
+      nvkCrates = final.lib.mapAttrsToList (_: c: {
+        name = c.archive_file;
+        src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
+      }) (pin.extra_sources or { });
+    })).overrideAttrs (old: {
+      # Preserve the conventional interface without retaining LLVM in GL's closure.
+      passthru = old.passthru // { opencl = rusticl; };
+    });
+    aurora-lavapipe = final.callPackage ./lavapipe.nix hostArgs;
+    aurora-rusticl = final.callPackage ./rusticl.nix hostArgs;
+    aurora-fex-mesa = x86.callPackage ./pkgs/fex-mesa.nix {
+      inherit pin;
+      mesa64 = guestMesa x86;
+      mesa32 = guestMesa x86_32;
+    };
+    aurora-flatpak-gl = final.callPackage ./flatpak-gl/package.nix {
+      mesaSrc = src;
+      mesaPin = pin;
+    };
   };
+  edgeGraphics = graphicsPackages "mesa-aurora-edge" final.auroraEdgePackages.aurora-rusticl;
 in {
   libvaV4l2RequestAvd = final.callPackage ./libva-v4l2-request-avd.nix {
     src = source "libva-v4l2-request-avd";
@@ -456,21 +495,13 @@ in {
   steam = final.callPackage ./steam/fhs.nix { };
   # The userpages launcher, from the kernel's own source: it uses that tree's
   # private PR_AURORA_* prctl numbers.
-  aurora-userpages = final.callPackage ./pkgs/userpages.nix {
-    src = source "kernel-aurora";
-    pin = pins.kernel-aurora;
+  aurora-userpages = userpages "kernel-aurora";
+  auroraEdgePackages = edgeGraphics // {
+    linux-asahi = kernelPackages "kernel-aurora-edge" ./kernel/edge;
+    aurora-userpages = userpages "kernel-aurora-edge";
   };
   aurora-bindgen = final.callPackage ./bindgen { llvmPackages = kernelLLVM; };
-  linux-asahi = final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
-    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
-      # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
-      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
-      src = source "kernel-aurora" // { rev = pins.kernel-aurora.commit; };
-      pin = pins.kernel-aurora;
-      llvmPackages = kernelLLVM;
-      inherit kernelCtxrExecmem kernelDtbAbi;
-      kernelPatches = _kernelPatches;
-    }))) { };
+  linux-asahi = kernelPackages "kernel-aurora" ./kernel;
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
@@ -487,37 +518,6 @@ in {
     version = pins.uboot-aurora.version;
     patches = [ ];
   });
-  mesa = (final.callPackage ./mesa.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-    nvkCrates = final.lib.mapAttrsToList (_: c: {
-      name = c.archive_file;
-      src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
-    }) (pins.mesa-aurora.extra_sources or { });
-  }).overrideAttrs (old: {
-    # Preserve the conventional interface without retaining LLVM in GL's closure.
-    passthru = old.passthru // { opencl = final.aurora-rusticl; };
-  });
-  aurora-lavapipe = final.callPackage ./lavapipe.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-  };
-  aurora-rusticl = final.callPackage ./rusticl.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-  };
-  aurora-fex-mesa = x86.callPackage ./pkgs/fex-mesa.nix {
-    pin = pins.mesa-aurora;
-    mesa64 = guestMesa x86;
-    mesa32 = guestMesa x86_32;
-  };
-  aurora-flatpak-gl = final.callPackage ./flatpak-gl/package.nix {
-    mesaSrc = source "mesa-aurora";
-    mesaPin = pins.mesa-aurora;
-  };
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";
     version = pins.alsa-utils.version;
@@ -1212,4 +1212,4 @@ in {
       platforms = [ "aarch64-linux" ];
     };
   };
-}
+} // graphicsPackages "mesa-aurora" final.aurora-rusticl

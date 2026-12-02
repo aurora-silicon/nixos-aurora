@@ -1,17 +1,18 @@
 { lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen
-, src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ] }:
+, src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ], configDir ? ../kernel }:
 let
   stableFile = path: writeText (builtins.baseNameOf path) (builtins.readFile path);
-  kernelProvenance = builtins.fromJSON (builtins.readFile ../kernel/provenance.json);
+  kernelProvenance = builtins.fromJSON (builtins.readFile (configDir + "/provenance.json"));
+  resolvedConfig = configDir + "/config";
   kernelBase =
     assert lib.assertMsg
       (kernelProvenance.kernel_commit == pin.commit
         && kernelProvenance.config_upstream.kernel_commit == kernelProvenance.kernel_commit)
       "Refresh the canonical ALARM resolved config together with the kernel pin";
     assert lib.assertMsg
-      (builtins.hashFile "sha256" ../kernel/config == kernelProvenance.config_upstream.config_sha256)
+      (builtins.hashFile "sha256" resolvedConfig == kernelProvenance.config_upstream.config_sha256)
       "The vendored ALARM resolved config does not match its provenance";
-    builtins.readFile ../kernel/config;
+    builtins.readFile resolvedConfig;
   kernelBaseFile = writeText "config" kernelBase;
   baseConfig = lib.listToAttrs (lib.concatMap (line:
     let matched = builtins.match "(CONFIG_[^=]+)=([ym])" line;

@@ -8,6 +8,17 @@
     "sha256": "27fcadfcda1048b5433765b2ffd0dfd4b83e1033110d01ac96636d7ded5f2da2",
     "nix_hash": "sha256-J/yt/NoQSLVDN2Wy/9Df1Lg+EDMRDQGslmNtfe1fLaI="
   },
+  "kernel-aurora-edge": {
+    "repository": "https://github.com/aurora-silicon/linux",
+    "branch": "main",
+    "commit": "f53f2fe9dd86268ebd07b3f493bc6a95fb894a76",
+    "tree": "2793b16c868fd757cf4123ed9d5cf2ae41d5e765",
+    "version": "7.3.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/f53f2fe9dd86268ebd07b3f493bc6a95fb894a76",
+    "archive_root": "linux-f53f2fe9dd86268ebd07b3f493bc6a95fb894a76",
+    "sha256": "5e85902807ed410152f7af29179d1322f47db72b73802851d690e082edc2c169",
+    "nix_hash": "sha256-XoWQKAftQQFS968pF50TIvR9tytzgChR1pDggu3CwWk="
+  },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
     "commit": "16648d690ed9738673a8fe064a9e188b83fe82bb",
@@ -29,6 +40,55 @@
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
     "commit": "8a40c215dec997ec05baf49cd70279cc30849ab6",
+    "version": "26.3.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/8a40c215dec997ec05baf49cd70279cc30849ab6",
+    "archive_root": "mesa-8a40c215dec997ec05baf49cd70279cc30849ab6",
+    "sha256": "8116e41516e15e29b84ebbcca3cc218b3ca91871bf26dec269d1ff21cd903225",
+    "nix_hash": "sha256-gRbkFRbhXim4TrvMo8whizypGHG/Jt7CadH/Ic2QMiU=",
+    "extra_sources": {
+      "syn": {
+        "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
+        "archive_file": "syn-2.0.87.tar.gz",
+        "sha256": "25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d",
+        "nix_hash": "sha256-JapM40bQOm3NaN2LQBC8t05U5iyQxXPzlMRurpmroy0="
+      },
+      "quote": {
+        "source_url": "https://static.crates.io/crates/quote/1.0.35/download",
+        "archive_file": "quote-1.0.35.tar.gz",
+        "sha256": "291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef",
+        "nix_hash": "sha256-KR7Jq179k0qvUDpkZsXVJRU10QjudHRyw5d8xazIaO8="
+      },
+      "proc-macro2": {
+        "source_url": "https://static.crates.io/crates/proc-macro2/1.0.86/download",
+        "archive_file": "proc-macro2-1.0.86.tar.gz",
+        "sha256": "5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77",
+        "nix_hash": "sha256-XnGejfZl3w0cj7/SOAFXRHNhUdREXsCDa45iiq4QO3c="
+      },
+      "unicode-ident": {
+        "source_url": "https://static.crates.io/crates/unicode-ident/1.0.12/download",
+        "archive_file": "unicode-ident-1.0.12.tar.gz",
+        "sha256": "3354b9ac3fae1ff6755cb6db53683adb661634f67557942dea4facebec0fee4b",
+        "nix_hash": "sha256-M1S5rD+uH/Z1XLbbU2g622YWNPZ1V5Qt6k+s6+wP7ks="
+      },
+      "paste": {
+        "source_url": "https://static.crates.io/crates/paste/1.0.14/download",
+        "archive_file": "paste-1.0.14.tar.gz",
+        "sha256": "de3145af08024dea9fa9914f381a17b8fc6034dfb00f3a84013f7ff43f29ed4c",
+        "nix_hash": "sha256-3jFFrwgCTeqfqZFPOBoXuPxgNN+wDzqEAT9/9D8p7Uw="
+      },
+      "rustc-hash": {
+        "source_url": "https://static.crates.io/crates/rustc-hash/2.1.1/download",
+        "archive_file": "rustc-hash-2.1.1.tar.gz",
+        "sha256": "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d",
+        "nix_hash": "sha256-NXcD1BNltLJ8WQ4+2R6rsbZj8HxMCECV5gy+1DYt/w0="
+      }
+    }
+  },
+  "mesa-aurora-edge": {
+    "repository": "https://github.com/aurora-silicon/mesa",
+    "branch": "aurora-wip",
+    "commit": "8a40c215dec997ec05baf49cd70279cc30849ab6",
+    "tree": "6bc5bcfc3f921599e8c32f430acc564e0c6a9942",
     "version": "26.3.0",
     "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/8a40c215dec997ec05baf49cd70279cc30849ab6",
     "archive_root": "mesa-8a40c215dec997ec05baf49cd70279cc30849ab6",

@@ -13,6 +13,8 @@ grub=${5:?built GRUB EFI path required}
 [[ -x $grub/bin/grub-mkimage && -d $grub/lib/grub/arm64-efi ]]
 [[ $(id -u) == 0 && $(uname -m) == aarch64 ]]
 profile=nixos-$desktop
+channel=${AURORA_UPDATE_CHANNEL:-testing}
+[[ $channel =~ ^(pinned|testing|stable|edge)$ ]]
 out=$root/out/$profile-installer
 [[ ! -e $out ]]
 mkdir -p "$out" "$root/out/$profile-build"
@@ -113,17 +115,15 @@ install -Dm644 "$aura/share/aura/stage1/aura-raw.bin" "$target/boot/efi/aurora/s
 # The installer boots this Mach-O form of the same Stage 1 on M4 and later Macs.
 install -Dm644 "$aura/share/aura/stage1/aura-boot.macho" "$target/boot/efi/aurora/stage1.macho"
 revision=$(git -C "$root" rev-parse HEAD)
-# What /etc/nixos follows: the testing or stable channel ref (moved only once
-# the signed cache holds that commit's outputs), or "pinned" to this commit.
+# /etc/nixos follows the selected channel ref or stays pinned to this commit.
 # Either way flake.lock pins the commit this image was built from, so the
 # first rebuild reproduces the installed system exactly.
-channel=${AURORA_UPDATE_CHANNEL:-testing}
-[[ $channel =~ ^(pinned|testing|stable)$ ]]
-python3 - "$target/etc/nixos" "$revision" "$desktop" "$root/images/layouts.json" <<'PY'
+python3 - "$target/etc/nixos" "$revision" "$desktop" "$root/images/layouts.json" "$channel" <<'PY'
 import json,sys
 from pathlib import Path
 out=Path(sys.argv[1]);revision,desktop=sys.argv[2:4];layout=json.load(open(sys.argv[4]))[desktop]
-(out/'machine.nix').write_text('{ lib, ... }: {\n  aurora.desktop = '+json.dumps(desktop)+';\n  system.stateVersion = "26.05";\n  aurora.imageLayout = lib.mkForce {\n'+''.join('    '+key+' = '+json.dumps(value)+';\n' for key,value in layout.items())+'  };\n}\n')
+edge = '  aurora.edge.enable = true;\n' if sys.argv[5] == 'edge' else ''
+(out/'machine.nix').write_text('{ lib, ... }: {\n  aurora.desktop = '+json.dumps(desktop)+';\n'+edge+'  system.stateVersion = "26.05";\n  aurora.imageLayout = lib.mkForce {\n'+''.join('    '+key+' = '+json.dumps(value)+';\n' for key,value in layout.items())+'  };\n}\n')
 (out/'owner.nix').write_text('{ ... }: {}\n')
 (out/'flake.nix').write_text('''{
   description = "This Mac's Aurora NixOS configuration";
@@ -163,8 +163,21 @@ python3 "$root/scripts/prepare-stage2.py" \
 if [[ -e $aura/share/aura/monitor-free ]]; then
   python3 "$root/scripts/prepare-ctxr-stage2.py" "$out/esp/m1n1"
 fi
-nix path-info --recursive --json "$system" > "$out/closure.json"
 cp "$target/etc/nixos/machine.nix" "$out/machine.nix"
+if [[ $channel == edge ]]; then
+  nix path-info --store "$target" --recursive --json "$system" > "$out/closure.json"
+  # Compare the files in the installed root with the exact Edge package and
+  # profile outputs evaluated from the same checkout that builds the image.
+  expected=$(nix eval --json "$root#nixosConfigurations.aurora-$desktop-edge" --apply '
+    s: { system = s.config.system.build.toplevel.outPath;
+         kernel = s.pkgs.auroraEdgePackages.linux-asahi.kernel.outPath;
+         mesa = s.pkgs.auroraEdgePackages.mesa.outPath; }')
+  python3 "$root/scripts/edge-image-proof.py" --root "$target" --system "$system" \
+    --profile "$profile" --snapshot "$revision" --expected "$expected" \
+    --closure "$out/closure.json" --output "$out/edge-image-proof.json"
+else
+  nix path-info --recursive --json "$system" > "$out/closure.json"
+fi
 sync
 umount -R "$target"
 dd if="${loop}p2" of="$out/boot.img" bs=4M conv=sparse status=none

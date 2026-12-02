@@ -21,7 +21,8 @@ GCP_LABEL = 'aurora-gcp-arm64'
 GCP_PACKAGES = frozenset({
     'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
     'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
-    'pipewire', 'plymouth', 'rusticl',
+    'pipewire', 'plymouth', 'rusticl', 'kernel-edge', 'mesa-edge', 'lavapipe-edge',
+    'rusticl-edge',
 })
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
