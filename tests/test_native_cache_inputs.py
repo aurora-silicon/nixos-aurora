@@ -441,6 +441,105 @@ class NativeCacheInputsTests(unittest.TestCase):
         })
         self.assertNotIn('gcp_provenance', by_pkg['audio'])
 
+    def collect_rebuilt_copies(self, packages, order):
+        """Collect run 46792078850's shape: each job exports its own rebuild of shared paths."""
+        from contextlib import contextmanager
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'collect_cache_inputs_copies', module.ROOT / 'scripts/collect-cache-inputs.py')
+        collector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collector)
+        expected = {name: {'drvPath': f'/nix/store/{name}.drv', 'outputs': item['outputs']}
+                    for name, item in packages.items()}
+        artifacts = [{'id': index, 'name': f'nix-{name}-closure', 'expired': False,
+                      'size_in_bytes': 10, 'digest': f'sha256:{name}'} for index, name in enumerate(order)]
+        caches = {}
+        for name, item in packages.items():
+            cache = self.root / f'src-{name}' / 'cache'
+            (cache / 'nar').mkdir(parents=True)
+            (cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+            for path, nar in item['exports'].items():
+                (cache / 'nar' / f'{nar}.nar.zst').write_bytes(nar.encode())
+                (cache / (Path(path).name[:32] + '.narinfo')).write_text(
+                    f'StorePath: {path}\nURL: nar/{nar}.nar.zst\nNarHash: sha256:{nar}\n')
+            caches[name] = cache
+
+        def api(route, *, paginate=False):
+            if route.endswith('/actions/runs/42'):
+                return self.metadata
+            if route.endswith('/actions/runs/42/artifacts?per_page=100'):
+                return {'total_count': len(artifacts), 'artifacts': artifacts}
+            raise AssertionError(f'unexpected route: {route}')
+
+        @contextmanager
+        def fake_auth(art, *_args, **_kwargs):
+            yield caches[art['name'][4:-8]].parent
+
+        def fake_verified(source, exp):
+            name = source.name.removeprefix('src-')
+            return ([{'drvPath': exp['drvPath']}], caches[name], set(packages[name]['exports']))
+
+        candidate = self.root / 'candidate'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=api), \
+             patch.object(collector, 'gcp_build_invocations', return_value={}), \
+             patch.object(collector, 'attests', return_value=True), \
+             patch.object(collector, 'authenticated_artifact', side_effect=fake_auth), \
+             patch.object(collector, 'verified_cache', side_effect=fake_verified), \
+             patch.object(collector.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(collector.subprocess, 'check_output', return_value='a' * 40 + '\n'):
+            proof = collector.collect(['42'], candidate, None)
+        served = {info.read_text().split('\n')[0].removeprefix('StorePath: '):
+                  info.read_text().split('URL: nar/')[1].split('.nar.zst')[0]
+                  for info in candidate.glob('*.narinfo')}
+        nars = sorted(path.name.removesuffix('.nar.zst') for path in (candidate / 'nar').iterdir())
+        return proof, served, nars
+
+    def test_own_build_supplies_declared_outputs_over_rebuilt_copies(self):
+        lavapipe = '/nix/store/' + 'n' * 32 + '-mesa-aurora-lavapipe-26.3.0'
+        debug = '/nix/store/' + 'd' * 32 + '-mesa-aurora-lavapipe-26.3.0-debug'
+        graphics = '/nix/store/' + 'g' * 32 + '-aurora-graphics'
+        packages = {
+            # The graphics job rebuilt lavapipe; the bytes differ from the lavapipe job's.
+            'graphics': {'outputs': [graphics], 'exports': {graphics: 'graphics', lavapipe: 'copy'}},
+            'lavapipe': {'outputs': [lavapipe, debug], 'exports': {lavapipe: 'own', debug: 'debug'}},
+        }
+        for order in (['graphics', 'lavapipe'], ['lavapipe', 'graphics']):
+            with self.subTest(order=order):
+                self.root = Path(tempfile.mkdtemp(dir=self.temporary.name))
+                proof, served, nars = self.collect_rebuilt_copies(packages, order)
+                # out and debug come from one build; the replaced copy leaves no orphan NAR.
+                self.assertEqual(served, {graphics: 'graphics', lavapipe: 'own', debug: 'debug'})
+                self.assertEqual(nars, ['debug', 'graphics', 'own'])
+                self.assertEqual([(item['store_path'], item['kept']['package'], item['skipped']['package'])
+                                  for item in proof['superseded_copies']],
+                                 [(lavapipe, 'lavapipe', 'graphics')])
+                self.assertEqual(sorted(item['package'] for item in proof['native_inputs']),
+                                 ['graphics', 'lavapipe'])
+
+    def test_first_authenticated_copy_of_a_shared_dependency_is_kept(self):
+        shared = '/nix/store/' + 's' * 32 + '-libclc'
+        rusticl = '/nix/store/' + 'r' * 32 + '-rusticl'
+        mesa = '/nix/store/' + 'm' * 32 + '-mesa'
+        packages = {
+            'mesa': {'outputs': [mesa], 'exports': {mesa: 'mesa', shared: 'first'}},
+            'rusticl': {'outputs': [rusticl], 'exports': {rusticl: 'rusticl', shared: 'second'}},
+        }
+        proof, served, nars = self.collect_rebuilt_copies(packages, ['mesa', 'rusticl'])
+        self.assertEqual(served, {mesa: 'mesa', rusticl: 'rusticl', shared: 'first'})
+        self.assertEqual(nars, ['first', 'mesa', 'rusticl'])
+        self.assertEqual(proof['superseded_copies'][0]['skipped']['package'], 'rusticl')
+
+    def test_two_builds_declaring_one_output_still_conflict(self):
+        path = '/nix/store/' + 'p' * 32 + '-shared-output'
+        packages = {
+            'one': {'outputs': [path], 'exports': {path: 'one'}},
+            'two': {'outputs': [path, '/nix/store/' + 'q' * 32 + '-two'],
+                    'exports': {path: 'two', '/nix/store/' + 'q' * 32 + '-two': 'extra'}},
+        }
+        with self.assertRaisesRegex(ValueError, 'Conflicting cache identity'):
+            self.collect_rebuilt_copies(packages, ['one', 'two'])
+
     def test_checks_workflow_and_gcp_build_script_wiring(self):
         workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
