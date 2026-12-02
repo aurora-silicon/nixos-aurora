@@ -7,9 +7,9 @@ on:
         options: [minimal, kde, gnome]
         default: minimal
       channel:
-        description: Update channel /etc/nixos follows (its flake.lock pins this build's commit either way)
+        description: Update channel /etc/nixos follows. Edge also selects the Edge packages.
         type: choice
-        options: [testing, stable, pinned]
+        options: [testing, stable, pinned, edge]
         default: testing
 permissions:
   contents: read
@@ -17,9 +17,36 @@ defaults:
   run:
     shell: bash
 jobs:
-  image:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      system_ref: ${{ steps.gate.outputs.system_ref }}
+      stage2_ref: ${{ steps.gate.outputs.stage2_ref }}
+    steps:
+      - id: gate
+        env:
+          DESKTOP: ${{ inputs.desktop }}
+          CHANNEL: ${{ inputs.channel || 'testing' }}
+        run: |
+          [[ "$DESKTOP" =~ ^(kde|gnome|minimal)$ && "$CHANNEL" =~ ^(testing|stable|pinned|edge)$ ]]
+          system_ref=".#nixosConfigurations.aurora-$DESKTOP"
+          stage2_ref=.#checks.aarch64-linux.stage2
+          if [[ "$CHANNEL" == edge ]]; then
+            system_ref+=-edge
+            stage2_ref="$system_ref.config.system.build.auroraStage2"
+          fi
+          printf 'system_ref=%s\nstage2_ref=%s\n' "$system_ref" "$stage2_ref" >> "$GITHUB_OUTPUT"
+  closures:
+    needs: plan
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
+    env:
+      SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
+      STAGE2_REF: ${{ needs.plan.outputs.stage2_ref }}
+      IMAGE_CHANNEL: ${{ inputs.channel || 'testing' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     permissions:
       contents: read
       actions: read
@@ -44,31 +71,107 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/import-build-cache.py --output build-import.json \
-            --packages fex-mesa flatpak-gl kernel mesa audio ucm aura avd-fw alsa-utils
+          python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL"
       # Kernel-derived tools (cpupower and others) are not in the Aurora cache
       # and need the kernel archive; take every pinned archive from the source
       # cache (or codeload with Retry-After backoff), verified against
       # sources.json, instead of fetchurl's three quick retries.
       - name: Fetch pinned sources with verification and rate-limit backoff
-        run: python3 scripts/prefetch-sources.py
-      - name: Build the pinned system and installer closures
+        run: python3 scripts/prefetch-sources.py --jobs 4
+      - name: Build and export pinned system and installer closures
         env:
           DESKTOP: ${{ inputs.desktop }}
         run: |
-          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.toplevel"
-          nix build --out-link installer ".#nixosConfigurations.aurora-$DESKTOP.config.system.build.nixos-install"
+          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
+          nix build --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
           nix build --out-link aura .#aura
-          nix build --out-link grub ".#nixosConfigurations.aurora-$DESKTOP.pkgs.grub2_efi"
+          nix build --out-link grub "$SYSTEM_REF.pkgs.grub2_efi"
           # The Stage 2 installed systems refresh on rebuild, checked for the
           # same aura, the MacBook Neo's device tree and one U-Boot member.
-          nix build --print-build-logs --out-link result-stage2 .#checks.aarch64-linux.stage2
+          nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
           python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
           # dbus-broker logs an error for each D-Bus name it reads twice.
           python3 scripts/dbus-service-names.py ./system
           # One VM test at a time: three NixOS VMs sharing this runner time out
           # before their shells start (checks.yml gives each its own runner).
           nix flake check --max-jobs 1 --print-build-logs
+          python3 scripts/image_closures.py export \
+            --desktop "$DESKTOP" \
+            --proof build-import.json \
+            --cache-dir "$PWD/closure-cache" \
+            --manifest "$PWD/closure-manifest.json" \
+            --system ./system \
+            --installer ./installer \
+            --aura ./aura \
+            --grub ./grub \
+            --stage2 ./result-stage2
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success()
+        with:
+          name: nixos-${{ inputs.desktop }}-closures
+          compression-level: 0
+          path: |
+            build-import.json
+            closure-manifest.json
+            closure-cache/
+          retention-days: 2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: success()
+        with:
+          subject-name: nixos-${{ inputs.desktop }}-closures.zip
+          subject-digest: sha256:${{ steps.upload.outputs.artifact-digest }}
+  image:
+    needs: [plan, closures]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-experimental-features = auto-allocate-uids cgroups
+            auto-allocate-uids = true
+            use-cgroups = true
+            extra-system-features = uid-range
+            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      - name: Authenticate and import prebuilt closures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ARTIFACT_ID: ${{ needs.closures.outputs.artifact_id }}
+          ARTIFACT_DIGEST: sha256:${{ needs.closures.outputs.artifact_digest }}
+          DESKTOP: ${{ inputs.desktop }}
+        run: |
+          python3 scripts/image_closures.py import \
+            --run-id "$RUN_ID" \
+            --artifact-id "$ARTIFACT_ID" \
+            --artifact-digest "$ARTIFACT_DIGEST" \
+            --desktop "$DESKTOP" \
+            --use-gcp false \
+            --output build-import.json
+      - name: Realize and verify image closures
+        env:
+          SYSTEM_REF: ${{ needs.plan.outputs.system_ref }}
+          STAGE2_REF: ${{ needs.plan.outputs.stage2_ref }}
+        run: |
+          nix build --cores 4 --max-jobs 2 --print-build-logs --out-link system "$SYSTEM_REF.config.system.build.toplevel"
+          nix build --out-link installer "$SYSTEM_REF.config.system.build.nixos-install"
+          nix build --out-link aura .#aura
+          nix build --out-link grub "$SYSTEM_REF.pkgs.grub2_efi"
+          nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
+          python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
+          python3 scripts/dbus-service-names.py ./system
       - name: Assemble the installer filesystem bundle
         env:
           DESKTOP: ${{ inputs.desktop }}
@@ -81,6 +184,10 @@ jobs:
         if: success()
         with:
           subject-path: out/*-filesystems.tar.zst
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: success() && inputs.channel == 'edge'
+        with:
+          subject-path: out/*-installer/edge-image-proof.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -91,5 +198,6 @@ jobs:
             out/*-filesystems.tar.zst*
             out/*-installer/image.json
             out/*-installer/closure.json
+            out/*-installer/edge-image-proof.json
             build-import.json
           retention-days: 14

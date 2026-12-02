@@ -270,6 +270,18 @@ The aurora-diag package to use.
 
 **Declared in:** [diag.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/diag.nix)
 
+## `aurora.edge.enable`
+
+Whether to enable Aurora's Edge kernel and Mesa packages, including the matching FEX and Flatpak graphics providers.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Example:** `true`
+
+**Declared in:** [edge.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/edge.nix)
+
 ## `aurora.fexMesa.enable`
 
 Mount x86_64 and i686 Aurora Mesa over the guest rootfs at
@@ -613,7 +625,19 @@ integration without disabling KDE or removing existing accounts.
 Give the Power Saver profile a CPU power budget, as macOS Low Power Mode
 does: every 100 ms the budget is split across the CPU clusters from the
 device tree energy model and each cluster is capped to its share.
-Balanced and Performance are untouched.
+Balanced and Performance are not capped. Where the kernel budgets Power
+Saver itself (an apple-clpc platform profile), the profile is handed to
+it instead.
+
+Also runs aurora-power-modes for the other legs of each profile: in
+Power Saver the realtime threads lose their top-clock floor and the
+PCIe links use L1.1/L1.2, and every kernel platform-profile handler
+follows the profile unless power-profiles-daemon drives the class
+itself. `/etc/aurora/power-modes.conf` has macOS's optional "Low Power
+Mode on battery" setting (default: never); set
+`environment.etc."aurora/power-modes.conf".text` to change it.
+`systemd.services.aurora-power-modes.enable = false` keeps the budget
+without these legs.
 
 **Type:** boolean
 
@@ -641,7 +665,13 @@ every bootloader install, with aurora-secboot: the generation's kernel,
 its initrd (boot.initrd.secrets included) and its kernel parameters
 plus init= and lockdown=, minus debug and shell parameters. UKIs go to
 ESP/EFI/Linux/aurora-nixos-<hash>.efi and are signed with the db key in
-keyDir. The keys stay in keyDir and never enter the Nix store. GRUB
+keyDir. The keys stay in keyDir and never enter the Nix store. The
+command line also binds this Mac's vendor firmware archive on the ESP
+(aurora.vendorfw=): its digest, or none without one, is pinned in
+keyDir/vendorfw.sha256 by the first UKI built, and the initrd refuses
+any other archive, also one that appears later. After the installer
+replaces or adds the archive, remove that file and install the boot
+loader again (nixos-rebuild boot). GRUB
 stays the boot loader unless securePath is set. Writes
 /etc/aurora/secboot.conf; `aurora-secboot status` reports the chain.
 
@@ -909,7 +939,7 @@ follow a change of an expired password at login.
 
 ## `aurora.speakerguardd.upgrade.enable`
 
-Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). The legacy protection keeps a refused Mac; sudo aurora-speaker-upgrade --revert goes back. The Aurora platform turns it on.
+Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). A refused Mac keeps its speakers at the kernel's floor (speakersafetyd and speakerguardd 0.1 are no longer shipped). The Aurora platform turns it on.
 
 **Type:** boolean
 
@@ -919,12 +949,12 @@ Install aurora-speaker-upgrade and run it at boot: it moves the speakers to spea
 
 ## `aurora.speakerguardd.v2.enable`
 
-Install speakerguardd 1.0 beside the 0.1 speakerguardd and
-speakersafetyd, with its gate on both stacks. Nothing changes for the
-speakers by itself: the gate keeps speakersafetyd in charge until
-aurora-speaker-upgrade (aurora.speakerguardd.upgrade.enable) has
-verified this Mac's own tuning and switched the dual-interface
-kernel to v2's lease. The Aurora platform turns it on.
+Install speakerguardd 1.0, the only speaker protection. Its gate
+starts it on a qualified board once aurora-speaker-upgrade
+(aurora.speakerguardd.upgrade.enable) has verified this Mac's own
+tuning and switched the dual-interface kernel to v2's lease; without
+it the kernel holds the speakers at its floor. The Aurora platform
+turns it on.
 
 **Type:** boolean
 
@@ -941,6 +971,22 @@ The speakerguardd-v2 package to use.
 **Default:** `pkgs.speakerguardd-v2`
 
 **Declared in:** [speakerguardd-v2.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/speakerguardd-v2.nix)
+
+## `aurora.speakers.stack`
+
+Speaker protection stack for Apple Silicon Macs. The default `"sgv2"`
+runs speakerguardd v2 with `aurora-speaker-upgrade`. Setting
+`"speakersafetyd"` is an explicit user opt-out that disables
+speakerguardd v2 and `aurora-speaker-upgrade`, adds nixpkgs'
+`speakersafetyd` systemd unit and udev rules, installs the privileged
+`aurora-speaker-stack interlock-apply` `ExecStartPre` hook, and writes
+`/etc/aurora/speaker-stack.conf` so upgrades preserve the choice.
+
+**Type:** one of "sgv2", "speakersafetyd"
+
+**Default:** `"sgv2"`
+
+**Declared in:** [audio.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/audio.nix)
 
 ## `aurora.stage2.enable`
 
@@ -1063,3 +1109,27 @@ Keep the ESP's Wi-Fi firmware on the installed macOS's, as macOS does (aurora-wi
 **Default:** `true`
 
 **Declared in:** [wifi-firmware.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifi-firmware.nix)
+
+## `aurora.wifisync.enable`
+
+Use the Wi-Fi networks saved in macOS: when the NVRAM device appears,
+aurora-wifisync adds them to NetworkManager as keyfiles before
+NetworkManager starts, so a first boot joins a network macOS knows.
+Profiles made on Linux are left alone and no key is printed. False
+leaves NetworkManager's profiles alone.
+
+**Type:** boolean
+
+**Default:** `config.networking.networkmanager.enable`
+
+**Declared in:** [wifisync.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifisync.nix)
+
+## `aurora.wifisync.package`
+
+The aurora-wifisync package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-wifisync`
+
+**Declared in:** [wifisync.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifisync.nix)

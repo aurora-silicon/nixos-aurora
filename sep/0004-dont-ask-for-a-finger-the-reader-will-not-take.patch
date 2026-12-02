@@ -18,7 +18,6 @@ the password message.
 fp_device_get_password_required() is looked up at run time, so fprintd
 still builds against a libfprint without it and then behaves as before.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/device.c                          | 43 ++++++++++++++++-

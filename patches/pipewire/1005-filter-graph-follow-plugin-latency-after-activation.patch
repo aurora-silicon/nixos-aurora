@@ -24,7 +24,6 @@ run, then 128.  The published latency has to follow it, including the
 stale value after a new activation, with exactly one info per change and
 no event sources left behind by activate and deactivate cycles.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  spa/plugins/filter-graph/filter-graph.c | 205 +++++++++++++++++-------

@@ -10,8 +10,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cache_inputs import (  # noqa: E402
     ROOT, REPOSITORY, MissingOutputs, authenticated_artifact, attests,
-    expected_outputs, gh_json, merge_file, newest_per_name, store_paths,
-    validate_build, verified_cache,
+    expected_outputs, gcp_build_invocations, gh_json, merge_file,
+    newest_per_name, store_paths, validate_build, verified_cache,
 )
 
 
@@ -20,6 +20,7 @@ def collect(runs, output, previous):
         raise ValueError('Use a new candidate cache directory')
     expected = expected_outputs()
     covered = store_paths(previous) if previous else set()
+    previous_narinfos = {Path(path).name.split('-', 1)[0] + '.narinfo' for path in covered}
     needed = {name for name, item in expected.items() if not set(item['outputs']) <= covered}
     output.mkdir(parents=True)
     records = []
@@ -30,34 +31,75 @@ def collect(runs, output, previous):
         listing = gh_json(f'repos/{REPOSITORY}/actions/runs/{run}/artifacts?per_page=100')
         if listing['total_count'] > 100:
             raise ValueError('Unexpected native artifact matrix size')
+        jobs_cache = {}
+
+        def fetch_jobs(route, *, paginate=False):
+            if route not in jobs_cache:
+                jobs_cache[route] = gh_json(route, paginate=paginate)
+            return jobs_cache[route]
+
         for artifact in newest_per_name(listing['artifacts']):
             match = re.fullmatch(r'nix-([a-z0-9-]+)-closure', artifact['name'])
             if match is None or match[1] not in needed:
                 continue
             if artifact['expired']:
                 continue
+            gcp_invocations = gcp_build_invocations(metadata, match[1], api=fetch_jobs)
+            provenance = {}
             with authenticated_artifact(artifact, metadata['head_sha'],
                                         require_attestation=attests(metadata['head_sha']),
+                                        gcp_invocations=gcp_invocations,
+                                        provenance=provenance,
                                         parent=output.parent) as source:
                 verified = verified_cache(source, expected[match[1]])
                 if verified is None:
                     continue
                 build, cache, paths = verified
-                for path in cache.rglob('*'):
+                needed_nars = set()
+                narinfos = []
+                for path in sorted(cache.rglob('*')):
                     if path.is_dir():
                         continue
                     relative = path.relative_to(cache)
-                    if not (relative.name == 'nix-cache-info' and len(relative.parts) == 1
-                            or re.fullmatch(r'[a-z0-9]{32}[.]narinfo', str(relative))
-                            or re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', str(relative))):
-                        # closure.json is evidence, not a cache object.
-                        if str(relative) == 'closure.json':
+                    if relative.name == 'nix-cache-info' and len(relative.parts) == 1:
+                        merge_file(path, output / relative)
+                    elif re.fullmatch(r'[a-z0-9]{32}[.]narinfo', str(relative)):
+                        if relative.name in previous_narinfos:
+                            # Reuse the immutable signed entry from the base snapshot.
+                            # Re-exporting an already-published dependency risks
+                            # conflicting with a non-deterministic rebuild (e.g.
+                            # buildFHSEnv) that was not substituted during CI.
                             continue
+                        narinfos.append((path, relative))
+                    elif re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', str(relative)):
+                        if path.is_symlink() or not path.is_file():
+                            raise ValueError('Cache input must be a regular file')
+                        continue
+                    elif str(relative) == 'closure.json':
+                        # closure.json is evidence, not a cache object.
+                        continue
+                    else:
                         raise ValueError('Unexpected exported cache file')
+                for path, relative in narinfos:
+                    if path.is_symlink() or not path.is_file():
+                        raise ValueError('Cache input must be a regular file')
+                    urls = [line.removeprefix('URL: ') for line in path.read_text().splitlines()
+                            if line.startswith('URL: ')]
+                    if len(urls) != 1 or not re.fullmatch(r'nar/[a-z0-9]+[.]nar[.](zst|xz)', urls[0]):
+                        raise ValueError('Unexpected exported NAR path')
+                    needed_nars.add(urls[0])
                     merge_file(path, output / relative)
+                for nar in sorted(needed_nars):
+                    source_nar = cache / nar
+                    if source_nar.is_symlink() or not source_nar.is_file():
+                        raise ValueError('Missing exported NAR archive')
+                    merge_file(source_nar, output / nar)
                 covered.update(paths)
-                records.append({'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
-                                'artifact_digest': artifact['digest'], 'package': match[1], 'build': build})
+                record = {'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
+                          'artifact_digest': artifact['digest'], 'package': match[1], 'build': build}
+                if provenance:
+                    record['gcp_provenance'] = {**provenance, 'run_id': metadata['id']}
+                records.append(record)
                 needed = {name for name in needed if not set(expected[name]['outputs']) <= covered}
     if needed:
         raise MissingOutputs(sorted(needed))

@@ -53,7 +53,6 @@ is still open, and the context going away during a probe. It links the
 library statically, since the shared one hides FpContext's private
 functions. test-fpi-device covers a device removed while suspended.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  libfprint/drivers/aurora/aurora.c |  56 +++++

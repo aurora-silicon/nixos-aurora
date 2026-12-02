@@ -1,4 +1,6 @@
 from pathlib import Path
+import json
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -156,6 +158,303 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertEqual(command[command.index('--store') + 1], cache.as_uri())
         self.assertTrue({'--all', '--no-trust'}.issubset(command))
         self.assertTrue(run.call_args.kwargs['check'])
+
+    def test_collect_skips_already_published_dependencies_and_avoids_rebuild_conflict(self):
+        from contextlib import contextmanager
+        import importlib.util
+
+        scripts = Path(__file__).resolve().parents[1] / 'scripts'
+
+        def load(name, filename):
+            spec = importlib.util.spec_from_file_location(name, scripts / filename)
+            loaded = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(loaded)
+            return loaded
+
+        collector = load('collect_cache_inputs_test', 'collect-cache-inputs.py')
+        publication = load('prepare_cache_publication_test', 'prepare-cache-publication.py')
+
+        dep_hash = 'a' * 32
+        new_hash = 'b' * 32
+        dep_path = f'/nix/store/{dep_hash}-steam-fhsenv-rootfs'
+        new_path = f'/nix/store/{new_hash}-steam'
+        base = 'https://github.com/aurora-silicon/nixos-aurora/releases/download/cache-testing-previous'
+
+        previous = self.root / 'previous'
+        previous.mkdir()
+        (previous / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (previous / f'{dep_hash}.narinfo').write_text(
+            f'StorePath: {dep_path}\nURL: {base}/prevdep.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:prevfile\nFileSize: 12\n'
+            'NarHash: sha256:prevnar\nNarSize: 100\nReferences: \nSig: test:prev-sig\n')
+
+        unpacked = self.root / 'unpacked'
+        cache = unpacked / 'cache'
+        (cache / 'nar').mkdir(parents=True)
+        (cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (cache / 'nar/rebuiltdep.nar.zst').write_bytes(b'non-deterministic rebuild')
+        (cache / 'nar/newpkg.nar.zst').write_bytes(b'new steam wrapper')
+        # Rebuilt dependency has a different NarHash/NarSize than previous.
+        (cache / f'{dep_hash}.narinfo').write_text(
+            f'StorePath: {dep_path}\nURL: nar/rebuiltdep.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:rebuiltfile\nFileSize: 25\n'
+            'NarHash: sha256:rebuiltnar\nNarSize: 200\nReferences: \n')
+        (cache / f'{new_hash}.narinfo').write_text(
+            f'StorePath: {new_path}\nURL: nar/newpkg.nar.zst\n'
+            'Compression: zstd\nFileHash: sha256:newfile\nFileSize: 17\n'
+            f'NarHash: sha256:newnar\nNarSize: 50\nReferences: {dep_hash}-steam-fhsenv-rootfs\n')
+
+        expected = {'steam': {'drvPath': '/nix/store/steam.drv', 'outputs': [new_path]}}
+        artifact = {'id': 42, 'name': 'nix-steam-closure', 'expired': False, 'digest': 'sha256:art'}
+        build = [{'drvPath': '/nix/store/steam.drv', 'outputs': {'out': new_path}}]
+
+        @contextmanager
+        def fake_artifact(*_args, **_kwargs):
+            yield unpacked
+
+        def fake_gh(route):
+            if route.endswith('/actions/runs/99'):
+                return self.metadata
+            if route.endswith('/actions/runs/99/artifacts?per_page=100'):
+                return {'total_count': 1, 'artifacts': [artifact]}
+            raise AssertionError('unexpected route: ' + route)
+
+        candidate = self.root / 'candidate'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=fake_gh), \
+             patch.object(collector, 'attests', return_value=False), \
+             patch.object(collector, 'authenticated_artifact', side_effect=fake_artifact), \
+             patch.object(collector, 'verified_cache', return_value=(build, cache, {dep_path, new_path})), \
+             patch.object(collector.subprocess, 'run') as git_run, \
+             patch.object(collector.subprocess, 'check_output', return_value='c' * 40):
+            git_run.return_value.returncode = 0
+            proof = collector.collect(['99'], candidate, previous)
+
+        self.assertEqual(len(proof['native_inputs']), 1)
+        self.assertTrue((candidate / f'{new_hash}.narinfo').is_file())
+        self.assertTrue((candidate / 'nar/newpkg.nar.zst').is_file())
+        self.assertFalse((candidate / f'{dep_hash}.narinfo').exists())
+        self.assertFalse((candidate / 'nar/rebuiltdep.nar.zst').exists())
+
+        # Preparing the publication merges the new output with previous's
+        # immutable signed dependency without raising a signed-identity conflict.
+        (candidate / f'{new_hash}.narinfo').write_text(
+            (candidate / f'{new_hash}.narinfo').read_text() + 'Sig: test:new-sig\n')
+        pub_out = self.root / 'publication'
+        records = publication.prepare(
+            candidate, pub_out, base.replace('previous', 'next'), previous,
+            commit='c' * 40, expected=expected)
+        self.assertEqual([r['store_path'] for r in records], [new_path])
+        self.assertEqual((pub_out / 'site/cache' / f'{dep_hash}.narinfo').read_bytes(),
+                         (previous / f'{dep_hash}.narinfo').read_bytes())
+
+    def test_gcp_build_invocations_admits_only_exact_successful_main_package_jobs(self):
+        sha = 'a' * 40
+        uri = f'https://github.com/{module.REPOSITORY}/actions/runs/42/attempts/2'
+        meta = {
+            'id': 42, 'head_sha': sha, 'head_branch': 'main', 'status': 'completed',
+            'conclusion': 'success', 'event': 'push', 'path': module.WORKFLOW,
+            'workflow_id': module.WORKFLOW_ID, 'head_repository': {'full_name': module.REPOSITORY},
+        }
+        job = {
+            'id': 73, 'run_id': 42, 'run_attempt': 2, 'name': 'hardware (kernel)',
+            'status': 'completed', 'conclusion': 'success',
+            'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64'],
+        }
+        self.assertEqual(module.gcp_build_invocations(meta, 'kernel', jobs=[job]), {uri: 73})
+        self.assertEqual(
+            module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
+            {uri: 73},
+        )
+        for pkg in ('mesa', 'aura', 'rusticl', 'kwin', 'firefox'):
+            self.assertEqual(
+                module.gcp_build_invocations(meta, pkg, jobs=[{**job, 'name': f'hardware ({pkg})'}]),
+                {uri: 73},
+            )
+        self.assertEqual(module.gcp_build_invocations(meta, 'mesa', jobs=[job]), {})
+        self.assertEqual(module.gcp_build_invocations(meta, 'audio', jobs=[{**job, 'name': 'hardware (audio)'}]), {})
+        self.assertEqual(module.gcp_build_invocations(meta, 'flatpak-gl', jobs=[{**job, 'name': 'hardware (flatpak-gl)'}]), {})
+        self.assertEqual(
+            module.gcp_build_invocations(meta, 'kernel', repository='other/nixos-aurora', jobs=[job]),
+            {},
+        )
+        for delta in (
+            {'id': 0}, {'id': '42'}, {'head_branch': 'wip/candidate'}, {'workflow_id': 100},
+            {'path': '.github/workflows/images.yml'}, {'event': 'pull_request'},
+            {'status': 'in_progress'}, {'conclusion': 'failure'},
+            {'head_repository': {'full_name': 'other/fork'}},
+        ):
+            with self.subTest(meta_delta=delta):
+                self.assertEqual(module.gcp_build_invocations({**meta, **delta}, 'kernel', jobs=[job]), {})
+        for delta in (
+            {'runner_group_name': 'GitHub Actions'}, {'runner_group_name': 'Default'},
+            {'labels': []}, {'labels': ['ubuntu-24.04-arm']}, {'run_id': 41},
+            {'status': 'in_progress'}, {'conclusion': 'failure'},
+            {'run_attempt': 0}, {'run_attempt': '2'}, {'id': 0}, {'id': True},
+        ):
+            with self.subTest(job_delta=delta):
+                self.assertEqual(module.gcp_build_invocations(meta, 'kernel', jobs=[{**job, **delta}]), {})
+        # Paginated job fetch via api callback.
+        pages = [{'jobs': [{**job, 'id': 70, 'name': 'evaluate'}]}, {'jobs': [job]}]
+        seen = []
+
+        def api(route, *, paginate=False):
+            seen.append((route, paginate))
+            return pages
+
+        self.assertEqual(module.gcp_build_invocations(meta, 'kernel', api=api), {uri: 73})
+        self.assertEqual(seen, [(f'repos/{module.REPOSITORY}/actions/runs/42/jobs?filter=all&per_page=100', True)])
+
+    def test_verify_attestation_enforces_gcp_certificate_or_hosted_only(self):
+        sha = 'a' * 40
+        uri = f'https://github.com/{module.REPOSITORY}/actions/runs/42/attempts/2'
+        archive = self.root / 'nix-kernel-closure.zip'
+        for invocation, env in ((uri, 'self-hosted'), (uri, 'github-hosted'), (uri[:-1] + '1', 'self-hosted')):
+            cert = {'runnerEnvironment': env, 'runInvocationURI': invocation}
+            result = [{'verificationResult': {'signature': {'certificate': cert}}}]
+            with self.subTest(invocation=invocation, env=env), \
+                 patch.object(module.subprocess, 'check_output', return_value=json.dumps(result)) as verify:
+                if invocation == uri and env == 'self-hosted':
+                    self.assertEqual(module.verify_attestation(archive, sha, {uri: 73}), uri)
+                    cmd = verify.call_args.args[0]
+                    self.assertIn('--source-ref', cmd)
+                    self.assertIn('refs/heads/main', cmd)
+                    self.assertIn('--signer-digest', cmd)
+                    self.assertIn(sha, cmd)
+                    self.assertNotIn('--deny-self-hosted-runners', cmd)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'expected Aurora GCP runner job'):
+                        module.verify_attestation(archive, sha, {uri: 73})
+        with patch.object(module.subprocess, 'run') as verify:
+            self.assertIsNone(module.verify_attestation(archive, sha, {}))
+            self.assertIn('--deny-self-hosted-runners', verify.call_args.args[0])
+        with patch.object(module.subprocess, 'run') as verify:
+            self.assertIsNone(module.verify_attestation(archive, sha))
+            self.assertIn('--deny-self-hosted-runners', verify.call_args.args[0])
+
+    def test_authenticated_artifact_records_gcp_provenance_and_never_skips_attestation(self):
+        sha = 'a' * 40
+        uri = f'https://github.com/{module.REPOSITORY}/actions/runs/42/attempts/2'
+        artifact = {'id': 1, 'expired': False, 'size_in_bytes': 16, 'digest': 'sha256:expected'}
+        with self.assertRaisesRegex(ValueError, 'always require build provenance'):
+            with module.authenticated_artifact(artifact, sha, require_attestation=False,
+                                               gcp_invocations={uri: 73}, parent=self.root):
+                self.fail('GCP artifact without attestation was yielded')
+        provenance = {}
+        with patch.object(module.shutil, 'disk_usage') as usage, \
+             patch.object(module.subprocess, 'run'), \
+             patch.object(module, 'digest', return_value='expected'), \
+             patch.object(module, 'verify_attestation', return_value=uri) as attest, \
+             patch.object(module, 'unpack') as unpack:
+            usage.return_value.free = 64 * 1024**3
+            with module.authenticated_artifact(artifact, sha, gcp_invocations={uri: 73},
+                                               provenance=provenance, parent=self.root):
+                pass
+        attest.assert_called_once()
+        self.assertEqual(attest.call_args.args[2], {uri: 73})
+        unpack.assert_called_once()
+        self.assertEqual(provenance, {'schema': 1, 'source_sha': sha, 'invocation_uri': uri, 'job_id': 73})
+
+    def test_collect_cache_inputs_verifies_gcp_and_hosted_artifacts(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'collect_cache_inputs', module.ROOT / 'scripts/collect-cache-inputs.py')
+        collector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collector)
+
+        sha = 'a' * 40
+        uri = f'https://github.com/{module.REPOSITORY}/actions/runs/42/attempts/1'
+        k_path = '/nix/store/' + '1' * 32 + '-kernel'
+        a_path = '/nix/store/' + '2' * 32 + '-audio'
+        expected = {
+            'kernel': {'drvPath': '/nix/store/k.drv', 'outputs': [k_path]},
+            'audio': {'drvPath': '/nix/store/a.drv', 'outputs': [a_path]},
+        }
+        meta = {
+            'id': 42, 'head_sha': sha, 'head_branch': 'main', 'status': 'completed',
+            'conclusion': 'success', 'event': 'push', 'path': module.WORKFLOW,
+            'workflow_id': module.WORKFLOW_ID, 'head_repository': {'full_name': module.REPOSITORY},
+        }
+        artifacts = [
+            {'id': 11, 'name': 'nix-kernel-closure', 'expired': False, 'size_in_bytes': 10, 'digest': 'sha256:k'},
+            {'id': 12, 'name': 'nix-audio-closure', 'expired': False, 'size_in_bytes': 10, 'digest': 'sha256:a'},
+        ]
+        jobs = [{
+            'id': 73, 'run_id': 42, 'run_attempt': 1, 'name': 'hardware (kernel)',
+            'status': 'completed', 'conclusion': 'success',
+            'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64'],
+        }]
+        jobs_calls = []
+
+        def api(route, *, paginate=False):
+            if route == f'repos/{module.REPOSITORY}/actions/runs/42':
+                return meta
+            if route == f'repos/{module.REPOSITORY}/actions/runs/42/artifacts?per_page=100':
+                return {'total_count': 2, 'artifacts': artifacts}
+            if route == f'repos/{module.REPOSITORY}/actions/runs/42/jobs?filter=all&per_page=100':
+                self.assertTrue(paginate)
+                jobs_calls.append(route)
+                return [{'jobs': jobs}]
+            raise AssertionError(f'unexpected route: {route}')
+
+        k_cache = self.root / 'src-k' / 'cache'
+        a_cache = self.root / 'src-a' / 'cache'
+        (k_cache / 'nar').mkdir(parents=True)
+        (a_cache / 'nar').mkdir(parents=True)
+        (k_cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (a_cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        (k_cache / 'nar/k.nar.zst').write_bytes(b'kernel')
+        (a_cache / 'nar/a.nar.zst').write_bytes(b'audio')
+        (k_cache / ('1' * 32 + '.narinfo')).write_text(f'StorePath: {k_path}\nURL: nar/k.nar.zst\n')
+        (a_cache / ('2' * 32 + '.narinfo')).write_text(f'StorePath: {a_path}\nURL: nar/a.nar.zst\n')
+        seen_auth = {}
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def fake_auth(art, commit, *, require_attestation=True, gcp_invocations=None, provenance=None, parent=None):
+            seen_auth[art['name']] = gcp_invocations
+            if provenance is not None and gcp_invocations:
+                provenance.update({'schema': 1, 'source_sha': commit,
+                                   'invocation_uri': uri, 'job_id': gcp_invocations[uri]})
+            yield (k_cache.parent if art['id'] == 11 else a_cache.parent)
+
+        def fake_verified(source, exp):
+            if source == k_cache.parent:
+                return ([{'drvPath': exp['drvPath']}], k_cache, {k_path})
+            return ([{'drvPath': exp['drvPath']}], a_cache, {a_path})
+
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=api), \
+             patch.object(collector, 'attests', return_value=True), \
+             patch.object(collector, 'authenticated_artifact', side_effect=fake_auth), \
+             patch.object(collector, 'verified_cache', side_effect=fake_verified), \
+             patch.object(collector.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(collector.subprocess, 'check_output', return_value=sha + '\n'):
+            proof = collector.collect(['42'], self.root / 'out-cache', None)
+
+        self.assertEqual(len(jobs_calls), 1)
+        self.assertEqual(seen_auth, {'nix-kernel-closure': {uri: 73}, 'nix-audio-closure': {}})
+        by_pkg = {item['package']: item for item in proof['native_inputs']}
+        self.assertEqual(by_pkg['kernel']['gcp_provenance'], {
+            'schema': 1, 'source_sha': sha, 'run_id': 42, 'invocation_uri': uri, 'job_id': 73,
+        })
+        self.assertNotIn('gcp_provenance', by_pkg['audio'])
+
+    def test_checks_workflow_and_gcp_build_script_wiring(self):
+        workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
+        self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
+        hardware, kernel = workflow.split('  hardware:\n')[1].split('  kernel:\n')
+        self.assertNotIn('aurora-gcp-arm64', hardware)
+        self.assertIn('max-parallel: 2', hardware)
+        self.assertNotIn('max-parallel', kernel)
+        self.assertIn('aurora-gcp-arm64', kernel)
+        self.assertIn('name: hardware (${{ matrix.package }})', kernel)
+        self.assertIn('bash .github/ci/build-nix-on-gcp.sh', hardware)
+        script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
+        selector = script.read_text().split('case "$package" in', 1)[1].split(') ;;', 1)[0]
+        self.assertEqual(set(selector.strip().split('|')), {'kernel', 'kernel-edge'})
+        subprocess.run(['bash', '-n', str(script)], check=True)
 
 
 if __name__ == '__main__':

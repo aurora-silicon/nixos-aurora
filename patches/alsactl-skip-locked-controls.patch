@@ -9,7 +9,6 @@ amplifier controls before alsa-restore runs, which gave about 25 errors
 per boot. Treat a control locked by someone else like a read-only one
 and leave it to its owner.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 --- a/alsactl/state.c

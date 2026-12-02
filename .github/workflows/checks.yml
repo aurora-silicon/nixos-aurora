@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       packages: ${{ steps.plan.outputs.packages }}
+      kernels: ${{ steps.plan.outputs.kernels }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -53,7 +54,7 @@ jobs:
           nix flake check --no-build
           nix build --no-link .#checks.aarch64-linux.profiles .#checks.aarch64-linux.plymouth-initrd .#checks.aarch64-linux.firstboot-image .#checks.aarch64-linux.sep-kernel-transition \
             .#checks.aarch64-linux.stage2-tools .#checks.aarch64-linux.stage2-trial .#checks.aarch64-linux.fedora-parity .#checks.aarch64-linux.ane-packaging \
-            .#checks.aarch64-linux.legacy-speaker-protection .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
+            .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.speaker-stack .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
             .#checks.aarch64-linux.userpages .#checks.aarch64-linux.module-composition .#checks.aarch64-linux.removed-options \
             .#checks.aarch64-linux.kernel-overrides .#checks.aarch64-linux.bootloader-overrides .#checks.aarch64-linux.grub-install-script \
             .#checks.aarch64-linux.package-overrides \
@@ -144,11 +145,11 @@ jobs:
   hardware:
     needs: evaluate
     if: needs.evaluate.outputs.packages != '[]'
-    # Guest drivers contain x86 code and must be built on x86, as on Fedora.
-    runs-on: ${{ matrix.package == 'fex-mesa' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    # FEX guest Mesa contains x86 code. All other hosted packages build on ARM.
+    runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
-    permissions:
+    permissions: &package-permissions
       contents: read
       id-token: write
       attestations: write
@@ -157,11 +158,12 @@ jobs:
       max-parallel: 2
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        if: runner.environment == 'github-hosted'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -172,10 +174,10 @@ jobs:
             extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
-        if: matrix.package == 'flatpak-gl'
+        if: runner.environment == 'github-hosted' && matrix.package == 'flatpak-gl'
         run: nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
       - name: Prepare build capacity for Firefox
-        if: matrix.package == 'firefox'
+        if: runner.environment == 'github-hosted' && matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           # gkrust's rustc needs >10 GB next to the C++ jobs; keep the kernel OOM killer as the only
@@ -186,17 +188,20 @@ jobs:
           free -g
           df -h /nix "$GITHUB_WORKSPACE" || df -h
       - name: Fetch pinned sources with verification and rate-limit backoff
+        if: runner.environment == 'github-hosted'
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py "$PACKAGE"
       - name: Build the pinned Aurora hardware package
+        if: runner.environment == 'github-hosted'
         run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
       - name: Exercise graphics generation switch and rollback
-        if: matrix.package == 'graphics'
+        if: runner.environment == 'github-hosted' && matrix.package == 'graphics'
         run: |
           git fetch origin main
           nix shell --inputs-from . nixpkgs#clinfo nixpkgs#vulkan-tools -c bash scripts/test-graphics-generation "$(git rev-parse origin/main)"
       - name: Record output identity and closure
+        if: runner.environment == 'github-hosted'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           nix path-info --json --recursive "${outputs[@]}" > closure.json
@@ -204,11 +209,17 @@ jobs:
       # Build jobs never see the cache key: the export is unsigned, and the
       # publisher signs only metadata it has verified (publish-cache.yml).
       - name: Export an unsigned candidate cache
-        if: github.event_name != 'pull_request'
+        if: runner.environment == 'github-hosted' && github.event_name != 'pull_request'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           bash scripts/export-cache "$PWD/cache" "${outputs[@]}"
           nix store verify --store "file://$PWD/cache" --all --no-trust
+      - name: Build and export pinned Aurora hardware package on the 32-vCPU pool
+        if: runner.environment == 'self-hosted'
+        env:
+          PACKAGE: ${{ matrix.package }}
+          EXPORT_CACHE: ${{ github.event_name != 'pull_request' && '1' || '0' }}
+        run: bash .github/ci/build-nix-on-gcp.sh "$PACKAGE"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
@@ -239,3 +250,21 @@ jobs:
             graphics-generation/*.sha256
           if-no-files-found: ignore
           retention-days: 14
+
+  kernel:
+    # The cache verifier resolves this display name for both old and new runs.
+    name: hardware (${{ matrix.package }})
+    needs: evaluate
+    if: needs.evaluate.outputs.kernels != '[]'
+    runs-on: >-
+      ${{ vars.AURORA_NIXOS_GCP_ARM64 == 'on' &&
+      github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 180
+    permissions: *package-permissions
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.evaluate.outputs.kernels) }}
+    steps: *package-steps

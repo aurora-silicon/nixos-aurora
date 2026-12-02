@@ -168,14 +168,21 @@ index 0000000..03f9ff7
 +        g_test_add_func ("/color/ambient/limits", test_limits);
 +        g_test_add_func ("/color/ambient/ramp", test_ramp);
 +        g_test_add_func ("/color/ambient/compose", test_compose);
-+        return g_test_run ();
++        int ret;
++        test_bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++        g_test_dbus_up (test_bus);
++        g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (test_bus), TRUE);
++        ret = g_test_run ();
++        g_test_dbus_down (test_bus);
++        g_clear_object (&test_bus);
++        return ret;
 +}
 diff --git a/plugins/color/ambient-service-test.c b/plugins/color/ambient-service-test.c
 new file mode 100644
 index 0000000..b88015f
 --- /dev/null
 +++ b/plugins/color/ambient-service-test.c
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,389 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + *
 + * Runs the ambient white point object against fake iio-sensor-proxy and
@@ -199,8 +206,9 @@ index 0000000..b88015f
 +        "<property name='NightLightSupported' type='b' access='read'/>"
 +        "</interface></node>";
 +
++static GTestDBus *test_bus;
++
 +typedef struct {
-+        GTestDBus *bus;
 +        GDBusConnection *service;
 +        GDBusNodeInfo *sensor_info, *display_info;
 +        guint sensor_object, display_object;
@@ -337,10 +345,7 @@ index 0000000..b88015f
 +        g_assert_true (g_file_set_contents (illuminance, "300\n", -1, NULL));
 +        g_assert_true (g_file_set_contents (colour, "3000\n", -1, NULL));
 +
-+        f->bus = g_test_dbus_new (G_TEST_DBUS_NONE);
-+        g_test_dbus_up (f->bus);
-+        g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (f->bus), TRUE);
-+        f->service = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (f->bus),
++        f->service = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (test_bus),
 +                                                             G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
 +                                                             G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
 +                                                             NULL, NULL, NULL);
@@ -381,13 +386,27 @@ index 0000000..b88015f
 +        gsd_ambient_white_point_stop (f->ambient);
 +        g_clear_object (&f->ambient);
 +        g_clear_object (&f->settings);
++        {
++                g_autoptr(GDBusConnection) sys = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
++                if (sys)
++                        g_dbus_connection_flush_sync (sys, NULL, NULL);
++        }
 +        g_clear_handle_id (&f->display_name, g_bus_unown_name);
 +        g_clear_handle_id (&f->sensor_name, g_bus_unown_name);
++        if (f->sensor_object) {
++                g_dbus_connection_unregister_object (f->service, f->sensor_object);
++                f->sensor_object = 0;
++        }
++        if (f->display_object) {
++                g_dbus_connection_unregister_object (f->service, f->display_object);
++                f->display_object = 0;
++        }
++        g_dbus_connection_close_sync (f->service, NULL, NULL);
 +        g_clear_object (&f->service);
 +        g_clear_pointer (&f->sensor_info, g_dbus_node_info_unref);
 +        g_clear_pointer (&f->display_info, g_dbus_node_info_unref);
-+        g_test_dbus_down (f->bus);
-+        g_clear_object (&f->bus);
++        while (g_main_context_iteration (NULL, FALSE))
++                ;
 +}
 +
 +static void
