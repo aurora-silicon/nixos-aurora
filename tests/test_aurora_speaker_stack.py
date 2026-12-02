@@ -684,6 +684,23 @@ class LegacyDspPackageTests(unittest.TestCase):
         self.assertEqual(self.select("sgv2", "--no-switch"), 0)
         self.assertFalse(self.link.exists() or self.link.is_symlink())
 
+    def test_migration_links_an_earlier_opt_out_when_the_package_is_there(self):
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        rc = self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(os.readlink(self.link), str(self.mod.LEGACY_DSP_FRAGMENT))
+
+    def test_migration_tells_an_earlier_opt_out_how_to_get_the_speaker_dsp(self):
+        self.fragment.unlink()
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            rc = self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.link.is_symlink())
+        self.assertIn("select speakersafetyd` to install it", err.getvalue())
+        self.assertEqual(self.mod.read_selection(self.cfg), ("speakersafetyd", True))
+
     def test_default_migration_unlinks_the_fragment(self):
         self.link.parent.mkdir(parents=True)
         self.link.symlink_to(self.mod.LEGACY_DSP_FRAGMENT)

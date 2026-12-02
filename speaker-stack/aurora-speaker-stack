@@ -1000,6 +1000,20 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     if explicit and stack == "speakersafetyd":
         say(f"respecting explicit user choice (speakersafetyd) in {config_path}")
+        # An opt-out from before the legacy speaker DSP package existed has
+        # no fragment link: link it when the package is there, else say how
+        # to get it (interlock-apply keeps the speakers at the safe level).
+        try:
+            enable_legacy_dsp(root=root)
+        except RuntimeError as exc:
+            say(f"warning: {exc}")
+        if not legacy_dsp_link(root).is_symlink():
+            say(
+                "warning: speakersafetyd needs its speaker DSP, which is not installed; "
+                "until then the speakers stay at the kernel's safe level. Run "
+                "`sudo aurora-speaker-stack select speakersafetyd` to install it, "
+                "or `sudo aurora-speaker-stack select sgv2` to go back to speakerguardd v2"
+            )
         return 0
 
     # Default (no override or explicit sgv2): drop any legacy opt-in drop-in,
