@@ -237,6 +237,7 @@ in {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-settings-daemon-ambient-white-point.patch)
       (stableFile ./patches/gnome-settings-daemon-ambient-brightness-neutral.patch)
+      (stableFile ./patches/gnome-settings-daemon-ambient-brightness-log-curve.patch)
     ];
     nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ final.dbus ];
     doCheck = true;

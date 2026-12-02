@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Wed, 02 Dec 2026 18:40:00 +1100
+Subject: [PATCH] power: Use a logarithmic lux curve for ambient brightness
+
+gsd-power previously mapped illuminance linearly against twice the
+baseline reading (lux * 100 / (2 * lux0)). On a perceptual backlight
+scale, linear lux scaling jumps +50% on a modest 10 to 25 lux room
+change, stalls below 100% when moving from dim rooms into daylight,
+and ignores 0 lux readings in a dark room.
+
+When iio-sensor-proxy reports LightLevelUnit="lux", map lux onto a
+piecewise-logarithmic perceptual curve across 0, 10, 100, 500 and
+2000 lux (27, 41, 65, 84 and 100 percent) and express the ambient
+bias relative to the baseline reading's curve value centered at 50%.
+Constant room light stays neutral (0.5), 0 lux dims smoothly in dark
+rooms, and non-lux sensors retain the existing linear ratio.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+diff -ruN gsd-50.1-curve-a/plugins/power/gsd-power-manager.c gsd-50.1-curve-b/plugins/power/gsd-power-manager.c
+--- a/plugins/power/gsd-power-manager.c	2026-12-02 18:40:12.145919263 +1100
++++ b/plugins/power/gsd-power-manager.c	2026-12-02 18:40:12.341887480 +1100
+@@ -22,6 +22,7 @@
+ 
+ #include "config.h"
+ 
++#include <math.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <glib/gi18n.h>
+@@ -2942,11 +2943,52 @@
+         }
+ }
+ 
++/* Perceptual log-lux auto-brightness curve matching the CIE 1931 L* backlight
++ * scale: maps illuminance in lux onto [0, 100]% perceptual brightness across
++ * dark room (0 lx -> 27%), dim indoor (10 lx -> 41%), indoor (100 lx -> 65%),
++ * bright indoor (500 lx -> 84%) and daylight (2000 lx -> 100%). */
++static gdouble
++ambient_lux_to_percent (gdouble lux)
++{
++        static const gdouble point_lux[] = { 0.0, 10.0, 100.0, 500.0, 2000.0 };
++        static const gdouble point_pct[] = { 27.0, 41.0, 65.0, 84.0, 100.0 };
++        const gsize n = G_N_ELEMENTS (point_lux);
++        gdouble x, x0, x1, frac;
++        gsize i;
++
++        if (!isfinite (lux) || lux <= point_lux[0])
++                return point_pct[0];
++        if (lux >= point_lux[n - 1])
++                return point_pct[n - 1];
++
++        x = log10 (1.0 + lux);
++        for (i = 0; i < n - 2; i++) {
++                if (lux <= point_lux[i + 1])
++                        break;
++        }
++        x0 = log10 (1.0 + point_lux[i]);
++        x1 = log10 (1.0 + point_lux[i + 1]);
++        frac = CLAMP ((x - x0) / (x1 - x0), 0.0, 1.0);
++        return point_pct[i] + frac * (point_pct[i + 1] - point_pct[i]);
++}
++
++static gboolean
++iio_proxy_is_lux_unit (GsdPowerManager *manager)
++{
++        g_autoptr (GVariant) val_unit = NULL;
++
++        val_unit = g_dbus_proxy_get_cached_property (manager->iio_proxy, "LightLevelUnit");
++        return val_unit != NULL &&
++               g_variant_is_of_type (val_unit, G_VARIANT_TYPE_STRING) &&
++               g_strcmp0 (g_variant_get_string (val_unit, NULL), "lux") == 0;
++}
++
+ static void
+ iio_proxy_changed (GsdPowerManager *manager)
+ {
+         g_autoptr (GVariant) val_has = NULL;
+         g_autoptr (GVariant) val_als = NULL;
++        gboolean is_lux;
+         gdouble ambient_last_absolute;
+         gdouble brightness;
+         gdouble alpha;
+@@ -2965,16 +3007,22 @@
+         if (val_has == NULL || !g_variant_get_boolean (val_has))
+                 return;
+         val_als = g_dbus_proxy_get_cached_property (manager->iio_proxy, "LightLevel");
+-        if (val_als == NULL || g_variant_get_double (val_als) <= 0.f)
++        if (val_als == NULL)
+                 return;
+         ambient_last_absolute = g_variant_get_double (val_als);
+-        g_debug ("Read absolute light level: %f", ambient_last_absolute);
++        is_lux = iio_proxy_is_lux_unit (manager);
++        if (is_lux ? (ambient_last_absolute < 0.0) : (ambient_last_absolute <= 0.0))
++                return;
++        g_debug ("Read absolute light level: %f (%s)", ambient_last_absolute, is_lux ? "lux" : "raw");
+ 
+         /* the user has asked to renormalize */
+         if (manager->ambient_norm_required) {
+                 g_debug ("Normalizing light level");
+ 
+-                manager->ambient_norm_value = ambient_last_absolute * GSD_AMBIENT_NORMALIZE_CONSTANT;
++                if (is_lux)
++                        manager->ambient_norm_value = ambient_lux_to_percent (ambient_last_absolute);
++                else
++                        manager->ambient_norm_value = ambient_last_absolute * GSD_AMBIENT_NORMALIZE_CONSTANT;
+                 manager->ambient_accumulator = 100.f / GSD_AMBIENT_NORMALIZE_CONSTANT;
+                 manager->ambient_update_last_time = 0;
+ 
+@@ -2990,9 +3038,13 @@
+         manager->ambient_update_last_time = current_time;
+ 
+         /* calculate exponential weighted moving average */
+-        brightness = ambient_last_absolute * 100.f / manager->ambient_norm_value;
+-        brightness = MIN (brightness, 100.f);
+-        brightness = MAX (brightness, 0.f);
++        if (is_lux) {
++                gdouble curve = ambient_lux_to_percent (ambient_last_absolute);
++                brightness = 50.0 + (curve - manager->ambient_norm_value);
++        } else {
++                brightness = ambient_last_absolute * 100.f / manager->ambient_norm_value;
++        }
++        brightness = CLAMP (brightness, 0.0, 100.0);
+ 
+         manager->ambient_accumulator = (alpha * brightness) +
+                 (1.0 - alpha) * manager->ambient_accumulator;
