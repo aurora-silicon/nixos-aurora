@@ -26,6 +26,11 @@ class SpeakerStackTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.cfg = self.root / "etc/aurora/speaker-stack.conf"
+        # The switch-path tests model a Mac whose legacy speaker DSP is
+        # installed; the LegacyDsp tests below exercise the check itself.
+        patcher = mock.patch.object(self.mod, "legacy_dsp_ready", return_value=True)
+        self.legacy_dsp_ready = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -380,6 +385,197 @@ class SpeakerStackTests(unittest.TestCase):
         ):
             self.assertFalse(self.mod.switch_kernel_interlock("speakersafetyd"))
             self.assertTrue(self.mod.switch_kernel_interlock("sgv2"))
+
+
+    def test_select_speakersafetyd_missing_legacy_dsp_keeps_v2(self):
+        # The legacy speaker graph, FIRs or volume lock are absent: the switch
+        # is refused before the interlock, the v2 graph, the units or the
+        # saved selection change.
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(
+                 self.mod,
+                 "find_speaker_cards",
+                 return_value=[{"card": "0", "id": "AppleJ614", "interface_control": "dual"}],
+             ), \
+             mock.patch.object(self.mod, "install_speakersafetyd") as install_mock, \
+             mock.patch.object(self.mod, "switch_kernel_interlock") as switch_mock, \
+             mock.patch.object(self.mod, "find_provision_helper") as helper_mock, \
+             mock.patch.object(self.mod, "mask_units") as mask_mock, \
+             mock.patch.object(self.mod, "unmask_and_preset_units") as unmask_mock, \
+             mock.patch.object(self.mod, "install_speakersafetyd_dropin") as dropin_mock, \
+             mock.patch.object(self.mod, "run_cmd") as run_mock:
+            rc = self.mod.main([
+                "--config", str(self.cfg),
+                "--distro", "alarm",
+                "select", "speakersafetyd",
+            ])
+        self.assertEqual(rc, 1)
+        install_mock.assert_called_once_with("alarm")
+        self.legacy_dsp_ready.assert_called_once()
+        self.assertFalse(self.cfg.exists())
+        switch_mock.assert_not_called()
+        helper_mock.assert_not_called()
+        mask_mock.assert_not_called()
+        unmask_mock.assert_not_called()
+        dropin_mock.assert_not_called()
+        run_mock.assert_not_called()
+
+    def test_select_speakersafetyd_missing_legacy_dsp_keeps_prior_selection(self):
+        self.mod.write_selection("sgv2", self.cfg)
+        before = self.cfg.read_bytes()
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
+             mock.patch.object(self.mod, "install_speakersafetyd"), \
+             mock.patch.object(self.mod, "mask_units") as mask_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "fedora",
+                                "select", "speakersafetyd"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.cfg.read_bytes(), before)
+        mask_mock.assert_not_called()
+
+    def test_nixos_select_missing_legacy_dsp_writes_nothing(self):
+        dropin = self.root / "etc/nixos/aurora-speaker-stack.nix"
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "NIXOS_DROPIN", dropin), \
+             mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
+             mock.patch.object(self.mod.subprocess, "run") as run_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "nixos",
+                                "select", "speakersafetyd"])
+        self.assertEqual(rc, 1)
+        self.assertFalse(dropin.exists())
+        run_mock.assert_not_called()
+
+    def test_interlock_apply_refuses_without_legacy_dsp(self):
+        # Boot-time gate: an opted-out install whose speaker DSP is missing
+        # (removed later, or selected offline) never releases the interlock.
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("shutil.which", return_value="/usr/bin/amixer"), \
+             mock.patch.object(self.mod, "switch_kernel_interlock") as switch_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "interlock-apply"])
+        self.assertEqual(rc, 1)
+        switch_mock.assert_not_called()
+
+
+class LegacyDspTests(unittest.TestCase):
+    """The legacy speaker DSP chain: filter rule -> graph -> FIRs -> named raw node -> volume lock."""
+
+    CONF = """
+monitor.alsa.rules = [
+    {
+        matches = [ { api.alsa.path = "~hw:AppleJ[0-9][0-9][0-9],1" } ]
+        actions = { update-props = { node.name = "alsa_output.platform-sound.RawSpeakers" } }
+    }
+]
+node.software-dsp.rules = [
+    # speakers
+    {
+        matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+        actions = { create-filter = { filter-path = "/usr/share/asahi-audio/j314/graph.json", hide-parent = true } }
+    }
+]
+wireplumber.components = [
+    { name = device/asahi-lock-volume.lua, type = script/lua, provides = custom.asahi }
+]
+"""
+    GRAPH = """{
+    "filter.graph": { "nodes": [
+        { "type": "builtin", "label": "convolver", "name": "convLT",
+          "config": { "filename": ["/usr/share/asahi-audio/j314/tweeters-48.wav"], "channel": 0, } },
+        { "type": "builtin", "label": "copy", "name": "copy" },
+    ] },
+    "playback.props": { "target.object": "alsa_output.platform-sound.RawSpeakers" }
+}"""
+
+    def setUp(self):
+        self.mod = load_tool()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.sys = self.root / "sys/class/sound"
+        for name in ("pcmC0D0p", "pcmC0D1p", "pcmC0D0c"):
+            (self.sys / name).mkdir(parents=True)
+        self.card = {"card": "0", "id": "AppleJ314", "interface_control": "dual"}
+        self.conf = self.root / "usr/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
+        self.graph = self.root / "usr/share/asahi-audio/j314/graph.json"
+        self.fir = self.root / "usr/share/asahi-audio/j314/tweeters-48.wav"
+        self.lock = self.root / "usr/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+        for path, body in ((self.conf, self.CONF), (self.graph, self.GRAPH),
+                           (self.fir, "RIFF"), (self.lock, "-- lock")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self):
+        return self.mod.legacy_dsp_problems(self.card, root=self.root, sys_sound=self.sys)
+
+    def test_complete_chain_has_no_problems(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_no_speaker_graph_rule(self):
+        self.conf.write_text(self.CONF.replace("create-filter", "update-props"), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_graph_file_missing(self):
+        self.graph.unlink()
+        self.assertRegex(" ".join(self.problems()), "graph.json is not installed")
+
+    def test_fir_missing(self):
+        self.fir.unlink()
+        self.assertRegex(" ".join(self.problems()), "needs missing files: .*tweeters-48.wav")
+
+    def test_raw_speaker_node_rule_missing(self):
+        self.conf.write_text(self.CONF.replace("RawSpeakers", "Other"), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "targets alsa_output.platform-sound.RawSpeakers")
+
+    def test_volume_lock_not_loaded(self):
+        self.conf.write_text(self.CONF.replace("device/asahi-lock-volume.lua", "device/other.lua"),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+
+    def test_volume_lock_script_missing(self):
+        self.lock.unlink()
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+
+    def test_other_board_has_no_graph(self):
+        self.card["id"] = "AppleJ614"
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_etc_fragment_overrides_same_named_share_fragment(self):
+        etc = self.root / "etc/wireplumber/wireplumber.conf.d/99-asahi.conf"
+        etc.parent.mkdir(parents=True)
+        etc.write_text("monitor.alsa.rules = []\n", encoding="utf-8")
+        self.assertNotEqual(self.problems(), [])
+
+    def test_ready_reports_every_problem_and_refuses(self):
+        self.fir.unlink()
+        err = io.StringIO()
+        with mock.patch.object(self.mod, "find_speaker_cards", return_value=[self.card]), \
+             mock.patch.object(self.mod, "WP_CONF_DIRS", (self.conf.parent,)), \
+             mock.patch.object(self.mod, "WP_SCRIPT_DIRS", (self.lock.parent.parent,)), \
+             mock.patch.object(self.mod, "_under", lambda root, path: path), \
+             mock.patch("sys.stderr", err):
+            conf = self.CONF.replace("/usr/share/asahi-audio/j314/graph.json", str(self.graph))
+            self.conf.write_text(conf, encoding="utf-8")
+            self.graph.write_text(self.GRAPH.replace("/usr/share/asahi-audio/j314/tweeters-48.wav",
+                                                     str(self.fir)), encoding="utf-8")
+            self.assertFalse(self.mod.legacy_dsp_ready(self.sys))
+        self.assertIn("needs missing files", err.getvalue())
+        self.assertIn("keeping speakerguardd v2", err.getvalue())
+
+    def test_parse_spa_json(self):
+        data = self.mod.parse_spa_json(
+            'a = 1  # comment\nb: "x\\"y" c { d = [ e, "f", ] } g = { h: true, },'
+        )
+        self.assertEqual(data, {"a": "1", "b": 'x"y', "c": {"d": ["e", "f"]}, "g": {"h": "true"}})
+        with self.assertRaises(ValueError):
+            self.mod.parse_spa_json('a = "unterminated')
+        with self.assertRaises(ValueError):
+            self.mod.parse_spa_json("a = [ b")
 
 
 if __name__ == "__main__":
