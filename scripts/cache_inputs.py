@@ -18,7 +18,8 @@ REPOSITORY = 'aurora-silicon/nixos-aurora'
 WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
-# Historical main runs also exported non-kernel packages from this runner group.
+# checks.yml builds these packages on this runner group on main (ci-plan.py and
+# .github/ci/build-nix-on-gcp.sh take the same list).
 GCP_PACKAGES = frozenset({
     'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
     'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',

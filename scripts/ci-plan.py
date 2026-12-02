@@ -5,9 +5,12 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-KERNEL_PACKAGES = {'kernel', 'kernel-edge'}
+sys.path.insert(0, str(ROOT / 'scripts'))
+# Built on the 32-vCPU pool on main, and on standard ARM runners for pull requests.
+from cache_inputs import GCP_PACKAGES as POOL_PACKAGES  # noqa: E402
 
 
 def select(current, previous=None, requested=(), changed_paths=()):
@@ -50,8 +53,8 @@ def main():
         changed_paths = subprocess.check_output([
             'git', 'diff', '--name-only', before, os.environ['GITHUB_SHA']], text=True).splitlines()
     selected = select(current, previous, requested, changed_paths)
-    print('packages=' + json.dumps([p for p in selected if p not in KERNEL_PACKAGES]))
-    print('kernels=' + json.dumps([p for p in selected if p in KERNEL_PACKAGES]))
+    print('packages=' + json.dumps([p for p in selected if p not in POOL_PACKAGES]))
+    print('pool=' + json.dumps([p for p in selected if p in POOL_PACKAGES]))
 
 
 if __name__ == '__main__':

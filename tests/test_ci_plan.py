@@ -51,8 +51,8 @@ class PlanTests(unittest.TestCase):
                  patch.object(plan.subprocess, 'check_output') as git, \
                  patch('sys.stdout', output):
                 plan.main()
-            self.assertEqual(matrices(output), {'kernels': ['kernel', 'kernel-edge'],
-                                                'packages': ['fex-mesa-edge', 'mesa']})
+            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge', 'mesa'],
+                                                'packages': ['fex-mesa-edge']})
             evaluate.assert_called_once_with('a' * 40)
             git.assert_not_called()
 
@@ -102,7 +102,7 @@ class GitEventPlanTests(unittest.TestCase):
             self.base: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'new-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'kernels': ['kernel'], 'packages': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, self.base])
 
     def test_pr_merge_compares_with_current_main_and_ignores_the_event_before_field(self):
@@ -119,5 +119,5 @@ class GitEventPlanTests(unittest.TestCase):
             main: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'proposed-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'kernels': ['kernel'], 'packages': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, main])
