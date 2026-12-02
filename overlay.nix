@@ -112,6 +112,9 @@ in {
     extraPatches = map stableFile [
       ./patches/libva-v4l2-request-av1-chrome.patch
       ./patches/libva-v4l2-request-av1-multitile.patch
+      # The cleanup test's parent could read an empty PID file; Debian carries
+      # the same fix (debian-aurora#33).
+      ./patches/libva-v4l2-request-publish-test-pid-atomically.patch
     ];
   };
   plymouth = prev.plymouth.overrideAttrs (old: {

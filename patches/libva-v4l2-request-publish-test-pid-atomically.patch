@@ -1,0 +1,23 @@
+From: Aurora contributors <noreply@aurora-silicon.org>
+Subject: [PATCH] tests: publish the cleanup fixture PID after writing it
+
+GPL-3.0-or-later, matching the pinned upstream file. The parent waits for
+the PID path and immediately parses it. Write the PID next to its
+destination and rename it, so creating an empty file cannot wake the
+reader. Same change as debian-aurora 0004-publish-test-pid-atomically.
+
+--- a/tests/concurrent-process-test.py
++++ b/tests/concurrent-process-test.py
+@@ -18,7 +18,11 @@
+     root = Path(directory)
+     for escaped in (False, True):
+         pidfile = root / ('escaped.pid' if escaped else 'worker.pid')
+-        child = "import os,time;from pathlib import Path;Path(%r).write_text(str(os.getpid()));time.sleep(30)" % str(pidfile)
++        child = (
++            "import os,time;from pathlib import Path;"
++            "pidfile=Path(%r);pending=pidfile.with_suffix('.tmp');"
++            "pending.write_text(str(os.getpid()));pending.replace(pidfile);time.sleep(30)"
++        ) % str(pidfile)
+         worker = ("import subprocess,sys;subprocess.Popen([sys.executable,'-c',%r],start_new_session=True)" % child) if escaped else child
+         launch = "import importlib.util,sys;s=importlib.util.spec_from_file_location('r',%r);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);sys.exit(m.run_processes([sys.executable,'-c',%r],1,4,1,1,10))" % (str(RUNNER), worker)
+         proc = subprocess.Popen([sys.executable, '-c', launch], stdout=subprocess.DEVNULL)
