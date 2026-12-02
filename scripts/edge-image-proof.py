@@ -50,8 +50,18 @@ def boot_kernel(image, package):
     grub_path = '/kernels/' + store_name.replace('/', '-')
     init = 'init=/' + image.path(f'{image.system}/init').relative_to(image.root).as_posix()
     config = image.text('/boot/grub/grub.cfg') or ''
+    # With a separate /boot, NixOS GRUB names the file on the drive its search
+    # found: ($drive1)//kernels/HASH-linux-Image (check-basics resolves that search).
+    drives = set(re.findall(r'--set=(drive\d+)\b', config))
+
+    def boot_file(word):
+        match = re.fullmatch(r'\(\$(drive\d+)\)(/.*)', word)
+        if match is None:
+            return word
+        return '/' + match[2].lstrip('/') if match[1] in drives else None
+
     entries = [line.split() for line in config.splitlines() if re.match(r'^\s*linux\s', line)]
-    if not entries or any(entry[1] != grub_path or init not in entry[2:] for entry in entries):
+    if not entries or any(boot_file(entry[1]) != grub_path or init not in entry[2:] for entry in entries):
         raise ValueError('GRUB does not boot the Edge generation and its packaged kernel')
     installed = digest(image.path('/boot' + grub_path))
     if installed != digest(kernel):
