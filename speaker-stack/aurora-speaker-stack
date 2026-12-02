@@ -388,6 +388,8 @@ LEGACY_DSP_LINK = Path("/etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-spe
 # The profile the WirePlumber daemon runs; a component loads when the profile
 # requires the feature it provides.
 WP_PROFILE = "main"
+# The WirePlumber feature that turns node.software-dsp.rules into filters.
+WP_SOFTWARE_DSP = "node.software-dsp"
 _SPA_SEPARATORS = set(",:=")
 _SPA_DELIMS = set("{}[]") | _SPA_SEPARATORS | {'"', "#"}
 
@@ -592,6 +594,11 @@ def legacy_dsp_problems(
             profile.update(main)
 
     problems = []
+    if profile.get(WP_SOFTWARE_DSP) != "required":
+        problems.append(
+            f"{label}: WirePlumber's {WP_PROFILE} profile does not require {WP_SOFTWARE_DSP}, "
+            "so no speaker DSP graph would be created"
+        )
     if not graphs:
         problems.append(f"{label}: no WirePlumber rule creates a speaker DSP graph for {', '.join(pcms)}")
     for gp in graphs:
