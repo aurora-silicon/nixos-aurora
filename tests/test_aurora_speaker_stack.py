@@ -641,12 +641,86 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         listed.write_text("/nix/store/xyz-wireplumber-configs/share:/nix/store/abc-wireplumber/share\n", encoding="utf-8")
         self.assertEqual(self.problems(), [])
 
+    # Precedence, as native libwireplumber 0.5.19 resolves it: locations
+    # apply from the lowest priority to the highest, each in name order, and
+    # a same-named fragment in a higher location shadows the lower one.
+    def test_higher_location_wins_over_a_later_name(self):
+        self.frag("10-local.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="etc/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_lower_location_cannot_undo_a_higher_one(self):
+        self.frag("50-local.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="etc/wireplumber")
+        self.frag("90-pkg.conf", "wireplumber.profiles = { main = { node.software-dsp = required } }\n")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_same_name_in_a_higher_location_shadows_the_whole_file(self):
+        self.frag("99-asahi.conf", "wireplumber.profiles = { main = { node.software-dsp = required } }\n",
+                  where="etc/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def _passwd(self, user="alice", uid=1000):
+        home = self.root / "home" / user
+        pw = self.root / "etc/passwd"
+        pw.parent.mkdir(parents=True, exist_ok=True)
+        pw.write_text(f"root:x:0:0::/root:/bin/sh\n{user}:x:{uid}:{uid}::/home/{user}:/bin/sh\n", encoding="utf-8")
+        return home
+
+    def test_user_configuration_is_the_highest_location(self):
+        self._passwd()
+        self.assertEqual(self.problems(), [])
+        self.frag("10-mine.conf", "override.node.software-dsp.rules = []\n", where="home/alice/.config/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "for alice: no WirePlumber rule creates a speaker DSP graph")
+
+    def test_v2_runtime_links_in_the_user_configuration_are_not_checked(self):
+        self._passwd()
+        conf_d = self.root / "home/alice/.config/wireplumber/wireplumber.conf.d"
+        conf_d.mkdir(parents=True)
+        (conf_d / "59-sgv2-raw.conf").symlink_to("/run/speakerguardd-graph/raw/59-sgv2-raw.conf")
+        target = self.root / "run/speakerguardd-graph/raw/59-sgv2-raw.conf"
+        target.parent.mkdir(parents=True)
+        target.write_text("override.node.software-dsp.rules = []\n", encoding="utf-8")
+        self.assertEqual(self.problems(), [])
+
+    def test_a_session_that_cannot_be_checked_refuses(self):
+        with mock.patch.object(self.mod, "wp_user_config_dirs", return_value=[("alice", None)]):
+            self.assertRegex(" ".join(self.problems()), "cannot check the WirePlumber configuration of alice's session")
+
+    def test_logged_in_user_uses_the_service_manager_xdg_config_home(self):
+        self._passwd()
+        calls = []
+
+        def run_cmd(cmd, *a, **k):
+            calls.append(cmd)
+            if cmd[:2] == ["loginctl", "list-users"]:
+                return mock.Mock(returncode=0, stdout="1000 alice no active\n", stderr="")
+            if cmd[:3] == ["systemctl", "--user", "-M"]:
+                return mock.Mock(returncode=0, stdout="HOME=/home/alice\nXDG_CONFIG_HOME=/srv/alice-cfg\n", stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="")
+
+        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/loginctl"), \
+             mock.patch.object(self.mod, "_regular_users", return_value=[("alice", 1000, Path("/home/alice"))]):
+            self.assertEqual(self.mod.wp_user_config_dirs(None), [("alice", Path("/srv/alice-cfg/wireplumber"))])
+
+        def run_cmd_fail(cmd, *a, **k):
+            if cmd[:2] == ["loginctl", "list-users"]:
+                return mock.Mock(returncode=0, stdout="1000 alice no active\n", stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="Failed to connect")
+
+        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd_fail), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/loginctl"), \
+             mock.patch.object(self.mod, "_regular_users", return_value=[("alice", 1000, Path("/home/alice"))]):
+            self.assertEqual(self.mod.wp_user_config_dirs(None), [("alice", None)])
+
     def test_ready_reports_every_problem_and_refuses(self):
         self.fir.unlink()
         err = io.StringIO()
         with mock.patch.object(self.mod, "find_speaker_cards", return_value=[self.card]), \
              mock.patch.object(self.mod, "WP_DIRS", (self.conf.parent.parent,)), \
              mock.patch.object(self.mod, "WP_DIRS_FILE", self.root / "absent"), \
+             mock.patch.object(self.mod, "wp_user_config_dirs", return_value=[]), \
              mock.patch.object(self.mod, "_under", lambda root, path: path), \
              mock.patch("sys.stderr", err):
             conf = self.CONF.replace("/usr/share/asahi-audio/j314/graph.json", str(self.graph))
