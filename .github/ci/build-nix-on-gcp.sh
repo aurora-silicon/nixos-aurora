@@ -3,7 +3,7 @@ set -euo pipefail
 
 package=${1:?package required}
 case "$package" in
-  kernel|kernel-edge) ;;
+  aura|docker|fex|firefox|fprintd|kernel|kernel-edge|kwin|lavapipe|lavapipe-edge|libfprint|libva-v4l2-request-avd|mesa|mesa-edge|mutter|pipewire|plymouth|rusticl|rusticl-edge) ;;
   *) exit 2 ;;
 esac
 
@@ -21,22 +21,44 @@ nix_root="$disk/toolchains/nix-store"
 nix_cache="$disk/toolchains/nix-cache"
 mkdir -p "$nix_cache"
 
-# Serialize one-time seeding of the persistent Nix store from the pinned image.
+nix_config=$'experimental-features = nix-command flakes\nextra-substituters = https://aurorasilicon.org/nixos-aurora/cache\nextra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14='
+
+# Several runner jobs can share this VM's persistent Nix store. Builds hold
+# the store lock shared. Seeding and garbage collection take it exclusively:
+# Nix names temporary GC roots by PID, and every container reuses the same
+# PIDs, so a collection beside another job's build could delete its inputs.
 exec 9>"$disk/toolchains/.nix-store.lock"
-flock -x 9
-if [[ ! -f "$nix_root/.image-digest" || "$(cat "$nix_root/.image-digest")" != "$digest" || ! -f "$nix_root/var/nix/db/db.sqlite" ]]; then
-  if [[ -e "$nix_root" ]]; then
-    podman unshare rm -rf "$nix_root"
+stale_store() {
+  [[ ! -f "$nix_root/.image-digest" || "$(cat "$nix_root/.image-digest")" != "$digest" || ! -f "$nix_root/var/nix/db/db.sqlite" ]]
+}
+low_space() {
+  (( $(df --output=avail -B1 "$disk/toolchains" | tail -1) < 64424509440 ))
+}
+if stale_store; then
+  if ! flock -x -w 3600 9; then
+    echo 'Other jobs held the shared Nix store for an hour; it was not reseeded.' >&2
+    exit 1
   fi
-  mkdir -p "$nix_root"
+  if stale_store; then
+    if [[ -e "$nix_root" ]]; then
+      podman unshare rm -rf "$nix_root"
+    fi
+    mkdir -p "$nix_root"
+    podman run --rm --pull=missing --security-opt=no-new-privileges \
+      --http-proxy=false --platform linux/arm64 \
+      -v "$nix_root:/persist-nix" \
+      "$image" sh -eu -c 'cp -a /nix/. /persist-nix/'
+    printf '%s\n' "$digest" > "$nix_root/.image-digest"
+  fi
+fi
+if low_space && flock -x -w 1800 9 && low_space; then
   podman run --rm --pull=missing --security-opt=no-new-privileges \
     --http-proxy=false --platform linux/arm64 \
-    -v "$nix_root:/persist-nix" \
-    "$image" sh -eu -c 'cp -a /nix/. /persist-nix/'
-  printf '%s\n' "$digest" > "$nix_root/.image-digest"
+    -v "$nix_root:/nix" -e "NIX_CONFIG=$nix_config" \
+    "$image" nix store gc --max 42949672960
 fi
-flock -u 9
-exec 9>&-
+# Converts an exclusive lock, or waits for another job's seeding or collection.
+flock -s 9
 
 build_tmp=$(mktemp -d "$disk/toolchains/nixos-build.XXXXXX")
 chmod 1777 "$build_tmp"
@@ -46,8 +68,6 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf build.json closure.json cache
-
-nix_config=$'experimental-features = nix-command flakes\nextra-substituters = https://aurorasilicon.org/nixos-aurora/cache\nextra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14='
 
 podman run --rm --pull=missing --security-opt=no-new-privileges \
   --http-proxy=false --platform linux/arm64 \
@@ -60,10 +80,6 @@ podman run --rm --pull=missing --security-opt=no-new-privileges \
   -e "NIX_CONFIG=$nix_config" \
   "$image" bash -euo pipefail -c '
     git config --global --add safe.directory /src
-    avail=$(df --output=avail -B1 /nix | tail -1)
-    if (( avail < 64424509440 )); then
-      nix store gc --max 42949672960
-    fi
     nix shell --inputs-from . nixpkgs#python3 nixpkgs#jq -c bash -euo pipefail -c '\''
       python3 scripts/prefetch-sources.py "$PACKAGE"
       printf "Building NixOS package %s with 32 cores\n" "$PACKAGE"

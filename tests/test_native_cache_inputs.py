@@ -543,16 +543,22 @@ class NativeCacheInputsTests(unittest.TestCase):
     def test_checks_workflow_and_gcp_build_script_wiring(self):
         workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
-        hardware, kernel = workflow.split('  hardware:\n')[1].split('  kernel:\n')
+        hardware, pool = workflow.split('  hardware:\n')[1].split('  pool:\n')
         self.assertNotIn('aurora-gcp-arm64', hardware)
         self.assertIn('max-parallel: 2', hardware)
-        self.assertNotIn('max-parallel', kernel)
-        self.assertIn('aurora-gcp-arm64', kernel)
-        self.assertIn('name: hardware (${{ matrix.package }})', kernel)
+        self.assertIn('aurora-gcp-arm64', pool)
+        self.assertIn('&& 4 || 2 }}', pool)
+        self.assertIn('name: hardware (${{ matrix.package }})', pool)
         self.assertIn('bash .github/ci/build-nix-on-gcp.sh', hardware)
         script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
         selector = script.read_text().split('case "$package" in', 1)[1].split(') ;;', 1)[0]
-        self.assertEqual(set(selector.strip().split('|')), {'kernel', 'kernel-edge'})
+        # The planner, the build helper and the cache verifier admit one list.
+        self.assertEqual(set(selector.strip().split('|')), module.GCP_PACKAGES)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ci_plan_wiring', module.ROOT / 'scripts/ci-plan.py')
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        self.assertEqual(planner.POOL_PACKAGES, module.GCP_PACKAGES)
         subprocess.run(['bash', '-n', str(script)], check=True)
 
 
