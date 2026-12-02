@@ -716,36 +716,85 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         target.write_text("override.node.software-dsp.rules = []\n", encoding="utf-8")
         self.assertEqual(self.problems(), [])
 
+    def sessions(self, *extra):
+        system = self.mod.wp_search_dirs(self.root)
+        return mock.patch.object(self.mod, "wp_sessions", return_value=[(None, (system, system)), *extra])
+
     def test_a_session_that_cannot_be_checked_refuses(self):
-        with mock.patch.object(self.mod, "wp_user_config_dirs", return_value=[("alice", None)]):
+        with self.sessions(("alice", None)):
             self.assertRegex(" ".join(self.problems()), "cannot check the WirePlumber configuration of alice's session")
 
-    def test_logged_in_user_uses_the_service_manager_xdg_config_home(self):
-        self._passwd()
-        calls = []
+    def test_session_with_its_own_wireplumber_config_dir(self):
+        # The reviewers' reproducer: the session's WirePlumber reads only
+        # WIREPLUMBER_CONFIG_DIR, where graph creation is off.
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n"
+                  "override.node.software-dsp.rules = []\n", where="opt/wp")
+        env = {"WIREPLUMBER_CONFIG_DIR": "/opt/wp", "XDG_DATA_DIRS": "/usr/share"}
+        with self.sessions(("alice", self.mod.wp_dirs_for_env(env, Path("/home/alice")))):
+            text = " ".join(self.problems())
+        self.assertRegex(text, "for alice: .*does not require node.software-dsp")
+        self.assertNotRegex(text, r"card 0 \(AppleJ314\): ")  # the system default is complete
 
-        def run_cmd(cmd, *a, **k):
-            calls.append(cmd)
-            if cmd[:2] == ["loginctl", "list-users"]:
-                return mock.Mock(returncode=0, stdout="1000 alice no active\n", stderr="")
-            if cmd[:3] == ["systemctl", "--user", "-M"]:
-                return mock.Mock(returncode=0, stdout="HOME=/home/alice\nXDG_CONFIG_HOME=/srv/alice-cfg\n", stderr="")
-            return mock.Mock(returncode=1, stdout="", stderr="")
+    def test_dangling_higher_link_shadows_nothing(self):
+        # The valid lower-priority fragment that turns graphs off still
+        # applies (native libwireplumber resolves disabled).
+        self.frag("99-zz-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n")
+        conf_d = self.root / "etc/wireplumber/wireplumber.conf.d"
+        conf_d.mkdir(parents=True)
+        (conf_d / "99-zz-off.conf").symlink_to("/usr/share/gone/99-zz-off.conf")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
 
+    def test_wp_dirs_for_env(self):
+        conf, data = self.mod.wp_dirs_for_env({"XDG_DATA_DIRS": "/nix/a/share:/nix/b/share"}, Path("/home/alice"))
+        self.assertEqual(conf[:4], [Path("/home/alice/.config/wireplumber"), Path("/etc/wireplumber"),
+                                    Path("/nix/a/share/wireplumber"), Path("/nix/b/share/wireplumber")])
+        self.assertEqual(data[:3], [Path("/home/alice/.local/share/wireplumber"),
+                                    Path("/nix/a/share/wireplumber"), Path("/nix/b/share/wireplumber")])
+        conf, data = self.mod.wp_dirs_for_env({"WIREPLUMBER_CONFIG_DIR": "/opt/a:/opt/b",
+                                               "WIREPLUMBER_DATA_DIR": "/opt/d"}, None)
+        self.assertEqual((conf, data), ([Path("/opt/a"), Path("/opt/b")], [Path("/opt/d")]))
+
+    def _live_sessions(self, run_cmd, environ):
         with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd), \
              mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/loginctl"), \
+             mock.patch.object(self.mod, "_wireplumber_environ", return_value=environ), \
+             mock.patch.object(self.mod, "wp_search_dirs", return_value=[Path("/etc/wireplumber")]), \
              mock.patch.object(self.mod, "_regular_users", return_value=[("alice", 1000, Path("/home/alice"))]):
-            self.assertEqual(self.mod.wp_user_config_dirs(None), [("alice", Path("/srv/alice-cfg/wireplumber"))])
+            return dict(self.mod.wp_sessions(None))
 
-        def run_cmd_fail(cmd, *a, **k):
+    @staticmethod
+    def _run(manager_rc=0, manager_env="HOME=/home/alice\nXDG_CONFIG_HOME=/srv/alice-cfg\n", login_rc=0):
+        def run_cmd(cmd, *a, **k):
             if cmd[:2] == ["loginctl", "list-users"]:
-                return mock.Mock(returncode=0, stdout="1000 alice no active\n", stderr="")
-            return mock.Mock(returncode=1, stdout="", stderr="Failed to connect")
+                return mock.Mock(returncode=login_rc, stdout="1000 alice no active\n", stderr="")
+            if cmd[:3] == ["systemctl", "--user", "-M"]:
+                return mock.Mock(returncode=manager_rc, stdout=manager_env, stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="")
+        return run_cmd
 
-        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd_fail), \
-             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/loginctl"), \
-             mock.patch.object(self.mod, "_regular_users", return_value=[("alice", 1000, Path("/home/alice"))]):
-            self.assertEqual(self.mod.wp_user_config_dirs(None), [("alice", None)])
+    def test_logged_in_session_from_its_running_wireplumber(self):
+        got = self._live_sessions(self._run(), {"WIREPLUMBER_CONFIG_DIR": "/opt/wp"})
+        self.assertEqual(got["alice"][0], [Path("/opt/wp")])
+
+    def test_logged_in_session_from_its_service_manager(self):
+        got = self._live_sessions(self._run(), {})
+        self.assertEqual(got["alice"][0][0], Path("/srv/alice-cfg/wireplumber"))
+
+    def test_logged_in_session_that_cannot_be_read(self):
+        self.assertIsNone(self._live_sessions(self._run(manager_rc=1), {})["alice"])
+        self.assertIsNone(self._live_sessions(self._run(), None)["alice"])
+        self.assertIsNone(self._live_sessions(self._run(login_rc=1), {})[None])
+
+    def test_wireplumber_environ_reads_the_users_process(self):
+        proc = self.root / "proc"
+        (proc / "41").mkdir(parents=True)
+        (proc / "41/status").write_text("Name:\twireplumber\nUid:\t1000\t1000\t1000\t1000\n", encoding="utf-8")
+        (proc / "41/environ").write_bytes(b"XDG_CONFIG_HOME=/x\0WIREPLUMBER_CONFIG_DIR=/opt/wp\0")
+        (proc / "42").mkdir()
+        (proc / "42/status").write_text("Name:\twireplumber\nUid:\t1001\t1001\t1001\t1001\n", encoding="utf-8")
+        self.assertEqual(self.mod._wireplumber_environ(1000, proc),
+                         {"XDG_CONFIG_HOME": "/x", "WIREPLUMBER_CONFIG_DIR": "/opt/wp"})
+        self.assertEqual(self.mod._wireplumber_environ(1002, proc), {})
 
     def test_ready_reports_every_problem_and_refuses(self):
         self.fir.unlink()
@@ -753,7 +802,8 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         with mock.patch.object(self.mod, "find_speaker_cards", return_value=[self.card]), \
              mock.patch.object(self.mod, "WP_DIRS", (self.conf.parent.parent,)), \
              mock.patch.object(self.mod, "WP_DIRS_FILE", self.root / "absent"), \
-             mock.patch.object(self.mod, "wp_user_config_dirs", return_value=[]), \
+             mock.patch.object(self.mod, "wp_sessions",
+                               return_value=[(None, ([self.conf.parent.parent], [self.lock.parent.parent.parent]))]), \
              mock.patch.object(self.mod, "_under", lambda root, path: path), \
              mock.patch("sys.stderr", err):
             conf = self.CONF.replace("/usr/share/asahi-audio/j314/graph.json", str(self.graph))
