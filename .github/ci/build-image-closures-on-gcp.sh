@@ -9,7 +9,6 @@ esac
 
 disk=/var/lib/aurora-ci
 mountpoint -q "$disk"
-test -w "$disk"
 test "$(uname -m)" = aarch64
 test "$(nproc)" = 32
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
@@ -21,7 +20,7 @@ image="docker.io/nixos/nix@sha256:$digest"
 
 nix_root="$disk/toolchains/nix-store"
 nix_cache="$disk/toolchains/nix-cache"
-mkdir -p "$disk/toolchains" "$disk/tmp" "$nix_cache"
+mkdir -p "$nix_cache"
 
 # Serialize one-time seeding of the persistent Nix store from the pinned image.
 exec 9>"$disk/toolchains/.nix-store.lock"
@@ -40,7 +39,7 @@ fi
 flock -u 9
 exec 9>&-
 
-build_tmp=$(mktemp -d "$disk/tmp/nixos-image-closures.XXXXXX")
+build_tmp=$(mktemp -d "$disk/toolchains/nixos-image-closures.XXXXXX")
 chmod 1777 "$build_tmp"
 cleanup() {
   podman unshare rm -rf "$build_tmp" 2>/dev/null || rm -rf "$build_tmp"
