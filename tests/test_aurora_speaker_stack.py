@@ -31,6 +31,13 @@ class SpeakerStackTests(unittest.TestCase):
         patcher = mock.patch.object(self.mod, "legacy_dsp_ready", return_value=True)
         self.legacy_dsp_ready = patcher.start()
         self.addCleanup(patcher.stop)
+        # Live-mode (root=None) runs never touch the host's /etc/wireplumber.
+        self.live_fragment = self.root / "live/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf"
+        self.live_link = self.root / "live/etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf"
+        for name, value in (("LEGACY_DSP_FRAGMENT", self.live_fragment), ("LEGACY_DSP_LINK", self.live_link)):
+            p = mock.patch.object(self.mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -435,18 +442,33 @@ class SpeakerStackTests(unittest.TestCase):
         self.assertEqual(self.cfg.read_bytes(), before)
         mask_mock.assert_not_called()
 
-    def test_nixos_select_missing_legacy_dsp_writes_nothing(self):
+    def _nixos_select(self, ready):
         dropin = self.root / "etc/nixos/aurora-speaker-stack.nix"
-        self.legacy_dsp_ready.return_value = False
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text("# before\n", encoding="utf-8")
+        self.legacy_dsp_ready.return_value = ready
+        real_is_file = Path.is_file
         with mock.patch("os.geteuid", return_value=0), \
              mock.patch.object(self.mod, "NIXOS_DROPIN", dropin), \
              mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
-             mock.patch.object(self.mod.subprocess, "run") as run_mock:
-            rc = self.mod.main(["--config", str(self.cfg), "--distro", "nixos",
-                                "select", "speakersafetyd"])
+             mock.patch.object(Path, "is_file", lambda p: True if str(p) == "/etc/nixos/configuration.nix" else real_is_file(p)), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/run/current-system/sw/bin/nixos-rebuild"), \
+             mock.patch.object(self.mod.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "nixos", "select", "speakersafetyd"])
+        return rc, dropin, run_mock
+
+    def test_nixos_select_checks_the_speaker_dsp_after_the_rebuild(self):
+        rc, dropin, run_mock = self._nixos_select(ready=True)
+        self.assertEqual(rc, 0)
+        self.assertIn('aurora.speakers.stack = "speakersafetyd"', dropin.read_text())
+        self.assertEqual(run_mock.call_count, 1)
+        self.legacy_dsp_ready.assert_called_once()
+
+    def test_nixos_select_missing_legacy_dsp_restores_and_rebuilds(self):
+        rc, dropin, run_mock = self._nixos_select(ready=False)
         self.assertEqual(rc, 1)
-        self.assertFalse(dropin.exists())
-        run_mock.assert_not_called()
+        self.assertEqual(dropin.read_text(), "# before\n")
+        self.assertEqual([c.args[0] for c in run_mock.call_args_list], [["nixos-rebuild", "switch"]] * 2)
 
     def test_interlock_apply_refuses_without_legacy_dsp(self):
         # Boot-time gate: an opted-out install whose speaker DSP is missing
@@ -570,6 +592,17 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
         etc.parent.mkdir(parents=True)
         etc.write_text("monitor.alsa.rules = []\n", encoding="utf-8")
         self.assertNotEqual(self.problems(), [])
+
+    def test_absolute_link_resolves_under_root_and_dangling_link_is_absent(self):
+        frag = self.root / "usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf"
+        frag.parent.mkdir(parents=True)
+        self.conf.rename(frag)
+        link = self.root / "etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf"
+        link.parent.mkdir(parents=True)
+        link.symlink_to("/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf")
+        self.assertEqual(self.problems(), [])
+        frag.unlink()
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
 
     def frag(self, name, text, where="usr/share/wireplumber"):
         path = self.root / where / "wireplumber.conf.d" / name
@@ -832,6 +865,170 @@ wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = r
             self.mod.parse_spa_json('a = "unterminated')
         with self.assertRaises(ValueError):
             self.mod.parse_spa_json("a = [ b")
+
+
+class LegacyDspPackageTests(unittest.TestCase):
+    """aurora-audio-legacy-speakers: installed with speakersafetyd, linked in only while selected."""
+
+    def setUp(self):
+        self.mod = load_tool()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cfg = self.root / "etc/aurora/speaker-stack.conf"
+        self.fragment = self.root / "usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf"
+        self.fragment.parent.mkdir(parents=True)
+        self.fragment.write_text("# fragment\n", encoding="utf-8")
+        self.link = self.root / "etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def select(self, stack, *extra):
+        return self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "--distro", "alarm",
+                              "select", stack, *extra])
+
+    def test_install_asks_for_speakersafetyd_and_the_legacy_dsp(self):
+        installed = set()
+
+        def run_cmd(cmd, *a, **k):
+            ok = cmd[:2] == ["pacman", "-Q"] and cmd[2] in installed
+            return mock.Mock(returncode=0 if ok else 1, stdout="", stderr="")
+
+        def run(cmd, *a, **k):
+            installed.update(cmd[4:])
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/pacman"), \
+             mock.patch.object(self.mod.subprocess, "run", side_effect=run) as run_mock:
+            self.mod.install_speakersafetyd("alarm")
+        self.assertEqual(run_mock.call_args[0][0][-2:], ["speakersafetyd", "aurora-audio-legacy-speakers"])
+
+    def test_install_fails_when_the_legacy_dsp_does_not_arrive(self):
+        def run_cmd(cmd, *a, **k):
+            ok = cmd[:2] == ["rpm", "-q"] and cmd[2] == "speakersafetyd"
+            return mock.Mock(returncode=0 if ok else 1, stdout="", stderr="")
+
+        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/dnf5"), \
+             mock.patch.object(self.mod.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_mock:
+            with self.assertRaisesRegex(RuntimeError, "aurora-audio-legacy-speakers is not installed"):
+                self.mod.install_speakersafetyd("fedora")
+        self.assertEqual(run_mock.call_args[0][0][-1], "aurora-audio-legacy-speakers")
+
+    def test_select_speakersafetyd_links_the_fragment_and_sgv2_unlinks_it(self):
+        self.assertEqual(self.select("speakersafetyd", "--no-install", "--no-switch"), 0)
+        self.assertTrue(self.link.is_symlink())
+        self.assertEqual(os.readlink(self.link), str(self.mod.LEGACY_DSP_FRAGMENT))
+        # An upgrade keeps an explicit opt-out linked.
+        self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertTrue(self.link.is_symlink())
+        self.assertEqual(self.select("sgv2", "--no-switch"), 0)
+        self.assertFalse(self.link.exists() or self.link.is_symlink())
+
+    def test_migration_links_an_earlier_opt_out_when_the_package_is_there(self):
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        rc = self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(os.readlink(self.link), str(self.mod.LEGACY_DSP_FRAGMENT))
+
+    def test_migration_tells_an_earlier_opt_out_how_to_get_the_speaker_dsp(self):
+        self.fragment.unlink()
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            rc = self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.link.is_symlink())
+        self.assertIn("select speakersafetyd` to install it", err.getvalue())
+        self.assertEqual(self.mod.read_selection(self.cfg), ("speakersafetyd", True))
+
+    def test_default_migration_unlinks_the_fragment(self):
+        self.link.parent.mkdir(parents=True)
+        self.link.symlink_to(self.mod.LEGACY_DSP_FRAGMENT)
+        self.mod.main(["--config", str(self.cfg), "--root", str(self.root), "migrate", "--on-upgrade"])
+        self.assertFalse(self.link.is_symlink())
+
+    def test_only_our_link_is_removed_and_a_foreign_file_is_refused(self):
+        self.link.parent.mkdir(parents=True)
+        self.link.write_text("# the user's own\n", encoding="utf-8")
+        self.mod.disable_legacy_dsp(root=self.root)
+        self.assertTrue(self.link.is_file())
+        with self.assertRaisesRegex(RuntimeError, "not aurora-speaker-stack's link"):
+            self.mod.enable_legacy_dsp(root=self.root)
+
+    def test_without_the_package_nothing_is_linked(self):
+        self.fragment.unlink()
+        self.assertFalse(self.mod.enable_legacy_dsp(root=self.root))
+        self.assertFalse(self.link.is_symlink())
+
+    def _live_select(self, ready, restart_rc=0, helper=None, stop_rc=0):
+        live_fragment = self.fragment
+        live_link = self.link
+        self.calls = []
+
+        def fake_run(cmd, check=False, env=None):
+            self.calls.append((list(cmd), live_link.is_symlink()))
+            if cmd == ["systemctl", "restart", "speakersafetyd.service"]:
+                return mock.Mock(returncode=restart_rc, stdout="", stderr="failed" if restart_rc else "")
+            if helper and cmd == [helper, "session-stop"]:
+                return mock.Mock(returncode=stop_rc, stdout="", stderr="pipewire.service stuck" if stop_rc else "")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "LEGACY_DSP_FRAGMENT", live_fragment), \
+             mock.patch.object(self.mod, "LEGACY_DSP_LINK", live_link), \
+             mock.patch.object(self.mod, "find_speaker_cards",
+                               return_value=[{"card": "0", "id": "AppleJ314", "interface_control": "dual"}]), \
+             mock.patch.object(self.mod, "install_speakersafetyd"), \
+             mock.patch.object(self.mod, "legacy_dsp_ready", return_value=ready), \
+             mock.patch.object(self.mod, "find_provision_helper", return_value=helper), \
+             mock.patch.object(self.mod, "switch_kernel_interlock", return_value=True) as self.switch_mock, \
+             mock.patch.object(self.mod, "systemd_running", return_value=True), \
+             mock.patch("shutil.which", return_value="/usr/bin/systemctl"), \
+             mock.patch.object(self.mod, "run_cmd", side_effect=fake_run), \
+             mock.patch.object(self.mod, "mask_units") as self.mask_mock, \
+             mock.patch.object(self.mod, "unmask_and_preset_units"), \
+             mock.patch.object(self.mod, "install_speakersafetyd_dropin"), \
+             mock.patch.object(self.mod, "remove_speakersafetyd_dropin"):
+            return self.mod.main(["--config", str(self.cfg), "--distro", "alarm", "select", "speakersafetyd"])
+
+    def test_live_refusal_takes_back_the_link_it_made(self):
+        self.assertEqual(self._live_select(ready=False), 1)
+        self.assertFalse(self.link.is_symlink())
+        self.assertFalse(self.cfg.exists())
+
+    def test_live_refusal_keeps_a_link_that_was_already_there(self):
+        self.link.parent.mkdir(parents=True)
+        self.link.symlink_to(self.fragment)
+        self.assertEqual(self._live_select(ready=False), 1)
+        self.assertTrue(self.link.is_symlink())
+
+    def test_live_session_stop_failure_changes_nothing(self):
+        helper = "/usr/libexec/speakerguardd-v2/speakerguardd-provision"
+        self.assertEqual(self._live_select(ready=True, helper=helper, stop_rc=1), 1)
+        self.assertFalse(self.link.is_symlink())
+        self.assertFalse(self.cfg.exists())
+        self.switch_mock.assert_not_called()
+        self.mask_mock.assert_not_called()
+        cmds = [c for c, _ in self.calls]
+        self.assertNotIn([helper, "deactivate", "--graph-unit", "speakerguardd-v2-graph.service"], cmds)
+        # What did stop starts again, after the link is gone.
+        self.assertIn(([helper, "session-start"], False), self.calls)
+
+    def test_live_session_stop_success_switches(self):
+        helper = "/usr/libexec/speakerguardd-v2/speakerguardd-provision"
+        self.assertEqual(self._live_select(ready=True, helper=helper, stop_rc=0), 0)
+        self.assertTrue(self.link.is_symlink())
+        self.switch_mock.assert_called_once_with("speakersafetyd")
+        self.assertEqual([c for c, _ in self.calls][-1], [helper, "session-start"])
+
+    def test_live_select_links_and_restart_failure_unlinks(self):
+        self.assertEqual(self._live_select(ready=True), 0)
+        self.assertTrue(self.link.is_symlink())
+        self.link.unlink()
+        self.assertEqual(self._live_select(ready=True, restart_rc=1), 1)
+        self.assertFalse(self.link.is_symlink())
 
 
 if __name__ == "__main__":
