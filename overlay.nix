@@ -641,6 +641,7 @@ in {
       ./patches/mutter-power-save-onscreens-dispose.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
+      ./patches/mutter-ctm-night-light-fallback.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
