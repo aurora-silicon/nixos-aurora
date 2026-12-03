@@ -26,6 +26,11 @@ class SpeakerStackTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.cfg = self.root / "etc/aurora/speaker-stack.conf"
+        # The switch-path tests model a Mac whose legacy speaker DSP is
+        # installed; the LegacyDsp tests below exercise the check itself.
+        patcher = mock.patch.object(self.mod, "legacy_dsp_ready", return_value=True)
+        self.legacy_dsp_ready = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -380,6 +385,453 @@ class SpeakerStackTests(unittest.TestCase):
         ):
             self.assertFalse(self.mod.switch_kernel_interlock("speakersafetyd"))
             self.assertTrue(self.mod.switch_kernel_interlock("sgv2"))
+
+
+    def test_select_speakersafetyd_missing_legacy_dsp_keeps_v2(self):
+        # The legacy speaker graph, FIRs or volume lock are absent: the switch
+        # is refused before the interlock, the v2 graph, the units or the
+        # saved selection change.
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(
+                 self.mod,
+                 "find_speaker_cards",
+                 return_value=[{"card": "0", "id": "AppleJ614", "interface_control": "dual"}],
+             ), \
+             mock.patch.object(self.mod, "install_speakersafetyd") as install_mock, \
+             mock.patch.object(self.mod, "switch_kernel_interlock") as switch_mock, \
+             mock.patch.object(self.mod, "find_provision_helper") as helper_mock, \
+             mock.patch.object(self.mod, "mask_units") as mask_mock, \
+             mock.patch.object(self.mod, "unmask_and_preset_units") as unmask_mock, \
+             mock.patch.object(self.mod, "install_speakersafetyd_dropin") as dropin_mock, \
+             mock.patch.object(self.mod, "run_cmd") as run_mock:
+            rc = self.mod.main([
+                "--config", str(self.cfg),
+                "--distro", "alarm",
+                "select", "speakersafetyd",
+            ])
+        self.assertEqual(rc, 1)
+        install_mock.assert_called_once_with("alarm")
+        self.legacy_dsp_ready.assert_called_once()
+        self.assertFalse(self.cfg.exists())
+        switch_mock.assert_not_called()
+        helper_mock.assert_not_called()
+        mask_mock.assert_not_called()
+        unmask_mock.assert_not_called()
+        dropin_mock.assert_not_called()
+        run_mock.assert_not_called()
+
+    def test_select_speakersafetyd_missing_legacy_dsp_keeps_prior_selection(self):
+        self.mod.write_selection("sgv2", self.cfg)
+        before = self.cfg.read_bytes()
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
+             mock.patch.object(self.mod, "install_speakersafetyd"), \
+             mock.patch.object(self.mod, "mask_units") as mask_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "fedora",
+                                "select", "speakersafetyd"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.cfg.read_bytes(), before)
+        mask_mock.assert_not_called()
+
+    def test_nixos_select_missing_legacy_dsp_writes_nothing(self):
+        dropin = self.root / "etc/nixos/aurora-speaker-stack.nix"
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "NIXOS_DROPIN", dropin), \
+             mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
+             mock.patch.object(self.mod.subprocess, "run") as run_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "nixos",
+                                "select", "speakersafetyd"])
+        self.assertEqual(rc, 1)
+        self.assertFalse(dropin.exists())
+        run_mock.assert_not_called()
+
+    def test_interlock_apply_refuses_without_legacy_dsp(self):
+        # Boot-time gate: an opted-out install whose speaker DSP is missing
+        # (removed later, or selected offline) never releases the interlock.
+        self.mod.write_selection("speakersafetyd", self.cfg)
+        self.legacy_dsp_ready.return_value = False
+        with mock.patch("shutil.which", return_value="/usr/bin/amixer"), \
+             mock.patch.object(self.mod, "switch_kernel_interlock") as switch_mock:
+            rc = self.mod.main(["--config", str(self.cfg), "interlock-apply"])
+        self.assertEqual(rc, 1)
+        switch_mock.assert_not_called()
+
+
+class LegacyDspTests(unittest.TestCase):
+    """The legacy speaker DSP chain: filter rule -> graph -> FIRs -> named raw node -> volume lock."""
+
+    CONF = """
+monitor.alsa.rules = [
+    {
+        matches = [ { api.alsa.path = "~hw:AppleJ[0-9][0-9][0-9],1" } ]
+        actions = { update-props = { node.name = "alsa_output.platform-sound.RawSpeakers" } }
+    }
+]
+node.software-dsp.rules = [
+    # speakers
+    {
+        matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+        actions = { create-filter = { filter-path = "/usr/share/asahi-audio/j314/graph.json", hide-parent = true } }
+    }
+]
+wireplumber.components = [
+    { name = device/asahi-lock-volume.lua, type = script/lua, provides = custom.asahi }
+]
+wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = required } }
+"""
+    GRAPH = """{
+    "filter.graph": { "nodes": [
+        { "type": "builtin", "label": "convolver", "name": "convLT",
+          "config": { "filename": ["/usr/share/asahi-audio/j314/tweeters-48.wav"], "channel": 0, } },
+        { "type": "builtin", "label": "copy", "name": "copy" },
+    ] },
+    "playback.props": { "target.object": "alsa_output.platform-sound.RawSpeakers" }
+}"""
+
+    def setUp(self):
+        self.mod = load_tool()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.sys = self.root / "sys/class/sound"
+        for name in ("pcmC0D0p", "pcmC0D1p", "pcmC0D0c"):
+            (self.sys / name).mkdir(parents=True)
+        self.card = {"card": "0", "id": "AppleJ314", "interface_control": "dual"}
+        self.conf = self.root / "usr/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
+        self.graph = self.root / "usr/share/asahi-audio/j314/graph.json"
+        self.fir = self.root / "usr/share/asahi-audio/j314/tweeters-48.wav"
+        self.lock = self.root / "usr/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+        for path, body in ((self.conf, self.CONF), (self.graph, self.GRAPH),
+                           (self.fir, "RIFF"), (self.lock, "-- lock")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self):
+        return self.mod.legacy_dsp_problems(self.card, root=self.root, sys_sound=self.sys)
+
+    def test_complete_chain_has_no_problems(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_no_speaker_graph_rule(self):
+        self.conf.write_text(self.CONF.replace("create-filter", "update-props"), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_graph_file_missing(self):
+        self.graph.unlink()
+        self.assertRegex(" ".join(self.problems()), "graph.json is not installed")
+
+    def test_fir_missing(self):
+        self.fir.unlink()
+        self.assertRegex(" ".join(self.problems()), "needs missing files: .*tweeters-48.wav")
+
+    def test_raw_speaker_node_rule_missing(self):
+        self.conf.write_text(self.CONF.replace("RawSpeakers", "Other"), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "targets alsa_output.platform-sound.RawSpeakers")
+
+    def test_volume_lock_not_loaded(self):
+        self.conf.write_text(self.CONF.replace("device/asahi-lock-volume.lua", "device/other.lua"),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+
+    def test_volume_lock_not_required_by_the_profile(self):
+        self.conf.write_text(self.CONF.replace("custom.asahi = required", "custom.asahi = disabled"),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+
+    def test_volume_lock_profile_in_another_fragment(self):
+        self.conf.write_text(self.CONF.replace("custom.asahi = required, ", ""), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+        (self.conf.parent / "98-profile.conf").write_text(
+            "wireplumber.profiles = { main = { custom.asahi = required } }\n", encoding="utf-8")
+        self.assertEqual(self.problems(), [])
+
+    def test_software_dsp_not_required_by_the_profile(self):
+        self.conf.write_text(self.CONF.replace(", node.software-dsp = required", ""), encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+        self.conf.write_text(self.CONF.replace("node.software-dsp = required", "node.software-dsp = disabled"),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_volume_lock_script_missing(self):
+        self.lock.unlink()
+        self.assertRegex(" ".join(self.problems()), "raw speaker volume lock")
+
+    def test_other_board_has_no_graph(self):
+        self.card["id"] = "AppleJ614"
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_etc_fragment_overrides_same_named_share_fragment(self):
+        etc = self.root / "etc/wireplumber/wireplumber.conf.d/99-asahi.conf"
+        etc.parent.mkdir(parents=True)
+        etc.write_text("monitor.alsa.rules = []\n", encoding="utf-8")
+        self.assertNotEqual(self.problems(), [])
+
+    def frag(self, name, text, where="usr/share/wireplumber"):
+        path = self.root / where / "wireplumber.conf.d" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_later_override_empties_the_graph_rules(self):
+        self.frag("99-zz.conf", "override.node.software-dsp.rules = []\n")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def test_later_fragment_appends_rules(self):
+        self.frag("99-zz.conf", "node.software-dsp.rules = []\nmonitor.alsa.rules = []\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_later_alsa_rule_renames_the_speaker_pcm(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.renamed" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "targets alsa_output.platform-sound.RawSpeakers, but the WirePlumber rules name hw:AppleJ314,1 alsa_output.renamed")
+
+    def test_earlier_rename_is_overridden_by_the_last_match(self):
+        self.frag("10-aa.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.renamed" } } }
+]""")
+        self.assertEqual(self.problems(), [])
+
+    def test_rename_that_cannot_be_checked_refuses(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1", media.class = "Audio/Sink" } ]
+    actions = { update-props = { node.name = "alsa_output.maybe" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "may rename hw:AppleJ314,1")
+
+    def test_negated_match_does_not_apply(self):
+        self.frag("99-zz.conf", """monitor.alsa.rules = [
+  { matches = [ { api.alsa.path = "!hw:AppleJ314,1" } ]
+    actions = { update-props = { node.name = "alsa_output.other" } } }
+]""")
+        self.assertEqual(self.problems(), [])
+
+    def test_two_graphs_for_one_pcm_refuse(self):
+        self.frag("99-zz.conf", """node.software-dsp.rules = [
+  { matches = [ { api.alsa.path = "hw:AppleJ314,1" } ]
+    actions = { create-filter = { filter-path = "/usr/share/asahi-audio/j314/other.json" } } }
+]""")
+        self.assertRegex(" ".join(self.problems()), "more than one speaker DSP graph")
+
+    def test_main_config_is_the_base_of_the_merge(self):
+        main = self.root / "usr/share/wireplumber/wireplumber.conf"
+        main.write_text("wireplumber.profiles = { main = { node.software-dsp = disabled, custom.asahi = disabled } }\n",
+                        encoding="utf-8")
+        self.assertEqual(self.problems(), [])  # the fragment's required wins
+        self.conf.write_text(self.CONF.replace("wireplumber.profiles = { main = { custom.asahi = required, node.software-dsp = required } }", ""),
+                             encoding="utf-8")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_wireplumber_data_dirs_file_lists_the_service_dirs(self):
+        # NixOS: the daemon's own XDG_DATA_DIRS (store paths), not /usr/share.
+        store = self.root / "nix/store/xyz-wireplumber-configs/share"
+        (store / "wireplumber").mkdir(parents=True)
+        (self.root / "usr/share/wireplumber").rename(store / "wireplumber" / "x")
+        (store / "wireplumber" / "x" / "wireplumber.conf.d").rename(store / "wireplumber" / "wireplumber.conf.d")
+        (store / "wireplumber" / "x" / "scripts").rename(store / "wireplumber" / "scripts")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates")
+        listed = self.root / "etc/aurora/wireplumber-data-dirs"
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_text("/nix/store/xyz-wireplumber-configs/share:/nix/store/abc-wireplumber/share\n", encoding="utf-8")
+        self.assertEqual(self.problems(), [])
+
+    # Precedence, as native libwireplumber 0.5.19 resolves it: locations
+    # apply from the lowest priority to the highest, each in name order, and
+    # a same-named fragment in a higher location shadows the lower one.
+    def test_higher_location_wins_over_a_later_name(self):
+        self.frag("10-local.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="etc/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_lower_location_cannot_undo_a_higher_one(self):
+        self.frag("50-local.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="etc/wireplumber")
+        self.frag("90-pkg.conf", "wireplumber.profiles = { main = { node.software-dsp = required } }\n")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_same_name_in_a_higher_location_shadows_the_whole_file(self):
+        self.frag("99-asahi.conf", "wireplumber.profiles = { main = { node.software-dsp = required } }\n",
+                  where="etc/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "no WirePlumber rule creates a speaker DSP graph")
+
+    def _passwd(self, user="alice", uid=1000):
+        home = self.root / "home" / user
+        pw = self.root / "etc/passwd"
+        pw.parent.mkdir(parents=True, exist_ok=True)
+        pw.write_text(f"root:x:0:0::/root:/bin/sh\n{user}:x:{uid}:{uid}::/home/{user}:/bin/sh\n", encoding="utf-8")
+        return home
+
+    def test_user_configuration_is_the_highest_location(self):
+        self._passwd()
+        self.assertEqual(self.problems(), [])
+        self.frag("10-mine.conf", "override.node.software-dsp.rules = []\n", where="home/alice/.config/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "for alice: no WirePlumber rule creates a speaker DSP graph")
+
+    def test_v2_runtime_links_in_the_user_configuration_are_not_checked(self):
+        self._passwd()
+        conf_d = self.root / "home/alice/.config/wireplumber/wireplumber.conf.d"
+        conf_d.mkdir(parents=True)
+        (conf_d / "59-sgv2-raw.conf").symlink_to("/run/speakerguardd-graph/raw/59-sgv2-raw.conf")
+        target = self.root / "run/speakerguardd-graph/raw/59-sgv2-raw.conf"
+        target.parent.mkdir(parents=True)
+        target.write_text("override.node.software-dsp.rules = []\n", encoding="utf-8")
+        self.assertEqual(self.problems(), [])
+
+    def sessions(self, *extra):
+        system = self.mod.wp_search_dirs(self.root)
+        return mock.patch.object(self.mod, "wp_sessions", return_value=[(None, (system, system)), *extra])
+
+    def test_a_session_that_cannot_be_checked_refuses(self):
+        with self.sessions(("alice", None)):
+            self.assertRegex(" ".join(self.problems()), "cannot check the WirePlumber configuration of alice")
+
+    def test_session_with_its_own_wireplumber_config_dir(self):
+        # The reviewers' reproducer: the session's WirePlumber reads only
+        # WIREPLUMBER_CONFIG_DIR, where graph creation is off.
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n"
+                  "override.node.software-dsp.rules = []\n", where="opt/wp")
+        env = {"WIREPLUMBER_CONFIG_DIR": "/opt/wp", "XDG_DATA_DIRS": "/usr/share"}
+        with self.sessions(("alice", self.mod.wp_dirs_for_env(env, Path("/home/alice")))):
+            text = " ".join(self.problems())
+        self.assertRegex(text, "for alice: .*does not require node.software-dsp")
+        self.assertNotRegex(text, r"card 0 \(AppleJ314\): ")  # the system default is complete
+
+    def test_dangling_higher_link_shadows_nothing(self):
+        # The valid lower-priority fragment that turns graphs off still
+        # applies (native libwireplumber resolves disabled).
+        self.frag("99-zz-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n")
+        conf_d = self.root / "etc/wireplumber/wireplumber.conf.d"
+        conf_d.mkdir(parents=True)
+        (conf_d / "99-zz-off.conf").symlink_to("/usr/share/gone/99-zz-off.conf")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_session_with_xdg_config_dirs(self):
+        # The reviewers' reproducer: XDG_CONFIG_DIRS is a WirePlumber location.
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="opt/xdg/wireplumber")
+        env = {"XDG_CONFIG_DIRS": "/opt/xdg", "HOME": "/home/alice"}
+        with self.sessions(("alice", self.mod.wp_dirs_for_env(env, None))):
+            self.assertRegex(" ".join(self.problems()), "for alice: .*does not require node.software-dsp")
+
+    def test_default_includes_etc_xdg(self):
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="etc/xdg/wireplumber")
+        self.assertRegex(" ".join(self.problems()), "does not require node.software-dsp")
+
+    def test_wp_dirs_for_env(self):
+        conf, data = self.mod.wp_dirs_for_env({"XDG_DATA_DIRS": "/nix/a/share:/nix/b/share"}, Path("/home/alice"))
+        self.assertEqual(conf[:5], [Path("/home/alice/.config/wireplumber"), Path("/etc/xdg/wireplumber"),
+                                    Path("/etc/wireplumber"), Path("/nix/a/share/wireplumber"),
+                                    Path("/nix/b/share/wireplumber")])
+        self.assertEqual(data[:3], [Path("/home/alice/.local/share/wireplumber"),
+                                    Path("/nix/a/share/wireplumber"), Path("/nix/b/share/wireplumber")])
+        conf, _ = self.mod.wp_dirs_for_env({"XDG_CONFIG_DIRS": "/x:/y", "XDG_CONFIG_HOME": "/c"}, None)
+        self.assertEqual(conf[:4], [Path("/c/wireplumber"), Path("/x/wireplumber"), Path("/y/wireplumber"),
+                                    Path("/etc/wireplumber")])
+        conf, data = self.mod.wp_dirs_for_env({"WIREPLUMBER_CONFIG_DIR": "/opt/a:/opt/b",
+                                               "WIREPLUMBER_DATA_DIR": "/opt/d"}, None)
+        self.assertEqual((conf, data), ([Path("/opt/a"), Path("/opt/b")], [Path("/opt/d")]))
+
+    def _live_sessions(self, run_cmd, processes):
+        pw = [mock.Mock(pw_name="alice", pw_uid=1000, pw_dir="/home/alice"),
+              mock.Mock(pw_name="pipewire", pw_uid=976, pw_dir="/var/lib/pipewire")]
+        with mock.patch.object(self.mod, "run_cmd", side_effect=run_cmd), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/loginctl"), \
+             mock.patch.object(self.mod, "_wireplumber_processes", return_value=processes), \
+             mock.patch.object(self.mod, "_system_env", return_value={}), \
+             mock.patch.object(self.mod, "_regular_users", return_value=[("alice", 1000, Path("/home/alice"))]), \
+             mock.patch("pwd.getpwall", return_value=pw):
+            return dict(self.mod.wp_sessions(None))
+
+    @staticmethod
+    def _run(manager_rc=0, manager_env="HOME=/home/alice\nXDG_CONFIG_HOME=/srv/alice-cfg\n", login_rc=0):
+        def run_cmd(cmd, *a, **k):
+            if cmd[:2] == ["loginctl", "list-users"]:
+                return mock.Mock(returncode=login_rc, stdout="1000 alice no active\n", stderr="")
+            if cmd[:3] == ["systemctl", "--user", "-M"]:
+                return mock.Mock(returncode=manager_rc, stdout=manager_env, stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="")
+        return run_cmd
+
+    def test_running_wireplumber_of_a_session(self):
+        got = self._live_sessions(self._run(), [(41, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/wp"})])
+        self.assertEqual(got["alice (wireplumber pid 41)"][0], [Path("/opt/wp")])
+        self.assertNotIn("alice", got)  # its running daemon is what counts
+
+    def test_two_wireplumbers_of_one_user_are_both_checked(self):
+        # The reviewers' reproducer: a second daemon of the same user.
+        got = self._live_sessions(self._run(), [(41, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/a"}),
+                                                 (42, 1000, {"WIREPLUMBER_CONFIG_DIR": "/opt/b"})])
+        self.assertEqual(got["alice (wireplumber pid 41)"][0], [Path("/opt/a")])
+        self.assertEqual(got["alice (wireplumber pid 42)"][0], [Path("/opt/b")])
+        self.frag("10-off.conf", "wireplumber.profiles = { main = { node.software-dsp = disabled } }\n",
+                  where="opt/b")
+        system = self.mod.wp_search_dirs(self.root)
+        with self.sessions(("alice (wireplumber pid 41)", system and ([Path("/usr/share/wireplumber")], [Path("/usr/share/wireplumber")])),
+                           ("alice (wireplumber pid 42)", ([Path("/opt/b"), Path("/usr/share/wireplumber")], [Path("/usr/share/wireplumber")]))):
+            text = " ".join(self.problems())
+        self.assertRegex(text, r"for alice \(wireplumber pid 42\): .*does not require node.software-dsp")
+        self.assertNotRegex(text, r"pid 41\)")
+
+    def test_running_system_wide_wireplumber(self):
+        got = self._live_sessions(self._run(), [(77, 976, {"XDG_CONFIG_DIRS": "/etc/pw-xdg", "HOME": "/var/lib/pipewire"})])
+        self.assertEqual(got["pipewire (wireplumber pid 77)"][0][:2],
+                         [Path("/var/lib/pipewire/.config/wireplumber"), Path("/etc/pw-xdg/wireplumber")])
+
+    def test_logged_in_session_from_its_service_manager(self):
+        got = self._live_sessions(self._run(), [])
+        self.assertEqual(got["alice"][0][0], Path("/srv/alice-cfg/wireplumber"))
+
+    def test_sessions_that_cannot_be_read(self):
+        self.assertIsNone(self._live_sessions(self._run(manager_rc=1), [])["alice"])
+        self.assertIsNone(self._live_sessions(self._run(), [(41, 1000, None)])["alice (wireplumber pid 41)"])
+        self.assertIsNone(self._live_sessions(self._run(login_rc=1), [])["logged-in sessions"])
+
+    def test_wireplumber_processes(self):
+        proc = self.root / "proc"
+        (proc / "41").mkdir(parents=True)
+        (proc / "41/status").write_text("Name:\twireplumber\nUid:\t1000\t1000\t1000\t1000\n", encoding="utf-8")
+        (proc / "41/environ").write_bytes(b"XDG_CONFIG_HOME=/x\0WIREPLUMBER_CONFIG_DIR=/opt/wp\0")
+        (proc / "42").mkdir()
+        (proc / "42/status").write_text("Name:\twireplumber\nUid:\t976\t976\t976\t976\n", encoding="utf-8")
+        (proc / "43").mkdir()
+        (proc / "43/status").write_text("Name:\tpipewire\nUid:\t1000\t1000\t1000\t1000\n", encoding="utf-8")
+        self.assertEqual(self.mod._wireplumber_processes(proc),
+                         [(41, 1000, {"XDG_CONFIG_HOME": "/x", "WIREPLUMBER_CONFIG_DIR": "/opt/wp"}), (42, 976, None)])
+
+    def test_ready_reports_every_problem_and_refuses(self):
+        self.fir.unlink()
+        err = io.StringIO()
+        with mock.patch.object(self.mod, "find_speaker_cards", return_value=[self.card]), \
+             mock.patch.object(self.mod, "WP_DIRS", (self.conf.parent.parent,)), \
+             mock.patch.object(self.mod, "WP_DIRS_FILE", self.root / "absent"), \
+             mock.patch.object(self.mod, "wp_sessions",
+                               return_value=[(None, ([self.conf.parent.parent], [self.lock.parent.parent.parent]))]), \
+             mock.patch.object(self.mod, "_under", lambda root, path: path), \
+             mock.patch("sys.stderr", err):
+            conf = self.CONF.replace("/usr/share/asahi-audio/j314/graph.json", str(self.graph))
+            self.conf.write_text(conf, encoding="utf-8")
+            self.graph.write_text(self.GRAPH.replace("/usr/share/asahi-audio/j314/tweeters-48.wav",
+                                                     str(self.fir)), encoding="utf-8")
+            self.assertFalse(self.mod.legacy_dsp_ready(self.sys))
+        self.assertIn("needs missing files", err.getvalue())
+        self.assertIn("keeping speakerguardd v2", err.getvalue())
+
+    def test_parse_spa_json(self):
+        data = self.mod.parse_spa_json(
+            'a = 1  # comment\nb: "x\\"y" c { d = [ e, "f", ] } g = { h: true, },'
+        )
+        self.assertEqual(data, {"a": "1", "b": 'x"y', "c": {"d": ["e", "f"]}, "g": {"h": "true"}})
+        with self.assertRaises(ValueError):
+            self.mod.parse_spa_json('a = "unterminated')
+        with self.assertRaises(ValueError):
+            self.mod.parse_spa_json("a = [ b")
 
 
 if __name__ == "__main__":
