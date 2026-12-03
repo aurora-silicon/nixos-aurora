@@ -456,6 +456,8 @@ in {
       ./patches/pipewire/1008-alsa-a-start-on-a-suspended-PCM-is-expected-not-an-error.patch
       ./patches/pipewire/1009-alsa-put-the-ELD-product-name-on-HDMI-DP-nodes.patch
       ./patches/pipewire/1010-alsa-prepare-a-stream-again-after-its-start-failed.patch
+      ./patches/pipewire/1011-alsa-announce-an-HDMI-DP-node-again-when-its-monitor.patch
+      ./patches/pipewire/1012-alsa-use-the-ELD-product-name-as-the-HDMI-DP-node-an.patch
     ];
     doCheck = true;
   });
@@ -546,7 +548,7 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora19";
+    version = "${pins.aurora-audio.version}-aurora20";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
