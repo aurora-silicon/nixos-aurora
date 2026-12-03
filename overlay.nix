@@ -582,6 +582,43 @@ in {
     # asahi-audio#36 drops asahi-keep-profile.lua and #44 adds asahi-jack-switch.lua.
     passthru = (old.passthru or { }) // { noSpeakerGraphs = true; };
   });
+  # The Asahi speaker DSP for a user who sets aurora.speakers.stack =
+  # "speakersafetyd": the speaker graphs, their FIRs and the raw speaker volume
+  # lock, cut from the same asahi-audio tree with the four Plan A board rules
+  # restored and checked per speaker PCM with aurora-speaker-stack's own check.
+  # modules/audio.nix adds it to WirePlumber only for that opt-out.
+  aurora-audio-legacy-speakers = final.stdenvNoCC.mkDerivation {
+    pname = "aurora-audio-legacy-speakers";
+    version = "${pins.aurora-audio.version}-aurora1";
+    src = source "aurora-audio";
+    patches = [ (stableFile ./patches/0002-legacy-speakers-restore-plan-a-boards.patch) ];
+    nativeBuildInputs = [ final.python3 ];
+    dontConfigure = true;
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      make install DESTDIR="$PWD/full" PREFIX=/usr
+      python3 -I ${./speaker-stack/gen-legacy-speakers.py} ${./speaker-stack/aurora-speaker-stack} full cut
+      mkdir -p "$out/share"
+      cp -a cut/usr/share/asahi-audio "$out/share/"
+      install -Dm644 cut/usr/share/wireplumber/scripts/device/asahi-lock-volume.lua \
+        "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      install -Dm644 cut/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf \
+        "$out/share/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf"
+      # The fragment and the graphs point into this output.
+      grep -rlZ /usr/share/asahi-audio "$out/share" | xargs -0 sed -i "s|/usr/share/asahi-audio|$out/share/asahi-audio|g"
+      if grep -rq /usr/share "$out/share"; then echo 'a /usr/share path is left' >&2; exit 1; fi
+      install -Dm644 LICENSE "$out/share/licenses/aurora-audio-legacy-speakers/LICENSE"
+      runHook postInstall
+    '';
+    # WirePlumber's module puts these on the daemon's LV2_PATH.
+    passthru.requiredLv2Packages = [ final.bankstown-lv2 final.lsp-plugins ];
+    meta = {
+      description = "Asahi speaker DSP for the speakersafetyd user opt-out";
+      license = final.lib.licenses.mit;
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   # A VRR-capable output defaults to variable refresh rate: the variable
   # variant of the preferred mode becomes the preferred one, which new monitor
   # configurations use. Saved configurations still win. The same patch is in

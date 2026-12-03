@@ -11,31 +11,31 @@
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
-    "commit": "6c83a2a6453968b794a7925f0d6b59bc4d4592b3",
-    "tree": "103d9d0680b094dbebb95ac5770f4fa7315ed160",
+    "commit": "9177b2d474f8796f237c7429a0770ff55ca6e1cd",
+    "tree": "fb0b92d909790f614bfe922a9d4a17d9ca3d58f0",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/6c83a2a6453968b794a7925f0d6b59bc4d4592b3",
-    "archive_root": "linux-6c83a2a6453968b794a7925f0d6b59bc4d4592b3",
-    "sha256": "fd434971a903f8abbe7c4ef8c4dbf59443cc177dac2790b7aca9746559347f4f",
-    "nix_hash": "sha256-/UNJcakD+Ku+fE74xNv1lEPMF32sJ5C3rKl0ZVk0f08="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9177b2d474f8796f237c7429a0770ff55ca6e1cd",
+    "archive_root": "linux-9177b2d474f8796f237c7429a0770ff55ca6e1cd",
+    "sha256": "0d67c85a17a8d3eed00d15cf223d342be9a86527e490792b3eb0c18c25e23e67",
+    "nix_hash": "sha256-DWfIWheo0+7QDRXPIj00K+moZSfkkHkrPrDBjCXiPmc="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
-    "commit": "16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "version": "1.0.0b18",
-    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "archive_root": "aura-16648d690ed9738673a8fe064a9e188b83fe82bb",
-    "sha256": "7458c050b28bd6a273ed76ade25ac6a663eb63349a1bdb46c01174032d6af763",
-    "nix_hash": "sha256-dFjAULKL1qJz7Xat4lrGpmPrYzSaG9tGwBF0Ay1q92M="
+    "commit": "b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "version": "1.0.0b19",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "archive_root": "aura-b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
+    "sha256": "8d72ae02d2a131743d454d4c060b10c831cd7ed1281d6f75f18825f3dae05a0b",
+    "nix_hash": "sha256-jXKuAtKhMXQ9RU1MBgsQyDHNftEoHW918Ygl89rgWgs="
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "1ee10f7efb8b5b282f10a8c6322addfe2d606164",
+    "commit": "5c0d5fe1a222edac2ffad2face9c720a443b7c06",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/1ee10f7efb8b5b282f10a8c6322addfe2d606164",
-    "archive_root": "u-boot-1ee10f7efb8b5b282f10a8c6322addfe2d606164",
-    "sha256": "461b01126aa66c5b1f60412cabd7dc5f0d2b7b5f813252349b07292b5b4ee401",
-    "nix_hash": "sha256-RhsBEmqmbFsfYEEsq9fcXw0re1+BMlI0mwcpK1tO5AE="
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/5c0d5fe1a222edac2ffad2face9c720a443b7c06",
+    "archive_root": "u-boot-5c0d5fe1a222edac2ffad2face9c720a443b7c06",
+    "sha256": "a12b42e7bc54e349726b9ec60d58feeaaf137c6ef8ad8e1091a9236f32d381c7",
+    "nix_hash": "sha256-oStC57xU40lya57GDVj+6q8TfG74rY4QkakjbzLTgcc="
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
@@ -253,12 +253,12 @@
   },
   "camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "83a86919365b39810ccfeae6041dd78241690c97",
+    "commit": "fb366c1c3135e4a45cf52a754251ce61993c6357",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/83a86919365b39810ccfeae6041dd78241690c97",
-    "archive_root": "camera-denoise-83a86919365b39810ccfeae6041dd78241690c97",
-    "sha256": "fd7879549816d471ff10ba42e032844433fe889d9f39b45129126e6bb4dd4e91",
-    "nix_hash": "sha256-/Xh5VJgW1HH/ELpC4DKERDP+iJ2fObRRKRJua7TdTpE="
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/fb366c1c3135e4a45cf52a754251ce61993c6357",
+    "archive_root": "camera-denoise-fb366c1c3135e4a45cf52a754251ce61993c6357",
+    "sha256": "9661762615de08ad271b930245f71e93bb08040c09e773b883d8771cea61e4c2",
+    "nix_hash": "sha256-lmF2JhXeCK0nG5MCRfcek7sIBAwJ53O4g9h3HOph5MI="
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",

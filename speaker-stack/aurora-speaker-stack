@@ -363,6 +363,550 @@ def switch_kernel_interlock(target: str, sys_sound: Path = Path("/sys/class/soun
     return ok
 
 
+# --- legacy speaker DSP prerequisite -------------------------------------
+# speakersafetyd only protects the amps; the speaker voicing (crossover, EQ,
+# FIRs) and the raw speaker volume lock come from the Asahi speaker graph in
+# WirePlumber. Without that graph WirePlumber offers the raw speaker PCM itself
+# as the speaker sink, so the switch is refused unless the whole chain exists.
+# WirePlumber's built-in locations: its sysconfdir first, then its datadir
+# (the NixOS system profile's too). The full search path follows WirePlumber
+# 0.5's documented order (wp_dirs_for_env). On NixOS the daemon reads its
+# configuration from the store paths in its own XDG_DATA_DIRS; the module
+# writes them to WP_DIRS_FILE for root tools.
+WP_DIRS = (
+    Path("/etc/wireplumber"),
+    Path("/usr/share/wireplumber"),
+    Path("/run/current-system/sw/share/wireplumber"),
+)
+WP_DIRS_FILE = Path("/etc/aurora/wireplumber-data-dirs")
+# speakerguardd v2 links its runtime speaker graph, raw-PCM and microphone
+# rules into the seat user's configuration from here. The switch removes the
+# speaker ones (provision deactivate), the microphone one names no speaker
+# PCM, and with v2 masked the directory is empty after a reboot, so they are
+# not checked.
+V2_GRAPH_RUNTIME = Path("/run/speakerguardd-graph")
+LEGACY_VOLUME_LOCK_SCRIPT = "device/asahi-lock-volume.lua"
+# The opt-in package that carries the Asahi speaker DSP; its WirePlumber
+# fragment is installed outside wireplumber.conf.d and linked in only while
+# speakersafetyd is selected.
+LEGACY_DSP_PACKAGE = "aurora-audio-legacy-speakers"
+LEGACY_DSP_FRAGMENT = Path("/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf")
+LEGACY_DSP_LINK = Path("/etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf")
+# The profile the WirePlumber daemon runs; a component loads when the profile
+# requires the feature it provides.
+WP_PROFILE = "main"
+# The WirePlumber feature that turns node.software-dsp.rules into filters.
+WP_SOFTWARE_DSP = "node.software-dsp"
+_SPA_SEPARATORS = set(",:=")
+_SPA_DELIMS = set("{}[]") | _SPA_SEPARATORS | {'"', "#"}
+
+
+def _spa_tokens(text: str):
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace() or c in _SPA_SEPARATORS:
+            i += 1
+        elif c == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+        elif c in "{}[]":
+            yield ("p", c)
+            i += 1
+        elif c == '"':
+            j, buf = i + 1, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    j += 1
+                    buf.append({"n": "\n", "t": "\t"}.get(text[j], text[j]))
+                else:
+                    buf.append(text[j])
+                j += 1
+            if j >= n:
+                raise ValueError("unterminated string")
+            yield ("s", "".join(buf))
+            i = j + 1
+        else:
+            j = i
+            while j < n and not text[j].isspace() and text[j] not in _SPA_DELIMS:
+                j += 1
+            yield ("s", text[i:j])
+            i = j
+
+
+def parse_spa_json(text: str):
+    """Parse PipeWire SPA-JSON (WirePlumber/PipeWire .conf, filter graphs)."""
+    toks = list(_spa_tokens(text))
+    pos = 0
+
+    def value():
+        nonlocal pos
+        if pos >= len(toks):
+            raise ValueError("unexpected end of input")
+        kind, tok = toks[pos]
+        pos += 1
+        if kind == "s":
+            return tok
+        if tok == "{":
+            return members("}")
+        if tok == "[":
+            items = []
+            while pos < len(toks) and toks[pos] != ("p", "]"):
+                items.append(value())
+            if pos >= len(toks):
+                raise ValueError("unterminated array")
+            pos += 1
+            return items
+        raise ValueError(f"unexpected {tok!r}")
+
+    def members(end):
+        nonlocal pos
+        obj = {}
+        while pos < len(toks) and toks[pos] != ("p", end):
+            kind, key = toks[pos]
+            if kind != "s":
+                raise ValueError(f"unexpected {key!r} where a key belongs")
+            pos += 1
+            obj[key] = value()
+        if end is not None:
+            if pos >= len(toks):
+                raise ValueError("unterminated object")
+            pos += 1
+        return obj
+
+    if toks and toks[0] == ("p", "{"):
+        pos = 1
+        result = members("}")
+    else:
+        result = members(None)
+    if pos != len(toks):
+        raise ValueError("trailing data")
+    return result
+
+
+def _under(root: Path | None, path: Path) -> Path:
+    return root / path.relative_to("/") if root is not None else path
+
+
+def _resolve_under(root: Path | None, path: Path) -> Path:
+    """Follow symlinks the way the target system would, with / at root."""
+    for _ in range(40):
+        if not path.is_symlink():
+            return path
+        target = Path(os.readlink(path))
+        path = _under(root, target) if target.is_absolute() else path.parent / target
+    return path
+
+
+def _system_env(root: Path | None = None) -> dict[str, str]:
+    """The environment a WirePlumber daemon without settings of its own has."""
+    listed = _under(root, WP_DIRS_FILE)
+    if listed.is_file():
+        return {"XDG_DATA_DIRS": listed.read_text(encoding="utf-8").strip()}
+    return {}
+
+
+def wp_search_dirs(root: Path | None = None) -> list[Path]:
+    """The configuration dirs (unrooted) of a daemon with no settings of its own."""
+    return wp_dirs_for_env(_system_env(root), None)[0]
+
+
+def _parse_conf_file(path: Path):
+    try:
+        return parse_spa_json(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError(f"cannot read WirePlumber configuration {path}: {exc}") from exc
+
+
+def wp_merge(base: dict, frag: dict) -> dict:
+    """WirePlumber's fragment merge: objects merge, arrays append, `override.` replaces."""
+    out = dict(base)
+    for key, value in frag.items():
+        if key.startswith("override."):
+            out[key[len("override."):]] = value
+        elif isinstance(out.get(key), dict) and isinstance(value, dict):
+            out[key] = wp_merge(out[key], value)
+        elif isinstance(out.get(key), list) and isinstance(value, list):
+            out[key] = out[key] + value
+        else:
+            out[key] = value
+    return out
+
+
+def _is_v2_runtime_link(root: Path | None, path: Path) -> bool:
+    if not path.is_symlink():
+        return False
+    target = Path(os.readlink(path))
+    return target.is_absolute() and (target == V2_GRAPH_RUNTIME or V2_GRAPH_RUNTIME in target.parents)
+
+
+def wp_effective_config(
+    root: Path | None = None,
+    conf_dirs: list[Path] | None = None,
+) -> tuple[dict, list[Path]]:
+    """The configuration a WirePlumber daemon with these search dirs ends up with.
+
+    As in WirePlumber: the main wireplumber.conf from the highest-priority
+    location; then the conf.d fragments location by location from the lowest
+    priority to the highest, each location's in name order; a fragment is
+    skipped when a higher-priority location has one of the same name. A
+    dangling link is not a fragment and shadows nothing.
+    """
+    dirs = list(conf_dirs) if conf_dirs is not None else wp_search_dirs(root)
+    conf: dict = {}
+    for d in dirs:
+        main = _resolve_under(root, _under(root, d / "wireplumber.conf"))
+        if main.is_file():
+            conf = _parse_conf_file(main)
+            break
+    listing = []
+    for d in dirs:
+        dd = _under(root, d / "wireplumber.conf.d")
+        files = sorted(dd.glob("*.conf"), key=lambda f: f.name) if dd.is_dir() else []
+        listing.append([
+            f for f in files
+            if not _is_v2_runtime_link(root, f) and _resolve_under(root, f).is_file()
+        ])
+    for idx in range(len(dirs) - 1, -1, -1):
+        higher = {f.name for files in listing[:idx] for f in files}
+        for f in listing[idx]:
+            if f.name in higher:
+                continue
+            frag = _parse_conf_file(_resolve_under(root, f))
+            if isinstance(frag, dict):
+                conf = wp_merge(conf, frag)
+    return conf, dirs
+
+
+def _split_dirs(value: str) -> list[Path]:
+    return [Path(p) for p in value.split(":") if p]
+
+
+def wp_dirs_for_env(env: dict[str, str], home: Path | None) -> tuple[list[Path], list[Path]]:
+    """(configuration dirs, data dirs) of a WirePlumber daemon with this
+    environment, highest priority first, in WirePlumber 0.5's documented
+    order. WIREPLUMBER_CONFIG_DIR / WIREPLUMBER_DATA_DIR replace the
+    defaults; unset XDG variables take their XDG Base Directory defaults."""
+    sysconf, datadirs = WP_DIRS[0], list(WP_DIRS[1:])
+    data_shares = _split_dirs(env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share")
+    conf_shares = _split_dirs(env.get("XDG_CONFIG_DIRS") or "/etc/xdg")
+    home = Path(env["HOME"]) if env.get("HOME") else home
+    if env.get("WIREPLUMBER_CONFIG_DIR"):
+        conf = _split_dirs(env["WIREPLUMBER_CONFIG_DIR"])
+    else:
+        xch = env.get("XDG_CONFIG_HOME") or (str(home / ".config") if home else "")
+        conf = [Path(xch) / "wireplumber"] if xch else []
+        conf += [d / "wireplumber" for d in conf_shares] + [sysconf]
+        conf += [d / "wireplumber" for d in data_shares] + datadirs
+    if env.get("WIREPLUMBER_DATA_DIR"):
+        data = _split_dirs(env["WIREPLUMBER_DATA_DIR"])
+    else:
+        xdh = env.get("XDG_DATA_HOME") or (str(home / ".local/share") if home else "")
+        data = ([Path(xdh) / "wireplumber"] if xdh else []) + [d / "wireplumber" for d in data_shares] + datadirs
+    dedup = lambda xs: list(dict.fromkeys(xs))
+    return dedup(conf), dedup(data)
+
+
+def _regular_users(root: Path | None) -> list[tuple[str, int, Path]]:
+    users = []
+    try:
+        if root is None:
+            import pwd
+            entries = [(u.pw_name, u.pw_uid, u.pw_dir) for u in pwd.getpwall()]
+        else:
+            entries = []
+            for line in _under(root, Path("/etc/passwd")).read_text(encoding="utf-8").splitlines():
+                f = line.split(":")
+                if len(f) >= 7 and f[2].isdigit():
+                    entries.append((f[0], int(f[2]), f[5]))
+    except OSError:
+        return []
+    for name, uid, home in entries:
+        if 1000 <= uid < 60000 and home:
+            users.append((name, uid, Path(home)))
+    return users
+
+
+def _wireplumber_processes(proc: Path = Path("/proc")) -> list[tuple[int, int, dict[str, str] | None]]:
+    """(pid, uid, environment or None if unreadable) of every running wireplumber."""
+    found = []
+    for status in sorted(proc.glob("[0-9]*/status")):
+        try:
+            text = status.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        name = re.search(r"(?m)^Name:\s*(\S+)", text)
+        owner = re.search(r"(?m)^Uid:\s*(\d+)", text)
+        if not (name and owner and name.group(1) == "wireplumber"):
+            continue
+        try:
+            raw = (status.parent / "environ").read_bytes()
+            env = dict(item.split("=", 1) for item in raw.decode("utf-8", "replace").split("\0") if "=" in item)
+        except OSError:
+            env = None
+        found.append((int(status.parent.name), int(owner.group(1)), env))
+    return found
+
+
+def wp_sessions(root: Path | None = None) -> list[tuple[str | None, tuple[list[Path], list[Path]] | None]]:
+    """The WirePlumber configurations the speakers would play through.
+
+    The default (a daemon with no settings of its own), each regular user
+    with a ~/.config/wireplumber, every running wireplumber (any user, the
+    system service included) as its own environment sets it up, and each
+    logged-in user whose wireplumber has not started yet as their service
+    manager would start it. None: it cannot be read.
+    """
+    base = _system_env(root)
+    out: dict[str | None, tuple[list[Path], list[Path]] | None] = {None: wp_dirs_for_env(base, None)}
+    users = _regular_users(root)
+    names = {uid: name for name, uid, _home in users}
+    homes = {name: home for name, _uid, home in users}
+    for name, _uid, home in users:
+        if _under(root, home / ".config" / "wireplumber").is_dir():
+            out[name] = wp_dirs_for_env(base, home)
+    if root is not None:
+        return sorted(out.items(), key=lambda kv: (kv[0] is not None, kv[0] or ""))
+    running = set()
+    try:
+        import pwd
+        all_names = {u.pw_uid: (u.pw_name, Path(u.pw_dir)) for u in pwd.getpwall()}
+    except Exception:
+        all_names = {}
+    for pid, uid, env in _wireplumber_processes():
+        # One entry per daemon: a user can run more than one.
+        name, home = all_names.get(uid, (f"uid {uid}", None))
+        running.add(name)
+        out[f"{name} (wireplumber pid {pid})"] = None if env is None else wp_dirs_for_env(env, home)
+    if shutil.which("loginctl"):
+        res = run_cmd(["loginctl", "list-users", "--no-legend"])
+        if res.returncode != 0:
+            out["logged-in sessions"] = None
+        for line in (res.stdout or "").splitlines() if res.returncode == 0 else []:
+            f = line.split()
+            if len(f) < 2 or not f[0].isdigit() or not 1000 <= int(f[0]) < 60000 or f[1] in running:
+                continue
+            name = f[1]
+            res2 = run_cmd(["systemctl", "--user", "-M", f"{name}@", "show-environment"])
+            env = None if res2.returncode != 0 else dict(
+                kv.split("=", 1) for kv in (res2.stdout or "").splitlines() if "=" in kv
+            )
+            out[name] = None if env is None else wp_dirs_for_env(env, homes.get(name))
+    return sorted(out.items(), key=lambda kv: (kv[0] is not None, kv[0] or ""))
+
+
+def _match_value(want: str, have: str) -> bool:
+    negate = want.startswith("!")
+    if negate:
+        want = want[1:]
+    if want.startswith("~"):
+        try:
+            hit = re.search(want[1:], have) is not None
+        except re.error:
+            hit = False
+    else:
+        hit = want == have
+    return hit != negate
+
+
+def _rule_applies(rule: dict, pcm: str) -> str:
+    """'yes', 'no' or 'maybe' (the rule also depends on properties not known here)."""
+    verdict = "no"
+    for m in rule.get("matches") or []:
+        if not isinstance(m, dict) or not m:
+            continue
+        known_false = False
+        unknown = False
+        for key, want in m.items():
+            if key == "api.alsa.path" and isinstance(want, str):
+                if not _match_value(want, pcm):
+                    known_false = True
+            else:
+                unknown = True
+        if known_false:
+            continue
+        if not unknown:
+            return "yes"
+        verdict = "maybe"
+    return verdict
+
+
+def _effective_node_name(rules: list, pcm: str) -> tuple[str | None, bool]:
+    """The node.name the ALSA rules leave on this PCM (the last match wins), and
+    whether a rule that may or may not apply could change it."""
+    name, uncertain = None, False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        nn = ((rule.get("actions") or {}).get("update-props") or {}).get("node.name")
+        if not isinstance(nn, str):
+            continue
+        applies = _rule_applies(rule, pcm)
+        if applies == "yes":
+            name = nn
+        elif applies == "maybe" and nn != name:
+            uncertain = True
+    return name, uncertain
+
+
+def _effective_graphs(rules: list, pcm: str) -> tuple[list[str], bool]:
+    paths, uncertain = [], False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        fp = ((rule.get("actions") or {}).get("create-filter") or {}).get("filter-path")
+        if not isinstance(fp, str):
+            continue
+        applies = _rule_applies(rule, pcm)
+        if applies == "yes":
+            paths.append(fp)
+        elif applies == "maybe":
+            uncertain = True
+    return paths, uncertain
+
+
+def speaker_playback_pcms(card: dict[str, str], sys_sound: Path = Path("/sys/class/sound")) -> list[str]:
+    """ALSA paths (hw:<id>,<dev>) of the playback PCMs of a speaker card."""
+    card_id = card.get("id")
+    if not card_id:
+        return []
+    devs = []
+    for entry in sys_sound.glob(f"pcmC{card['card']}D*p"):
+        m = re.fullmatch(r"pcmC\d+D(\d+)p", entry.name)
+        if m:
+            devs.append(int(m.group(1)))
+    return [f"hw:{card_id},{d}" for d in sorted(devs)]
+
+
+def _filter_files(graph) -> list[str]:
+    files: list[str] = []
+    nodes = ((graph or {}).get("filter.graph") or {}).get("nodes") or []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        fn = (node.get("config") or {}).get("filename") if isinstance(node.get("config"), dict) else None
+        if isinstance(fn, str):
+            files.append(fn)
+        elif isinstance(fn, list):
+            files.extend(x for x in fn if isinstance(x, str))
+    return files
+
+
+def legacy_dsp_problems(
+    card: dict[str, str],
+    *,
+    root: Path | None = None,
+    sys_sound: Path = Path("/sys/class/sound"),
+) -> list[str]:
+    """What is missing for speakersafetyd to drive this speaker card with its DSP graph."""
+    label = f"card {card['card']} ({card.get('id', 'unknown')})"
+    pcms = speaker_playback_pcms(card, sys_sound)
+    if not pcms:
+        return [f"{label}: no speaker playback PCM found"]
+    problems: list[str] = []
+    for user, dirs in wp_sessions(root):
+        if dirs is None:
+            problems.append(f"{label}: cannot check the WirePlumber configuration of {user}")
+            continue
+        who = label if user is None else f"{label} for {user}"
+        problems += _legacy_dsp_chain_problems(who, pcms, root, *dirs)
+    return problems
+
+
+def _legacy_dsp_chain_problems(
+    label: str, pcms: list[str], root: Path | None, conf_dirs: list[Path], data_dirs: list[Path]
+) -> list[str]:
+    conf, _dirs = wp_effective_config(root, conf_dirs)
+    profile = (conf.get("wireplumber.profiles") or {}).get(WP_PROFILE)
+    profile = profile if isinstance(profile, dict) else {}
+    components = {
+        c["name"]: c.get("provides")
+        for c in conf.get("wireplumber.components") or []
+        if isinstance(c, dict) and isinstance(c.get("name"), str)
+    }
+    dsp_rules = conf.get("node.software-dsp.rules") or []
+    alsa_rules = conf.get("monitor.alsa.rules") or []
+
+    problems = []
+    if profile.get(WP_SOFTWARE_DSP) != "required":
+        problems.append(
+            f"{label}: WirePlumber's {WP_PROFILE} profile does not require {WP_SOFTWARE_DSP}, "
+            "so no speaker DSP graph would be created"
+        )
+    lock_feature = components.get(LEGACY_VOLUME_LOCK_SCRIPT)
+    lock_on_disk = any(
+        _resolve_under(root, _under(root, d / "scripts" / LEGACY_VOLUME_LOCK_SCRIPT)).is_file() for d in data_dirs
+    )
+    if not (isinstance(lock_feature, str) and profile.get(lock_feature) == "required" and lock_on_disk):
+        problems.append(f"{label}: the raw speaker volume lock ({LEGACY_VOLUME_LOCK_SCRIPT}) is not installed and loaded")
+
+    # One speaker PCM must carry exactly one graph, with every file present,
+    # whose target is the node name the ALSA rules finally give that PCM.
+    pcm_problems = []
+    for pcm in pcms:
+        graphs, graph_unsure = _effective_graphs(dsp_rules, pcm)
+        if graph_unsure:
+            pcm_problems.append(f"{label}: a speaker DSP rule for {pcm} depends on properties that cannot be checked")
+            continue
+        if not graphs:
+            continue
+        if len(set(graphs)) != 1:
+            pcm_problems.append(f"{label}: {pcm} matches more than one speaker DSP graph ({', '.join(sorted(set(graphs)))})")
+            continue
+        gp = graphs[0]
+        try:
+            graph = parse_spa_json(_under(root, Path(gp)).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} is not installed")
+            continue
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            pcm_problems.append(f"{label}: cannot read speaker DSP graph {gp}: {exc}")
+            continue
+        missing = [f for f in _filter_files(graph) if not _under(root, Path(f)).is_file()]
+        if missing:
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} needs missing files: {', '.join(missing)}")
+            continue
+        pb = graph.get("playback.props") if isinstance(graph, dict) else None
+        target = (pb.get("target.object") or pb.get("node.target")) if isinstance(pb, dict) else None
+        if not isinstance(target, str):
+            pcm_problems.append(f"{label}: speaker DSP graph {gp} names no target speaker node")
+            continue
+        name, name_unsure = _effective_node_name(alsa_rules, pcm)
+        if name_unsure:
+            pcm_problems.append(f"{label}: an ALSA rule that cannot be checked may rename {pcm}")
+            continue
+        if name != target:
+            pcm_problems.append(
+                f"{label}: speaker DSP graph {gp} targets {target}, but the WirePlumber rules "
+                f"name {pcm} {name or '(no name)'}"
+            )
+            continue
+        return problems  # a complete chain on this PCM
+    if not pcm_problems:
+        pcm_problems.append(f"{label}: no WirePlumber rule creates a speaker DSP graph for {', '.join(pcms)}")
+    return problems + pcm_problems
+
+
+def legacy_dsp_ready(sys_sound: Path = Path("/sys/class/sound")) -> bool:
+    """True when every speaker card has its complete legacy DSP chain; reports what is missing."""
+    ok = True
+    try:
+        cards = find_speaker_cards(sys_sound, strict=True)
+        for card in cards:
+            for problem in legacy_dsp_problems(card, sys_sound=sys_sound):
+                say(f"error: {problem}")
+                ok = False
+    except RuntimeError as exc:
+        say(f"error: {exc}")
+        return False
+    if not ok:
+        say(
+            "speakersafetyd would leave the speakers without their DSP graph and raw "
+            "volume lock; keeping speakerguardd v2 (nothing was changed)"
+        )
+    return ok
+
+
 def find_provision_helper() -> str | None:
     for path in PROVISION_PATHS:
         if os.access(path, os.X_OK):
@@ -419,44 +963,77 @@ def unmask_and_preset_units(
 
 
 def install_speakersafetyd(distro: str) -> None:
-    """Install speakersafetyd using the host package manager."""
+    """Install speakersafetyd and the legacy speaker DSP with the host package manager."""
+    packages = ("speakersafetyd", LEGACY_DSP_PACKAGE)
     if distro == "fedora":
-        if run_cmd(["rpm", "-q", "speakersafetyd"]).returncode == 0:
+        query = ["rpm", "-q"]
+        missing = [p for p in packages if run_cmd(query + [p]).returncode != 0]
+        if not missing:
             return
         dnf = shutil.which("dnf5") or shutil.which("dnf")
         if not dnf:
-            raise RuntimeError("dnf not found; install speakersafetyd manually")
-        say("installing speakersafetyd from Fedora repositories")
+            raise RuntimeError(f"dnf not found; install {' '.join(missing)} manually")
+        say(f"installing {' '.join(missing)}")
         # The Aurora repository (priority=1) may still carry the retired
         # speakersafetyd-*.aurora* builds, which aurora-audio obsoletes. With
         # them visible, dnf hides Fedora's speakersafetyd behind the higher
         # priority repository and answers "Nothing to do" with exit 0, so
-        # exclude them and confirm the package is really installed.
-        res = subprocess.run([dnf, "install", "-y", "--exclude=speakersafetyd-*.aurora*", "speakersafetyd"])
+        # exclude them and confirm the packages are really installed.
+        res = subprocess.run([dnf, "install", "-y", "--exclude=speakersafetyd-*.aurora*", *missing])
         if res.returncode != 0:
-            raise RuntimeError(f"{dnf} install speakersafetyd failed (exit {res.returncode})")
-        if run_cmd(["rpm", "-q", "speakersafetyd"]).returncode != 0:
-            raise RuntimeError(f"{dnf} reported success but speakersafetyd is not installed")
+            raise RuntimeError(f"{dnf} install {' '.join(missing)} failed (exit {res.returncode})")
     elif distro == "alarm":
-        if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode == 0:
+        query = ["pacman", "-Q"]
+        missing = [p for p in packages if run_cmd(query + [p]).returncode != 0]
+        if not missing:
             return
         pacman = shutil.which("pacman")
         if not pacman:
-            raise RuntimeError("pacman not found; install speakersafetyd manually")
-        say("installing speakersafetyd via pacman")
-        res = subprocess.run([pacman, "-S", "--needed", "--noconfirm", "speakersafetyd"])
+            raise RuntimeError(f"pacman not found; install {' '.join(missing)} manually")
+        say(f"installing {' '.join(missing)} via pacman")
+        res = subprocess.run([pacman, "-S", "--needed", "--noconfirm", *missing])
         if res.returncode != 0:
-            raise RuntimeError(f"pacman install speakersafetyd failed (exit {res.returncode})")
-        if run_cmd(["pacman", "-Q", "speakersafetyd"]).returncode != 0:
-            raise RuntimeError("pacman reported success but speakersafetyd is not installed")
+            raise RuntimeError(f"pacman install {' '.join(missing)} failed (exit {res.returncode})")
     elif distro == "nixos":
         # NixOS installs packages declaratively via nixos-rebuild.
         return
     else:
         raise RuntimeError(
-            "unsupported distribution for automatic package install; "
-            "install speakersafetyd manually and re-run with --no-install"
+            "unsupported distribution for automatic package install; install "
+            f"{' and '.join(packages)} manually and re-run with --no-install"
         )
+    still = [p for p in missing if run_cmd(query + [p]).returncode != 0]
+    if still:
+        raise RuntimeError(f"the package manager reported success but {' '.join(still)} is not installed")
+
+
+def legacy_dsp_link(root: Path | None = None) -> Path:
+    return _under(root, LEGACY_DSP_LINK)
+
+
+def enable_legacy_dsp(*, root: Path | None = None) -> bool:
+    """Link the legacy speaker DSP fragment into WirePlumber's configuration.
+
+    Returns True when this call created the link (so a refusal can take it
+    away again), False when it was already there or the package is absent.
+    """
+    if not _under(root, LEGACY_DSP_FRAGMENT).is_file():
+        return False
+    link = legacy_dsp_link(root)
+    if link.is_symlink() and os.readlink(link) == str(LEGACY_DSP_FRAGMENT):
+        return False
+    if link.exists() or link.is_symlink():
+        raise RuntimeError(f"{link} exists and is not aurora-speaker-stack's link; move it away first")
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(LEGACY_DSP_FRAGMENT)
+    return True
+
+
+def disable_legacy_dsp(*, root: Path | None = None) -> None:
+    """Remove aurora-speaker-stack's link to the legacy speaker DSP fragment (only that link)."""
+    link = legacy_dsp_link(root)
+    if link.is_symlink() and os.readlink(link) == str(LEGACY_DSP_FRAGMENT):
+        link.unlink()
 
 
 def write_nixos_dropin(stack: str, dropin: Path = NIXOS_DROPIN) -> None:
@@ -488,6 +1065,9 @@ def cmd_interlock_apply(args: argparse.Namespace) -> int:
     if not shutil.which("amixer"):
         say("error: amixer not found; cannot arm Speaker Protection Interface")
         return 1
+    if not legacy_dsp_ready():
+        say("refusing legacy interlock: the speakers stay at the kernel's safe level")
+        return 1
     if not switch_kernel_interlock("speakersafetyd"):
         return 1
     return 0
@@ -502,6 +1082,7 @@ def _rollback_speakersafetyd_selection(
 ) -> None:
     """Restore previous config and v2 units after a failed speakersafetyd switch."""
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     restore_file(config_path, prior_config)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
@@ -550,6 +1131,14 @@ def cmd_select(args: argparse.Namespace) -> int:
                         "(check your NixOS configuration)"
                     )
                     return res.returncode
+                # The module brings the legacy speaker DSP with the rebuild:
+                # check it now, and go back to the previous configuration
+                # if it is incomplete (interlock-apply refuses it anyway).
+                if stack == "speakersafetyd" and not legacy_dsp_ready():
+                    restore_file(dropin, prior_dropin)
+                    subprocess.run(["nixos-rebuild", "switch"])
+                    say(f"restored previous {dropin} and rebuilt")
+                    return 1
             else:
                 say(
                     f'add `aurora.speakers.stack = "{stack}";` to your NixOS flake '
@@ -567,13 +1156,33 @@ def cmd_select(args: argparse.Namespace) -> int:
                 return 1
         if not args.no_install and root is None:
             install_speakersafetyd(distro)
+        linked = enable_legacy_dsp(root=root)
+        if not args.no_switch and root is None:
+            if not legacy_dsp_ready():
+                if linked:
+                    disable_legacy_dsp(root=root)
+                return 1
 
         prior_config = config_path.read_bytes() if config_path.is_file() else None
         helper = None if (args.no_switch or root is not None) else find_provision_helper()
         session_stopped = False
         if helper and systemd_running():
-            if run_cmd([helper, "session-stop"]).returncode == 0:
-                session_stopped = True
+            res = run_cmd([helper, "session-stop"])
+            if res.returncode != 0:
+                # A unit of the session did not stop: WirePlumber would stay on
+                # its old configuration. Change nothing; the link goes first so
+                # what did stop starts again on the unchanged v2 configuration.
+                detail = (res.stderr or res.stdout or "").strip()
+                if linked:
+                    disable_legacy_dsp(root=root)
+                run_cmd([helper, "session-start"])
+                say(
+                    "error: the audio session did not stop for the switch"
+                    + (f": {detail}" if detail else "")
+                    + "; keeping speakerguardd v2 (nothing was changed)"
+                )
+                return 1
+            session_stopped = True
         try:
             mask_units(SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",), root=root)
             if not args.no_switch and root is None:
@@ -623,6 +1232,7 @@ def cmd_select(args: argparse.Namespace) -> int:
 
     # stack == "sgv2"
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     write_selection(stack, config_path)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
@@ -663,11 +1273,26 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     if explicit and stack == "speakersafetyd":
         say(f"respecting explicit user choice (speakersafetyd) in {config_path}")
+        # An opt-out from before the legacy speaker DSP package existed has
+        # no fragment link: link it when the package is there, else say how
+        # to get it (interlock-apply keeps the speakers at the safe level).
+        try:
+            enable_legacy_dsp(root=root)
+        except RuntimeError as exc:
+            say(f"warning: {exc}")
+        if not legacy_dsp_link(root).is_symlink():
+            say(
+                "warning: speakersafetyd needs its speaker DSP, which is not installed; "
+                "until then the speakers stay at the kernel's safe level. Run "
+                "`sudo aurora-speaker-stack select speakersafetyd` to install it, "
+                "or `sudo aurora-speaker-stack select sgv2` to go back to speakerguardd v2"
+            )
         return 0
 
     # Default (no override or explicit sgv2): drop any legacy opt-in drop-in,
     # mask legacy units and enable sgv2 presets.
     remove_speakersafetyd_dropin(root=root)
+    disable_legacy_dsp(root=root)
     mask_units(LEGACY_UNITS, root=root)
     unmask_and_preset_units(
         SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),
@@ -696,7 +1321,14 @@ def cmd_status(args: argparse.Namespace) -> int:
         )
     }
     cards = find_speaker_cards()
+    legacy_dsp = []
+    for card in cards:
+        try:
+            legacy_dsp.extend(legacy_dsp_problems(card))
+        except RuntimeError as exc:
+            legacy_dsp.append(str(exc))
     payload = {
+        "speakersafetyd_dsp_missing": legacy_dsp,
         "selected": stack,
         "explicit_override": explicit,
         "config": str(config_path),
@@ -725,6 +1357,12 @@ def cmd_status(args: argparse.Namespace) -> int:
             if "interface_value" in c:
                 desc += f" [{c['interface_value']}]"
             print(f"  {desc}")
+        if legacy_dsp:
+            print("speakersafetyd cannot be selected (speaker DSP missing):")
+            for problem in legacy_dsp:
+                print(f"  {problem}")
+        else:
+            print("speakersafetyd speaker DSP: complete")
     return 0
 
 
