@@ -31,9 +31,13 @@
       runs speakerguardd v2 with `aurora-speaker-upgrade`. Setting
       `"speakersafetyd"` is an explicit user opt-out that disables
       speakerguardd v2 and `aurora-speaker-upgrade`, adds nixpkgs'
-      `speakersafetyd` systemd unit and udev rules, installs the privileged
+      `speakersafetyd` systemd unit and udev rules, adds the Asahi speaker
+      graphs, FIRs and raw speaker volume lock (`aurora-audio-legacy-speakers`)
+      to WirePlumber, installs the privileged
       `aurora-speaker-stack interlock-apply` `ExecStartPre` hook, and writes
       `/etc/aurora/speaker-stack.conf` so upgrades preserve the choice.
+      interlock-apply refuses to release the speakers on a Mac without an
+      Asahi speaker graph.
     '';
   };
   config = lib.mkMerge [
@@ -65,6 +69,21 @@
       };
       systemd.packages = [ pkgs.speakersafetyd-nixpkgs ];
       services.udev.packages = [ pkgs.speakersafetyd-nixpkgs ];
+      # speakersafetyd protects the amplifiers only: the speaker voicing and
+      # the raw speaker volume lock are the Asahi speaker graphs, which
+      # aurora-audio no longer ships. interlock-apply refuses without them.
+      # WirePlumber creates the graphs in its own process: the plugins go on
+      # its LV2 path (the package also lists them as requiredLv2Packages).
+      services.pipewire.wireplumber.configPackages = [ pkgs.aurora-audio-legacy-speakers ];
+      services.pipewire.wireplumber.extraLv2Packages = [ pkgs.bankstown-lv2 pkgs.lsp-plugins ];
+      # The daemon reads its configuration from the store paths in its own
+      # XDG_DATA_DIRS; the root interlock check reads the same directories.
+      environment.etc."aurora/wireplumber-data-dirs".text =
+        let
+          wpEnv = if config.services.pipewire.systemWide
+            then config.systemd.services.wireplumber.environment
+            else config.systemd.user.services.wireplumber.environment;
+        in "${wpEnv.XDG_DATA_DIRS}\n";
       environment.etc."aurora/speaker-stack.conf".text = "stack=speakersafetyd\n";
     })
   ];
