@@ -193,6 +193,12 @@ fun layout(i)
 
     centre(d, d.title, text_image(title_text, d.s, 15), Math.Int(d.h * 0.382), 2);
 
+    if (status != "password")
+      {
+        for (k = 0; d.bullet[k]; k++)
+          d.bullet[k].SetOpacity(0);
+      }
+
     if (status == "normal")
       {
         d.prompt.SetOpacity(0);
@@ -248,8 +254,6 @@ fun layout(i)
           }
         else
           {
-            for (k = 0; d.bullet[k]; k++)
-              d.bullet[k].SetOpacity(0);
             a = text_image(answer_text, d.s, 12);
             if (a)
               {
@@ -298,6 +302,8 @@ Plymouth.SetRefreshFunction(refresh);
 fun display_normal()
   {
     global.status = "normal";
+    global.bullet_count = 0;
+    global.answer_text = "";
   }
 
 fun display_password(prompt, bullets)
