@@ -114,6 +114,45 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(self.generate(), (0, 0, 0))
 
 
+class PromptStateTests(unittest.TestCase):
+    @staticmethod
+    def _extract_function(script, name):
+        match = re.search(rf"fun\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", script)
+        if not match:
+            raise AssertionError(f"function {name}() not found")
+        depth = 0
+        start = match.end() - 1
+        for idx in range(start, len(script)):
+            ch = script[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return script[start + 1:idx]
+        raise AssertionError(f"unterminated function {name}()")
+
+    def test_display_normal_clears_prompt_state(self):
+        script = (THEME / "aurora.script").read_text()
+        body = self._extract_function(script, "display_normal")
+        self.assertRegex(body, r'global\.status\s*=\s*"normal"\s*;')
+        self.assertRegex(body, r'global\.bullet_count\s*=\s*0\s*;')
+        self.assertRegex(body, r'global\.answer_text\s*=\s*""\s*;')
+
+    def test_layout_hides_bullets_outside_password_mode(self):
+        script = (THEME / "aurora.script").read_text()
+        body = self._extract_function(script, "layout")
+        non_password = re.search(
+            r'if\s*\(\s*status\s*!=\s*"password"\s*\)\s*\{[^}]*d\.bullet\[k\]\.SetOpacity\(\s*0\s*\)\s*;[^}]*\}',
+            body,
+            re.DOTALL,
+        )
+        normal_branch = re.search(r'if\s*\(\s*status\s*==\s*"normal"\s*\)', body)
+        self.assertIsNotNone(non_password, "layout() must hide bullet sprites whenever status != 'password'")
+        self.assertIsNotNone(normal_branch)
+        self.assertLess(non_password.start(), normal_branch.start())
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--fixture":
         fixture(sys.argv[2], *map(int, sys.argv[3:6]), full="--full" in sys.argv,

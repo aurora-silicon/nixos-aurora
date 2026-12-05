@@ -8,7 +8,7 @@ assert lib.assertMsg ((plymouth.scriptKeyboardLifetime or 0) >= 1)
   "Aurora requires Plymouth script keyboard lifetime capability >= 1";
 stdenvNoCC.mkDerivation {
   pname = "plymouth-theme-aurora";
-  version = "1-4";
+  version = "1-5";
   src = ./.;
   dontBuild = true;
   doCheck = true;
