@@ -484,11 +484,11 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "8b33067731a5c16bd3958791e637f95e1edee522",
+    "commit": "28e555818bb232d0c707d60e7f5909331e88498f",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/8b33067731a5c16bd3958791e637f95e1edee522",
-    "archive_root": "aurora-installer-8b33067731a5c16bd3958791e637f95e1edee522",
-    "sha256": "516054256f5b311d79a2a707e47e60bc6793ff6ff69f4c8c5d300ea794190b83",
-    "nix_hash": "sha256-UWBUJW9bMR15oqcH5H5gvGeT/2/2n0yMXTAOp5QZC4M="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/28e555818bb232d0c707d60e7f5909331e88498f",
+    "archive_root": "aurora-installer-28e555818bb232d0c707d60e7f5909331e88498f",
+    "sha256": "b5302b43dbf3f5ea442a66cb2b91abfb73bdbafaa7e74639f1f513ee1760c8bc",
+    "nix_hash": "sha256-tTArQ9vz9epEKmbLK5Gr+3O9uvqn50Y58fUT7hdgyLw="
   }
 }
