@@ -9,6 +9,7 @@ Stage 2 is written only to the file this boot shows Stage 1 loads, and never
 with an aura older than the running Stage 2 (fedora-aurora#452).
 """
 import argparse
+import errno
 import functools
 import glob
 import fnmatch
@@ -19,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -29,30 +31,76 @@ class Refused(RuntimeError):
     pass
 
 
-# aura's version tags (aura's version.sh): its VERSION, then -g<commit> off a
-# release tag and -dirty. A point release such as 1.0.0b13.1 follows its beta.
+NETLINK_KOBJECT_UEVENT = 15
+# How long the deferred-probe list must stay empty, with no uevent, before a
+# device that left it unbound is taken to have finished probing.
+PROBE_QUIET_SECONDS = 5
+
+
+# aura's version tags (aura's version.sh): its VERSION, then -<count>-g<commit>
+# or -g<commit> off a release tag and -dirty. A point release such as 1.0.0b13.1
+# follows its beta.
 AURA_TAG = re.compile(r'(?:aura[- v]?)?v?(\d+)\.(\d+)\.(\d+)(?:b(\d+))?(?:\.(\d+))?'
-                      r'(?:-(?:[0-9]+-)?g[0-9a-f]+)?(?:-dirty)?')
-TRIAL_STAGE1 = (1, 0, 0, 0, 4, 0)       # aura-try
-RECORDING_STAGE1 = (1, 0, 0, 0, 12, 0)  # records the image it loads (aura secboot.c)
+                      r'(?:-(?:([0-9]+)-)?(g[0-9a-f]+))?(?:-dirty)?')
+TRIAL_STAGE1 = (1, 0, 0, 0, 4, 0, 0)       # aura-try
+RECORDING_STAGE1 = (1, 0, 0, 0, 12, 0, 0)  # records the image it loads (aura secboot.c)
 
 
-def aura_release(version, aura=False):
-    """An aura release as a tuple that sorts as releases do, or None.
-
-    1.0.0b13 < 1.0.0b13.1 < 1.0.0 < 1.0.1b1. The build (-g<commit>, -dirty) is
-    left out: two builds of one release have no order anyone can read. Unless
-    `aura` says the version is aura's, one without a beta number counts only
-    when it starts with aura or 1.0.0: Asahi's m1n1 (1.4.x, 1.6.1) uses other
-    numbers for other code.
-    """
+def _aura_parts(version, aura=False):
     match = AURA_TAG.fullmatch(version or '')
     if not match or (match[4] is None and not aura and
                      not version.startswith(('aura', '1.0.0', 'v1.0.0'))):
         return None
     major, minor, patch = map(int, match.group(1, 2, 3))
     beta = match[4]
-    return (major, minor, patch, 0 if beta is not None else 1, int(beta or 0), int(match[5] or 0))
+    base = (major, minor, patch, 0 if beta is not None else 1,
+            int(beta or 0), int(match[5] or 0))
+    if match[6] is not None:
+        return base, int(match[6]), False
+    if match[7] is not None:
+        return base, None, True
+    return base, 0, False
+
+
+def aura_release(version, aura=False):
+    """An aura release as a tuple that sorts as releases do, or None.
+
+    1.0.0b13 < 1.0.0b13-10-g... < 1.0.0b13-50-g... < 1.0.0b13.1 < 1.0.0 < 1.0.1b1.
+    An uncounted build (-g<commit>, -dirty) has build count 0 in this tuple, so
+    two uncounted builds of one release stay unordered while builds carrying
+    the commit count since the release tag (-<N>-g<commit>) sort in commit
+    order. Unless `aura` says the version is aura's, one without a beta number
+    counts only when it starts with aura or 1.0.0: Asahi's m1n1 (1.4.x, 1.6.1)
+    uses other numbers for other code.
+    """
+    parts = _aura_parts(version, aura=aura)
+    if parts is None:
+        return None
+    base, count, _uncounted = parts
+    return (*base, count or 0)
+
+
+def aura_is_older(candidate, running, running_aura=False):
+    """True when `candidate` is strictly older than `running`.
+
+    Compares the base release first. Within one base release, commit counts
+    (-<N>-g<commit>) order counted post-tag builds against each other and above
+    the exact release tag, while an uncounted development build (-g<commit>,
+    such as one built from an extracted source archive without git history) has
+    unknown commit distance and is not treated as older than a counted build of
+    the same base release.
+    """
+    old = _aura_parts(running, aura=running_aura)
+    new = _aura_parts(candidate or '', aura=True)
+    if old is None or new is None:
+        return False
+    old_base, old_count, old_uncounted = old
+    new_base, new_count, new_uncounted = new
+    if new_base != old_base:
+        return new_base < old_base
+    if old_uncounted or new_uncounted:
+        return False
+    return new_count < old_count
 
 
 def aura_tag(image):
@@ -673,8 +721,7 @@ class Update:
             return None
         running, aura = self.stage2_version()
         built = aura_tag(payload)
-        old, new = aura_release(running, aura), aura_release(built or '', aura=True)
-        if old is None or new is None or new >= old:
+        if not aura_is_older(built, running, running_aura=aura):
             return None
         return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
                 "(run 'sudo update-aura --allow-downgrade' once to allow it)")
@@ -876,11 +923,12 @@ class Update:
             return
         try:
             paths = self.trial_paths()
+            _, candidate, receipt, marker, relative = paths
+            current = self.marker(marker)
         except Refused as error:
             print(f'update-aura: not checking the armed trial: {error}', file=sys.stderr)
             return
-        _, candidate, receipt, marker, relative = paths
-        if self.marker(marker) != ('armed', relative):
+        if current != ('armed', relative):
             return
         armed = self.armed_trial(candidate, receipt, relative)
         if armed is None:
@@ -957,12 +1005,10 @@ class Update:
         self.flush_esp()
         print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; live image kept')
 
-    def sanity(self):
-        source = subprocess.check_output(['findmnt', '-nro', 'SOURCE', '--target', '/'], text=True).strip()
-        devices = subprocess.check_output(['lsblk', '-snro', 'KNAME', source.split('[')[0]], text=True).split()
-        if not any(re.fullmatch(r'nvme\d+n\d+(?:p\d+)?', name) for name in devices):
-            raise Refused('root is not mounted on NVMe')
+    def deferred_dt_devices(self):
+        """DT-described devices on the kernel's deferred-probe pending list, with their reasons."""
         deferred = self.path('/sys/kernel/debug/devices_deferred')
+        pending = {}
         # Absence of debugfs cannot prove that DT-described devices probed.
         for line in deferred.read_text().splitlines():
             if not line.strip():
@@ -971,7 +1017,86 @@ class Update:
             if '/' in name or name in ('.', '..'):
                 raise Refused('unrecognized deferred device name')
             if any(self.path('/sys/bus').glob(f'*/devices/{name}/of_node')):
-                raise Refused(f'DT device still deferred: {name}')
+                pending[name] = line.partition('\t')[2].strip()
+        return pending
+
+    def uevents(self):
+        """Yield None once subscribed to kernel uevents, then (action, device name) per uevent,
+        ('overflow', None) when the kernel dropped some, or ('quiet', None) after
+        PROBE_QUIET_SECONDS without one."""
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, NETLINK_KOBJECT_UEVENT) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            sock.bind((0, 1))
+            sock.settimeout(PROBE_QUIET_SECONDS)
+            yield None
+            while True:
+                try:
+                    data = sock.recv(1 << 16)
+                except TimeoutError:
+                    yield 'quiet', None
+                    continue
+                except OSError as error:
+                    if error.errno != errno.ENOBUFS:
+                        raise
+                    yield 'overflow', None
+                    continue
+                action, _, devpath = data.split(b'\0', 1)[0].decode('ascii', 'replace').partition('@')
+                yield action, devpath.rpartition('/')[2]
+
+    def probe_settled(self, name):
+        """Whether a device has a bound driver or is gone."""
+        devices = list(self.path('/sys/bus').glob(f'*/devices/{name}'))
+        return not devices or any((device / 'driver').exists() for device in devices)
+
+    def wait_probe(self):
+        """On a trial boot, return once no DT-described device is in deferred probe.
+
+        A deferred device can be waiting on something that settles after
+        multi-user.target: apple-mcc waits for the DCP to retire the boot
+        framebuffer, a hot-enumerated PCIe function for its supplier. It leaves
+        the pending list only by binding or by going away, so wait for those
+        uevents rather than judge one sample. Each bind also moves every pending
+        device off the list while the kernel probes it again, and one that defers
+        again goes back on it without a uevent; the kernel shows no sign of a
+        retry still running, so a quiet list proves nothing. A device seen
+        pending is therefore waited for until it binds or goes away, looking again
+        after PROBE_QUIET_SECONDS without a uevent. A device that never binds (one
+        whose probe ended in an error, too) keeps this waiting, and
+        aurora-stage2-guard.timer returns the trial as for any boot that does not
+        commit. Run outside the updater's lock, so the guard can take it.
+        """
+        if not self.chosen('aurora,trial'):
+            return
+        events = self.uevents()
+        try:
+            next(events)  # Subscribed before the first look: no bind is missed.
+            seen = {}
+            shown = None
+            while True:
+                pending = self.deferred_dt_devices()
+                seen.update(pending)
+                waiting = {name: reason for name, reason in seen.items()
+                           if name in pending or not self.probe_settled(name)}
+                if not waiting:
+                    return
+                if waiting != shown:
+                    print('aurora-stage2-commit: waiting for deferred DT devices to bind: '
+                          + '; '.join(f'{name} ({reason or "no reason given"})'
+                                      for name, reason in sorted(waiting.items())), flush=True)
+                    shown = waiting
+                for action, name in events:
+                    if action in ('quiet', 'overflow') or (action in ('bind', 'remove') and name in waiting):
+                        break
+        finally:
+            events.close()
+
+    def sanity(self):
+        source = subprocess.check_output(['findmnt', '-nro', 'SOURCE', '--target', '/'], text=True).strip()
+        devices = subprocess.check_output(['lsblk', '-snro', 'KNAME', source.split('[')[0]], text=True).split()
+        if not any(re.fullmatch(r'nvme\d+n\d+(?:p\d+)?', name) for name in devices):
+            raise Refused('root is not mounted on NVMe')
+        if pending := self.deferred_dt_devices():
+            raise Refused(f'DT device still deferred: {min(pending)}')
         tree = self.path('/proc/device-tree')
         devices = list(self.path('/sys/bus/platform/devices').glob('*/of_node'))
         for compatible in tree.rglob('compatible'):
@@ -987,17 +1112,43 @@ class Update:
             if not bound or not all((p.parent / 'driver').is_dir() for p in bound):
                 raise Refused(f'DCP is not bound: {node.relative_to(tree)}')
 
+    def has_pending_attempt(self, candidate, relative):
+        """True if candidate matches a pending updater-recorded Stage 2 trial attempt."""
+        if candidate.is_symlink() or not candidate.is_file():
+            return False
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        _, recorded = self.attempt(digest)
+        return (isinstance(recorded, dict)
+                and recorded.get('path') == relative
+                and recorded.get('sha256') == digest
+                and recorded.get('result') is None)
+
     def guard(self):
         # Keep the one-shot fallback even if Linux feeds the hardware watchdog
         # but never reaches the commit service or fails its DT checks.
-        _, _, _, marker, relative = self.trial_paths()
-        if self.chosen('aurora,trial') == relative and self.marker(marker) == ('spent', relative):
-            print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
-            subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
+        _, candidate, receipt, marker, relative = self.trial_paths()
+        try:
+            current = self.marker(marker)
+        except Refused:
+            return
+        if self.chosen('aurora,trial') != relative or current != ('spent', relative):
+            return
+        if not receipt.exists() and not self.has_pending_attempt(candidate, relative):
+            return
+        print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
+        subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
     def commit(self):
         target, candidate, receipt, marker, relative = self.trial_paths()
-        current = self.marker(marker)
+        try:
+            current = self.marker(marker)
+        except Refused:
+            # Stage 1 accepts markers with trailing lines or comments that this
+            # updater never writes. Leave a hand-written or foreign marker alone
+            # instead of failing aurora-stage2-commit on every boot.
+            print('aurora-stage2-commit: unrecognized aura-try marker; '
+                  'that trial is not managed here, leaving it untouched')
+            return
         trial = self.chosen('aurora,trial')
         if not current:
             return
@@ -1011,6 +1162,14 @@ class Update:
             print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, candidate left for inspection')
             return
         if current != ('spent', relative) or trial != relative:
+            return
+        if not receipt.exists():
+            if self.has_pending_attempt(candidate, relative):
+                raise Refused(f'trial {relative} is missing its updater receipt')
+            # A trial armed by hand naming the updater's own .next path has no
+            # updater receipt or pending attempt and cannot be committed here.
+            print(f'aurora-stage2-commit: trial {relative} has no updater receipt; '
+                  'that trial is not managed here, leaving it untouched')
             return
         details = json.loads(receipt.read_text())
         self.validate_version(details['kernel'])
@@ -1260,6 +1419,7 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
+    parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--cleanup-remove', action='store_true')
     # Exit 0 when the removal was left to the running package transaction.
     parser.add_argument('--defer-remove', action='store_true')
@@ -1272,6 +1432,8 @@ def main():
         update = Update(allow_downgrade=args.allow_downgrade)
         if args.guard:
             update.guard()
+        elif args.wait_probe:
+            update.wait_probe()
         elif args.commit:
             update.commit()
         elif args.cleanup_remove:
