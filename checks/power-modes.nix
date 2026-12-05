@@ -23,8 +23,10 @@ in assert lib.assertMsg (lib.all (c: c.aurora.powerBudget.enable == c.services.p
      "aurora-power-modes must be on in the desktop profiles, wanted by multi-user.target as its preset intends";
    assert lib.assertMsg (s.unitConfig.ConditionPathExists == "/sys/firmware/devicetree/base/cpus")
      "aurora-power-modes must run on device tree boots only";
-   assert lib.assertMsg (s.after == [ "tuned-ppd.service" "power-profiles-daemon.service" ])
-     "aurora-power-modes must start after the profile daemon";
+   assert lib.assertMsg (s.after == [ "multi-user.target" "tuned-ppd.service" "power-profiles-daemon.service" ])
+     "aurora-power-modes must start after multi-user.target and the profile daemon";
+   assert lib.assertMsg (budget.after == [ "multi-user.target" "tuned-ppd.service" "power-profiles-daemon.service" ])
+     "aurora-power-budget must start after multi-user.target and the profile daemon";
    assert lib.assertMsg (lib.elem "aurora-power-modes.service" kde.systemd.services.aurora-power-defaults.before)
      "the power defaults must be in place before aurora-power-modes records its boot baseline";
    assert lib.assertMsg (lib.hasSuffix "/libexec/aurora/aurora-power-modes" s.serviceConfig.ExecStart
@@ -57,7 +59,7 @@ in assert lib.assertMsg (lib.all (c: c.aurora.powerBudget.enable == c.services.p
    pkgs.runCommand "aurora-power-modes-check" { } ''
      unit=${(unitOf kde).unit}/aurora-power-modes.service
      grep -qx 'ConditionPathExists=/sys/firmware/devicetree/base/cpus' $unit
-     grep -qx 'After=tuned-ppd.service power-profiles-daemon.service' $unit
+     grep -qx 'After=multi-user.target tuned-ppd.service power-profiles-daemon.service' $unit
      grep -qx 'ExecStart=${package}/libexec/aurora/aurora-power-modes' $unit
      grep -qx 'RuntimeDirectoryPreserve=restart' $unit
      test -x ${package}/libexec/aurora/aurora-power-modes
