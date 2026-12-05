@@ -34,6 +34,11 @@ let
   # Stage 2 goes through its stage2 hook before it is compared or written.
   signer = config.system.build.auroraStage2Signer or null;
   signerEnv = lib.optionalString (signer != null) "AURORA_STAGE2_SIGNER=${signer} ";
+  # aurora.stage2.bootFile reaches every entry point as a command-line
+  # argument, never through the environment, so an inherited variable cannot
+  # move an install, check, commit or guard to another file.
+  bootFileArg = lib.optionalString (cfg.bootFile != null)
+    "--boot-file ${lib.escapeShellArg cfg.bootFile} ";
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
   # The combined Stage 2, built as the Apple Silicon module builds
   # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
@@ -94,7 +99,7 @@ let
       AURORA_MONITOR_FREE_MARKER=${aura}/share/aura/monitor-free
       AURORA_CONFIGURATION_LIMIT=${configurationLimit}
       export ESP_ROOT ESP_DEVICE ESP_FSTYPE TARGET AURORA_MONITOR_FREE_MARKER AURORA_CONFIGURATION_LIMIT
-      exec aurora-stage2 "$mode"
+      exec aurora-stage2 ${bootFileArg}"$mode"
     '';
   };
   update = pkgs.writeShellApplication {
@@ -118,6 +123,21 @@ in {
     apply = files: builtins.removeAttrs files [ "m1n1/boot.bin" ];
   };
   options.aurora.stage2 = {
+    bootFile = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "boot.bin" "boot-ctxr.bin" ]);
+      default = null;
+      example = "boot.bin";
+      description = ''
+        ESP Stage 2 filename configured in the enrolled Stage 1, relative to
+        m1n1/. Null uses the packaged layout. Existing Mach-O installations
+        may still load boot.bin and must select it explicitly. This changes
+        the update and trial target, not the board-specific image or Stage 1.
+        It is a checked destination: the file must exist, "boot-ctxr.bin"
+        needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+        previous image stays live until the trial commits), and the boot must
+        show that Stage 1 loaded this file; otherwise nothing is written.
+      '';
+    };
     enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -177,7 +197,7 @@ in {
     # install-grub.sh passes the configuration it makes the default as $1.
     boot.loader.grub.extraInstallCommands = lib.mkIf cfg.enable ''
       ${signerEnv}AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
-        ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
+        ${installStage2}/bin/aurora-install-stage2 ${bootFileArg}${stage2} ${lib.escapeShellArg esp} "''${1:-}"
     '';
     # Refuse device trees a listed configuration cannot boot before GRUB's menu
     # changes; the install step checks again.
@@ -185,7 +205,7 @@ in {
       case "$2" in
         switch|boot)
           ${signerEnv}AURORA_STAGE2_DIR=${stage2} ESP_ROOT=${lib.escapeShellArg esp} AURORA_TOPLEVEL="$1" \
-            AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 check
+            AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 ${bootFileArg}check
           ;;
       esac
     '';
