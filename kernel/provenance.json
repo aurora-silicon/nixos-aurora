@@ -4,9 +4,9 @@
   "shared_fragment_source": "arch/arm64/configs/asahi.config at kernel_commit",
   "config_upstream": {
     "repository": "https://github.com/aurora-silicon/alarm-aurora",
-    "commit": "d162c09e237e1b33ee067e811853b1a29277b67b",
+    "commit": "c94be19eadc375d8a55a5d42516caa4cbc04c2c8",
     "config_path": "packages/linux-aurora/config",
-    "config_sha256": "fa4fa1f5ce7a4b9b73215f7f3511a51668dd15ce2341f3a968d327618c201464",
+    "config_sha256": "77cd60fa1adc9e8763813c275ed26f7e4907ef03108af3066d67ec7a590a7bbc",
     "kernel_commit": "f5f6446c02653b0458d25d8f89b6d3977944c492"
   }
 }
