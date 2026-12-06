@@ -82,7 +82,9 @@ def check(root):
         if (root.text(f'{data[key]}/{file}') or '').strip() != commit:
             raise ValueError(f'{key}/{file}: missing or stale image payload')
     for arch in ('lib64', 'lib'):
-        if not root.path(f'{data["fexMesa"]}/usr/{arch}/libvulkan_asahi.so').is_file():
+        # Either Mesa name: libvulkan_aurora.so, or libvulkan_asahi.so before the rename.
+        if not any(root.path(f'{data["fexMesa"]}/usr/{arch}/libvulkan_{name}.so').is_file()
+                   for name in ('aurora', 'asahi')):
             raise ValueError(f'FEX Mesa {arch} is missing')
     if not root.path(f'{data["alsaUtils"]}/bin/alsactl').is_file():
         raise ValueError('the patched ALSA utilities are missing')

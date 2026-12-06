@@ -15,6 +15,8 @@ def load(name, path):
 manager = load('gl_manager', ROOT / 'flatpak-gl/manage.py')
 repository = manager.repository
 COMMIT = '1' * 40
+OLD_ICD = 'asahi_icd.aarch64.json'
+NEW_ICD = 'aurora_icd.aarch64.json'
 
 
 class RepositoryTests(unittest.TestCase):
@@ -43,6 +45,19 @@ class RepositoryTests(unittest.TestCase):
         self.assertTrue(all('--no-deps' in args and '--no-related' in args
                             for args in calls if args[0] == 'install'))
 
+    def test_override_selects_the_icd_the_payload_ships(self):
+        for icd in (OLD_ICD, NEW_ICD):
+            calls = []
+            def flatpak(*args):
+                calls.append(args)
+                return ''
+            with self.subTest(icd=icd):
+                with patch.object(manager.repository, 'validate', return_value=icd), \
+                        patch.object(manager, 'flatpak', side_effect=flatpak):
+                    manager.enable(self.root, COMMIT)
+                self.assertIn(f'--env=VK_DRIVER_FILES={manager.GL}/vulkan/icd.d/{icd}:'
+                              f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json', calls[-1])
+
     def test_a_host_without_remotes_adds_ours(self):
         # A fresh install has no remotes; flatpak then prints one empty line.
         for listing, action in (('\n', 'remote-add'), ('aurora-gl\tfile:///old\n\n', 'remote-modify')):
@@ -69,7 +84,7 @@ class CleanupTests(unittest.TestCase):
     def test_an_administrators_managed_override_symlink_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'managed'
-            target.write_text('[Environment]\n' + '\n'.join(f'{key}={value}' for key, value in manager.ENV.items()) + '\n')
+            target.write_text('[Environment]\n' + '\n'.join(f'{key}={value}' for key, value in manager.environment(OLD_ICD).items()) + '\n')
             path = Path(directory) / 'global'
             path.symlink_to(target)
             manager.remove_owned_overrides(path)
@@ -80,7 +95,7 @@ class CleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'global'
             path.write_text('[Context]\nshared=network;\n[Environment]\n'
-                            + '\n'.join(f'{key}={value}' for key, value in manager.ENV.items()
+                            + '\n'.join(f'{key}={value}' for key, value in manager.environment(OLD_ICD).items()
                                         if key != 'VK_DRIVER_FILES')
                             + '\nVK_DRIVER_FILES=/admin/driver.json\nOTHER=value\n')
             manager.remove_owned_overrides(path)
@@ -89,10 +104,19 @@ class CleanupTests(unittest.TestCase):
             manager.remove_owned_overrides(path)
             self.assertTrue(path.exists())
 
+    def test_overrides_from_either_mesa_naming_are_removed(self):
+        for icd in (OLD_ICD, NEW_ICD):
+            with self.subTest(icd=icd), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'global'
+                path.write_text('[Environment]\n' + '\n'.join(
+                    f'{key}={value}' for key, value in manager.environment(icd).items()) + '\nOTHER=value\n')
+                manager.remove_owned_overrides(path)
+                self.assertEqual(path.read_text(), '[Environment]\nOTHER=value\n')
+
     def test_an_empty_override_is_removed_and_cleanup_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'global'
-            path.write_text('[Environment]\n' + '\n'.join(f'{key}={value}' for key, value in manager.ENV.items()) + '\n')
+            path.write_text('[Environment]\n' + '\n'.join(f'{key}={value}' for key, value in manager.environment(OLD_ICD).items()) + '\n')
             manager.remove_owned_overrides(path)
             self.assertFalse(path.exists())
             manager.remove_owned_overrides(path)
