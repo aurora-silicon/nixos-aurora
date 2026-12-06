@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Mon, 7 Dec 2026 00:26:25 +1100
+Subject: [PATCH] backends/udev: Don't treat PCI GPUs behind a platform bridge
+ as integrated
+
+meta_is_udev_device_platform_device() returns TRUE for any DRM device that
+has a "platform" ancestor. On SoCs the PCIe host bridge is itself a
+platform device, so a PCI GPU attached there (for example an eGPU on an
+Apple Silicon Mac's Thunderbolt port, behind the platform PCIe and
+USB4 controllers) is flagged META_KMS_DEVICE_FLAG_PLATFORM_DEVICE too.
+
+choose_primary_gpu_unchecked() then takes the first "platform" device as
+the integrated GPU. With a nouveau eGPU plugged into a Mac mini, the
+eGPU becomes the primary GPU ("Integrated GPU /dev/dri/card2 selected as
+primary") and the whole desktop, including the outputs of the SoC's own
+display controller, is rendered on it and copied across.
+
+A device on a PCI bus is never part of the SoC's platform display
+pipeline, so check for a PCI parent first.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/backends/meta-udev.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/backends/meta-udev.c b/src/backends/meta-udev.c
+index f108d54..ef0bb0c 100644
+--- a/src/backends/meta-udev.c
++++ b/src/backends/meta-udev.c
+@@ -59,8 +59,20 @@ G_DEFINE_TYPE (MetaUdev, meta_udev, G_TYPE_OBJECT)
+ gboolean
+ meta_is_udev_device_platform_device (GUdevDevice *device)
+ {
++  g_autoptr (GUdevDevice) pci_device = NULL;
+   g_autoptr (GUdevDevice) platform_device = NULL;
+ 
++  /*
++   * On SoCs the PCIe host bridge (and a Thunderbolt/USB4 controller behind
++   * it) is itself a platform device, so every PCI GPU, including a
++   * hot-plugged eGPU, has a platform ancestor. Such a GPU is not integrated
++   * into the SoC; only treat a DRM device as a platform device when it does
++   * not sit on a PCI bus.
++   */
++  pci_device = g_udev_device_get_parent_with_subsystem (device, "pci", NULL);
++  if (pci_device)
++    return FALSE;
++
+   platform_device = g_udev_device_get_parent_with_subsystem (device,
+                                                              "platform",
+                                                              NULL);
+-- 
+2.54.0
+
