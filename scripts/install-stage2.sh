@@ -28,7 +28,11 @@ source_dir=${1:-}
 esp=${2:-}
 toplevel=${3:-}
 # Where the booted Stage 2 records the partition UUID of its ESP.
-device_tree_esp=${AURORA_DEVICE_TREE_ESP:-/proc/device-tree/chosen/asahi,efi-system-partition}
+device_tree_esp=${AURORA_DEVICE_TREE_ESP:-/proc/device-tree/chosen/aurora,efi-system-partition}
+# LEGACY-ASAHI(2027-02-28): aura before the rename writes only the asahi, name.
+if [[ -z ${AURORA_DEVICE_TREE_ESP:-} && ! -r $device_tree_esp ]]; then
+  device_tree_esp=/proc/device-tree/chosen/asahi,efi-system-partition
+fi
 device_tree_compatible=${AURORA_DEVICE_TREE_COMPATIBLE:-/proc/device-tree/compatible}
 
 refuse() {

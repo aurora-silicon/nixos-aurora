@@ -302,7 +302,9 @@ def find_comb_calibrations(data):
 # ESP, never through /dev/disk/by-partlabel, which names whichever disk
 # udev saw last: a disk plugged in later can carry a partition of that name.
 ISC_NAME = 'iBootSystemContainer'
-DT_ESP = 'chosen/asahi,efi-system-partition'
+DT_ESP = 'chosen/aurora,efi-system-partition'
+# LEGACY-ASAHI(2027-02-28): aura before the rename writes only the asahi, name.
+DT_ESP_LEGACY = 'chosen/asahi,efi-system-partition'
 ESP_MOUNTS = ('/boot/efi', '/boot')
 # Transports of disks that can be plugged in (FireWire disks show as sbp); lsblk's RM and HOTPLUG cover
 # removable media and devices behind a hot-plug port (Thunderbolt).
@@ -346,12 +348,15 @@ def block_devices(run):
 def esp_partition(devices, run, dt):
     """The system ESP: the partition whose PARTUUID the boot loader put in
     the device tree, else the vfat file system mounted at /boot/efi or /boot."""
-    try:
-        raw = (dt / DT_ESP).read_bytes()
-    except FileNotFoundError:
-        raw = None
-    except OSError as e:
-        raise Refused(f'the device tree ESP property could not be read ({e})') from None
+    raw = None
+    for prop in (DT_ESP, DT_ESP_LEGACY):
+        try:
+            raw = (dt / prop).read_bytes()
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise Refused(f'the device tree ESP property could not be read ({e})') from None
+        break
     if raw is not None:
         try:
             uuid = raw.split(b'\0')[0].decode().strip().lower()
