@@ -70,6 +70,45 @@ class RepositoryTests(unittest.TestCase):
                     manager.enable(self.root, COMMIT)
                 self.assertEqual([args[0] for args in calls][:2], ['remotes', action])
 
+    def test_partial_upgrade_failure_sets_mixed_override_and_reraises(self):
+        import subprocess
+        for branch, icd in (('25.08', NEW_ICD), ('26.08', OLD_ICD)):
+            icd_dir = self.root / 'deploy' / branch / 'files/vulkan/icd.d'
+            icd_dir.mkdir(parents=True)
+            (icd_dir / icd).write_text('{}')
+        calls = []
+        def flatpak(*args):
+            calls.append(args)
+            if args[0] == 'install' and args[-1].endswith('/26.08'):
+                raise subprocess.CalledProcessError(1, ['flatpak', *args])
+            if args[0] == 'list':
+                return f'{repository.ID}/aarch64/25.08\n{repository.ID}/aarch64/26.08\n'
+            if args[0] == 'info':
+                branch = args[-1].rsplit('/', 1)[1]
+                return str(self.root / 'deploy' / branch) + '\n'
+            return ''
+        with patch.object(manager.repository, 'validate', return_value=NEW_ICD), \
+                patch.object(manager, 'flatpak', side_effect=flatpak):
+            with self.assertRaises(subprocess.CalledProcessError):
+                manager.enable(self.root, COMMIT)
+        overrides = [args for args in calls if args[0] == 'override']
+        self.assertEqual(len(overrides), 1)
+        self.assertIn(f'--env=VK_DRIVER_FILES={manager.VK_MIXED}', overrides[0])
+
+    def test_failed_install_with_zero_installed_branches_writes_no_override(self):
+        import subprocess
+        calls = []
+        def flatpak(*args):
+            calls.append(args)
+            if args[0] == 'install':
+                raise subprocess.CalledProcessError(1, ['flatpak', *args])
+            return ''
+        with patch.object(manager.repository, 'validate', return_value=NEW_ICD), \
+                patch.object(manager, 'flatpak', side_effect=flatpak):
+            with self.assertRaises(subprocess.CalledProcessError):
+                manager.enable(self.root, COMMIT)
+        self.assertFalse(any(args[0] == 'override' for args in calls))
+
 
 class CleanupTests(unittest.TestCase):
     def test_an_administrators_replacement_remote_keeps_its_runtimes(self):
@@ -105,11 +144,11 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(path.exists())
 
     def test_overrides_from_either_mesa_naming_are_removed(self):
-        for icd in (OLD_ICD, NEW_ICD):
-            with self.subTest(icd=icd), tempfile.TemporaryDirectory() as directory:
+        for env in (manager.environment(OLD_ICD), manager.environment(NEW_ICD), manager.environment_for_vk(manager.VK_MIXED)):
+            with self.subTest(vk=env['VK_DRIVER_FILES']), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'global'
                 path.write_text('[Environment]\n' + '\n'.join(
-                    f'{key}={value}' for key, value in manager.environment(icd).items()) + '\nOTHER=value\n')
+                    f'{key}={value}' for key, value in env.items()) + '\nOTHER=value\n')
                 manager.remove_owned_overrides(path)
                 self.assertEqual(path.read_text(), '[Environment]\nOTHER=value\n')
 

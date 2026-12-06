@@ -15,17 +15,30 @@ REMOTE = 'aurora-gl'
 GL = '/usr/lib/aarch64-linux-gnu/GL'
 
 
-def environment(icd):
-    """Overrides selecting the Vulkan ICD manifest the installed payload ships."""
+# If a partial upgrade leaves one installed branch on aurora_icd and another on
+# asahi_icd, select both from GL.aurora's own subdirectory so each sandbox loads
+# only the manifest its installed extension carries, never GL.default's copy.
+VK_MIXED = (f'{GL}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
+            f'{GL}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:'
+            f'{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
+
+
+def environment_for_vk(vk_driver_files):
     return {
-        'VK_DRIVER_FILES': f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
+        'VK_DRIVER_FILES': vk_driver_files,
         '__EGL_VENDOR_LIBRARY_FILENAMES': f'{GL}/glvnd/egl_vendor.d/50_mesa.json',
         'LIBGL_DRIVERS_PATH': f'{GL}/lib/dri',
     }
 
 
-# Overrides written by either Mesa naming are ours to remove.
-OWNED = {f'{key}={value}' for _, icd in repository.VULKAN_DRIVERS for key, value in environment(icd).items()}
+def environment(icd):
+    """Overrides selecting the Vulkan ICD manifest the installed payload ships."""
+    return environment_for_vk(f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
+
+
+# Overrides written by either Mesa naming (or a mixed partial upgrade) are ours to remove.
+OWNED = ({f'{key}={value}' for _, icd in repository.VULKAN_DRIVERS for key, value in environment(icd).items()}
+         | {f'VK_DRIVER_FILES={VK_MIXED}'})
 
 
 def flatpak(*args):
@@ -38,6 +51,30 @@ def remotes():
     return {name: url for name, _, url in rows}
 
 
+def installed_icds():
+    """Return the set of Aurora Vulkan ICD manifest names across installed GL.aurora branches."""
+    manifests = set()
+    try:
+        refs = flatpak('list', '--runtime', '--columns=ref').splitlines()
+    except subprocess.CalledProcessError:
+        return manifests
+    for ref in refs:
+        ref = ref.strip()
+        if not ref.startswith(repository.ID + '/aarch64/'):
+            continue
+        try:
+            location = flatpak('info', '--show-location', 'runtime/' + ref).strip()
+        except subprocess.CalledProcessError:
+            continue
+        if not location:
+            continue
+        icd_dir = Path(location) / 'files' / 'vulkan' / 'icd.d'
+        for _, manifest in repository.VULKAN_DRIVERS:
+            if (icd_dir / manifest).exists():
+                manifests.add(manifest)
+    return manifests
+
+
 def enable(repo, commit):
     # Validate every pinned runtime before making any host changes.
     icd = repository.validate(repo, commit)
@@ -47,11 +84,28 @@ def enable(repo, commit):
     else:
         flatpak('remote-add', '--no-gpg-verify', '--no-enumerate', '--no-use-for-deps',
                 '--title=Aurora Mesa (local)', REMOTE, url)
+    first_error = None
     for branch in repository.supported_branches():
         ref = f'runtime/{repository.ID}/aarch64/{branch}'
-        flatpak('install', '--noninteractive', '-y', '--no-deps', '--no-related', '--or-update', REMOTE, ref)
-        flatpak('pin', ref)
-    flatpak('override', *(f'--env={key}={value}' for key, value in environment(icd).items()))
+        try:
+            flatpak('install', '--noninteractive', '-y', '--no-deps', '--no-related', '--or-update', REMOTE, ref)
+            flatpak('pin', ref)
+        except subprocess.CalledProcessError as exc:
+            if first_error is None:
+                first_error = exc
+    if first_error is None:
+        env = environment(icd)
+    else:
+        found = installed_icds()
+        if len(found) == 1:
+            env = environment(next(iter(found)))
+        elif len(found) > 1:
+            env = environment_for_vk(VK_MIXED)
+        else:
+            raise first_error
+    flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
+    if first_error is not None:
+        raise first_error
 
 
 def remove_owned_overrides(path):
