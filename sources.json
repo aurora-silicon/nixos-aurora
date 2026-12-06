@@ -21,12 +21,12 @@
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
-    "commit": "b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
-    "version": "1.0.0b19",
-    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
-    "archive_root": "aura-b226aae125ac8ada2a227a786d1c57aeb9ac99f4",
-    "sha256": "8d72ae02d2a131743d454d4c060b10c831cd7ed1281d6f75f18825f3dae05a0b",
-    "nix_hash": "sha256-jXKuAtKhMXQ9RU1MBgsQyDHNftEoHW918Ygl89rgWgs="
+    "commit": "faaeed17ca249a81b1a377b64afef770c19c7b6b",
+    "version": "1.0.0b20",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/faaeed17ca249a81b1a377b64afef770c19c7b6b",
+    "archive_root": "aura-faaeed17ca249a81b1a377b64afef770c19c7b6b",
+    "sha256": "296e7ddd4c378c50b2e65808dc37ee3a38313509699a87641a1a7f897dc7b077",
+    "nix_hash": "sha256-KW593Uw3jFCy5lgI3DfuOjgxNQlpmodkGhp/iX3HsHc="
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
