@@ -751,6 +751,11 @@ in {
       substituteInPlace $lx/speakerguardd-gate $lx/speakerguardd-provision \
         --replace-fail 'default="aurora-speaker-tuning"' "default=\"$out/bin/aurora-speaker-tuning\""
       substituteInPlace $lx/speakerguardd-gate --replace-fail '["amixer",' '["${final.alsa-utils}/bin/amixer",'
+      # PipeWire's context.exec starts `speakerguardd-session mic`, whose
+      # chain is a second pipewire process: name it by store path, since the
+      # user pipewire.service PATH need not hold a pipewire binary.
+      substituteInPlace $lx/speakerguardd-session \
+        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"'
       patchShebangs --host $lx
       # The fleet gate's data (qualified boards per protection unit), unchanged
       # from upstream. Every per-board value is derived from the Mac's device
