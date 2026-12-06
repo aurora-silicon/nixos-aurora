@@ -559,6 +559,21 @@ class EspPropertyTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(helper.Refused, 'empty or not text'):
                 helper.system_container(run, self.raw_tree(data))
 
+    def test_aurora_esp_preferred_and_degenerate_falls_back_to_asahi(self):
+        run = BootDisk(INTERNAL, PLUGGED)
+        root = self.tree(None)
+        chosen = root / 'chosen'
+        chosen.mkdir()
+        (chosen / 'aurora,efi-system-partition').write_bytes(ESP_UUID.upper().encode() + b'\0')
+        self.assertEqual(helper.system_container(run, root), Path('/dev/nvme0n1p1'))
+        (chosen / 'asahi,efi-system-partition').write_bytes(ESP_UUID.upper().encode() + b'\0')
+        for bad in (b'', b'\0', b'  \n\0', b'\0' + ESP_UUID.encode(), b'\xff\xfe\0', b'not-a-uuid\0'):
+            (chosen / 'aurora,efi-system-partition').write_bytes(bad)
+            self.assertEqual(helper.system_container(run, root), Path('/dev/nvme0n1p1'))
+        (chosen / 'aurora,efi-system-partition').unlink()
+        (chosen / 'aurora,efi-system-partition').mkdir()
+        self.assertEqual(helper.system_container(run, root), Path('/dev/nvme0n1p1'))
+
     def test_an_external_copy_of_the_esp_partuuid_is_not_counted(self):
         copy = disk('/dev/sda', part('/dev/sda1', 'iBootSystemContainer'),
                     part('/dev/sda2', 'EFI', ESP_UUID), tran='usb')

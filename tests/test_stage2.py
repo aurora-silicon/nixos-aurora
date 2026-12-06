@@ -258,6 +258,42 @@ class InstallStage2Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.target.read_bytes(), stage2())
         self.assertEqual((self.esp / 'm1n1/boot.bin.old').read_bytes(), b'installed stage 2')
+
+    def test_chosen_aurora_esp_preferred_and_degenerate_falls_back_to_asahi(self):
+        uuid_str = '5a1e0001-0000-4000-8000-00000000e5b0'
+        good = uuid_str.upper().encode() + b'\0'
+        for case, aurora_val, asahi_val in (
+            ('aurora only', good, None),
+            ('asahi only', None, good),
+            ('empty aurora', b'', good),
+            ('nul aurora', b'\0', good),
+            ('leading nul aurora', b'\0' + good, good),
+            ('whitespace aurora', b' \n\0', good),
+            ('malformed aurora', b'not-a-uuid\0', good),
+        ):
+            with self.subTest(case):
+                self.target.write_bytes(b'installed stage 2')
+                old = self.esp / 'm1n1/boot.bin.old'
+                if old.exists():
+                    old.unlink()
+                chosen = Path(self.temp.name) / f'chosen-{case.replace(" ", "_")}'
+                chosen.mkdir(exist_ok=True)
+                if aurora_val is not None:
+                    (chosen / 'aurora,efi-system-partition').write_bytes(aurora_val)
+                if asahi_val is not None:
+                    (chosen / 'asahi,efi-system-partition').write_bytes(asahi_val)
+                self.stub('mountpoint', 'exit 0\n')
+                self.stub('findmnt', 'case " $* " in *FSTYPE*) echo vfat;; *SOURCE*) echo /dev/fake1;; esac\n')
+                self.stub('lsblk', f'echo {uuid_str}\n')
+                env = dict(os.environ, PATH=f'{self.stubs}:{os.environ["PATH"]}',
+                           AURORA_DEVICE_TREE_CHOSEN=str(chosen),
+                           AURORA_DEVICE_TREE_COMPATIBLE=str(self.compatible),
+                           AURORA_SYSTEM_PROFILES=str(self.profiles), AURORA_STAGE2_LOCK=str(self.lock))
+                env.pop('AURORA_DEVICE_TREE_ESP', None)
+                result = subprocess.run(['bash', str(INSTALL), str(self.source), str(self.esp)],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.target.read_bytes(), stage2())
         self.assertFalse((self.esp / 'm1n1/boot.bin.new').exists())
 
     def test_unchanged_stage2_writes_nothing(self):

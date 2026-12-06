@@ -411,22 +411,33 @@ def block_devices(run):
 def esp_partition(devices, run, dt):
     """The system ESP: the partition whose PARTUUID the boot loader put in
     the device tree, else the vfat file system mounted at /boot/efi or /boot."""
-    raw = None
+    uuid = None
+    saw_present = False
+    last_os_err = None
+    last_invalid = None
     for prop in (DT_ESP, DT_ESP_LEGACY):
         try:
             raw = (dt / prop).read_bytes()
         except FileNotFoundError:
             continue
         except OSError as e:
-            raise Refused(f'the device tree ESP property could not be read ({e})') from None
-        break
-    if raw is not None:
+            saw_present = True
+            last_os_err = e
+            continue
+        saw_present = True
         try:
-            uuid = raw.split(b'\0')[0].decode().strip().lower()
+            cand = raw.split(b'\0', 1)[0].decode().strip().lower()
         except UnicodeDecodeError:
-            uuid = ''
-        if not uuid:
-            raise Refused('the device tree ESP property is empty or not text')
+            cand = ''
+        if not cand:
+            last_invalid = 'the device tree ESP property is empty or not text'
+            continue
+        if not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', cand):
+            last_invalid = f'the device tree ESP property is not a valid UUID ({cand})'
+            continue
+        uuid = cand
+        break
+    if uuid is not None:
         # A removable or external disk can carry a copy of the ESP's PARTUUID;
         # it is not counted, so it can neither be chosen nor hide the real one.
         found = [d for d in devices if d.get('type') == 'part'
@@ -437,6 +448,10 @@ def esp_partition(devices, run, dt):
         if len(matches) != 1:
             raise Refused(f'the system ESP (PARTUUID {uuid}) matches {len(matches)} partitions, not one')
         return matches[0]
+    if saw_present:
+        if last_invalid is not None:
+            raise Refused(last_invalid)
+        raise Refused(f'the device tree ESP property could not be read ({last_os_err})')
     for mount in ESP_MOUNTS:
         done = run(['findmnt', '-n', '-v', '-o', 'SOURCE,FSTYPE', '--mountpoint', mount],
                    capture_output=True, text=True)

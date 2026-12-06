@@ -102,6 +102,47 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertEqual(calls, ["cpio --quiet --extract --unconditional --no-absolute-filenames"])
             self.assertEqual((root / "destination/vendorfw/.vendorfw.manifest").read_bytes(), b"fixture")
 
+    def test_chosen_aurora_esp_preferred_and_degenerate_falls_back_to_asahi(self):
+        good = b"5A1E0001-0000-4000-8000-00000000E5B0\0"
+        for case, aurora_val, asahi_val in (
+            ("aurora only", good, None),
+            ("asahi only", None, good),
+            ("empty aurora", b"", good),
+            ("nul aurora", b"\0", good),
+            ("leading nul aurora", b"\0" + good, good),
+            ("whitespace aurora", b"  \n\0", good),
+            ("malformed aurora", b"not-a-uuid\0", good),
+        ):
+            with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "esp/vendorfw").mkdir(parents=True)
+                (root / "esp/vendorfw/firmware.cpio").write_bytes(b"fixture")
+                chosen = root / "chosen"
+                chosen.mkdir()
+                if aurora_val is not None:
+                    (chosen / "aurora,efi-system-partition").write_bytes(aurora_val)
+                if asahi_val is not None:
+                    (chosen / "asahi,efi-system-partition").write_bytes(asahi_val)
+                (root / "cmdline").write_text("root=fstab\n")
+                tools = root / "bin"
+                tools.mkdir()
+                for name, body in (("udevadm", "exit 0"), ("findmnt", f'echo "{root / "esp"}"'),
+                                   ("mount", "exit 32"),
+                                   ("cpio", 'mkdir -p vendorfw; cat > vendorfw/.vendorfw.manifest')):
+                    (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+                    (tools / name).chmod(0o755)
+                env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}',
+                           AURORA_DEVICE_TREE_CHOSEN=str(chosen),
+                           AURORA_KERNEL_CMDLINE=str(root / "cmdline"),
+                           AURORA_FIRMWARE_DESTINATION=str(root / "destination"),
+                           AURORA_PARTUUID_ROOT=str(root / "devices"),
+                           AURORA_ESP_MOUNT=str(root / "mount"))
+                env.pop("AURORA_EFI_PROPERTY", None)
+                result = subprocess.run(["bash", str(ROOT / "firmware/extract-vendor-firmware.sh")],
+                                        env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((root / "destination/vendorfw/.vendorfw.manifest").read_bytes(), b"fixture")
+
     def test_signed_boot_extracts_only_the_archive_it_binds(self):
         # A signed UKI's command line carries the archive's digest; the ESP is
         # outside the signature, so any other archive is refused before cpio
