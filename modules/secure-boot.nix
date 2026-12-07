@@ -296,6 +296,10 @@ in {
           assertion = !(lib.hasPrefix builtins.storeDir cfg.keyDir);
           message = "aurora.secureBoot.keyDir must not be in the Nix store, which every user can read.";
         }
+        {
+          assertion = !config.boot.loader.systemd-boot.enable;
+          message = "aurora.secureBoot currently requires GRUB (boot.loader.grub.enable = true); systemd-boot is not yet supported with aurora.secureBoot.";
+        }
       ];
       # After GRUB and the core image rebuild, so BOOTAA64.EFI is final.
       boot.loader.grub.extraInstallCommands = lib.mkAfter ''
