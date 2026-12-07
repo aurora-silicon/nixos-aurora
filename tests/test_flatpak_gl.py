@@ -46,7 +46,11 @@ class RepositoryTests(unittest.TestCase):
                             for args in calls if args[0] == 'install'))
 
     def test_override_selects_the_icd_the_payload_ships(self):
-        for icd in (OLD_ICD, NEW_ICD):
+        for icd, expected in (
+            (OLD_ICD, f'{manager.GL}/vulkan/icd.d/{OLD_ICD}:{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json'),
+            (NEW_ICD, f'{manager.GL}/vulkan/icd.d/{NEW_ICD}:{manager.GL}/vulkan/icd.d/{OLD_ICD}:'
+                      f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json'),
+        ):
             calls = []
             def flatpak(*args):
                 calls.append(args)
@@ -55,8 +59,7 @@ class RepositoryTests(unittest.TestCase):
                 with patch.object(manager.repository, 'validate', return_value=icd), \
                         patch.object(manager, 'flatpak', side_effect=flatpak):
                     manager.enable(self.root, COMMIT)
-                self.assertIn(f'--env=VK_DRIVER_FILES={manager.GL}/vulkan/icd.d/{icd}:'
-                              f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json', calls[-1])
+                self.assertIn(f'--env=VK_DRIVER_FILES={expected}', calls[-1])
 
     def test_a_host_without_remotes_adds_ours(self):
         # A fresh install has no remotes; flatpak then prints one empty line.
@@ -70,12 +73,71 @@ class RepositoryTests(unittest.TestCase):
                     manager.enable(self.root, COMMIT)
                 self.assertEqual([args[0] for args in calls][:2], ['remotes', action])
 
-    def test_partial_upgrade_failure_keeps_single_legacy_icd_and_reraises(self):
+    def write_branch(self, branch, kind):
+        import json
+        icd_dir = self.root / 'deploy' / branch / 'files/vulkan/icd.d'
+        icd_dir.mkdir(parents=True, exist_ok=True)
+        for p in icd_dir.glob('*.json'):
+            p.unlink()
+        if kind == 'aurora-masked':
+            (icd_dir / NEW_ICD).write_text(json.dumps(
+                {'file_format_version': '1.0.0', 'ICD': {'library_path': 'libvulkan_aurora.so'}}))
+            (icd_dir / OLD_ICD).write_text(json.dumps({'comment': 'Masked by GL.aurora'}))
+        elif kind == 'aurora-unmasked':
+            (icd_dir / NEW_ICD).write_text(json.dumps(
+                {'file_format_version': '1.0.0', 'ICD': {'library_path': 'libvulkan_aurora.so'}}))
+        elif kind == 'asahi':
+            (icd_dir / OLD_ICD).write_text(json.dumps(
+                {'file_format_version': '1.0.0', 'ICD': {'library_path': 'libvulkan_asahi.so'}}))
+
+    def test_partial_upgrade_both_orders_yield_one_hardware_icd_across_all_layouts(self):
+        import json
         import subprocess
-        for branch, icd in (('25.08', NEW_ICD), ('26.08', OLD_ICD)):
-            icd_dir = self.root / 'deploy' / branch / 'files/vulkan/icd.d'
-            icd_dir.mkdir(parents=True)
-            (icd_dir / icd).write_text('{}')
+        for failed_branch, updated_branch in (('26.08', '25.08'), ('25.08', '26.08')):
+            with self.subTest(failed=failed_branch, updated=updated_branch):
+                self.write_branch(updated_branch, 'aurora-masked')
+                self.write_branch(failed_branch, 'asahi')
+                calls = []
+                def flatpak(*args):
+                    calls.append(args)
+                    if args[0] == 'install' and args[-1].endswith('/' + failed_branch):
+                        raise subprocess.CalledProcessError(1, ['flatpak', *args])
+                    if args[0] == 'list':
+                        return f'{repository.ID}/aarch64/25.08\n{repository.ID}/aarch64/26.08\n'
+                    if args[0] == 'info':
+                        branch = args[-1].rsplit('/', 1)[1]
+                        return str(self.root / 'deploy' / branch) + '\n'
+                    return ''
+                with patch.object(manager.repository, 'validate', return_value=NEW_ICD), \
+                        patch.object(manager, 'flatpak', side_effect=flatpak):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        manager.enable(self.root, COMMIT)
+                overrides = [args for args in calls if args[0] == 'override']
+                self.assertEqual(len(overrides), 1)
+                expected_vk = manager.environment(NEW_ICD, masked=True)['VK_DRIVER_FILES']
+                self.assertIn(f'--env=VK_DRIVER_FILES={expected_vk}', overrides[0])
+                # Verify effective hardware ICDs in all three Flatpak merge layouts:
+                # priority-10 GL.aurora overrides matching filenames from GL.default.
+                gl_default = {OLD_ICD: {'file_format_version': '1.0.0', 'ICD': {'library_path': 'default_asahi.so'}}}
+                def load_branch(branch):
+                    d = self.root / 'deploy' / branch / 'files/vulkan/icd.d'
+                    return {p.name: json.loads(p.read_text()) for p in d.glob('*.json')}
+                def active_hw_icds(merged):
+                    selected = [Path(p).name for p in expected_vk.split(':') if not p.endswith('lvp_icd.aarch64.json')]
+                    return [name for name in selected if name in merged and 'ICD' in merged[name]]
+                # 1. Default GL.aurora + GL.default on upgraded branch -> 1 hw ICD (Borealis)
+                self.assertEqual(active_hw_icds({**gl_default, **load_branch(updated_branch)}), [NEW_ICD])
+                # 2. Explicit FLATPAK_GL_DRIVERS=aurora on upgraded branch -> 1 hw ICD (Borealis)
+                self.assertEqual(active_hw_icds(load_branch(updated_branch)), [NEW_ICD])
+                # 3. Un-updated branch (GL.aurora + GL.default) -> 1 hw ICD (old GL.aurora)
+                self.assertEqual(active_hw_icds({**gl_default, **load_branch(failed_branch)}), [OLD_ICD])
+                # 4. GL.default-only older runtime (e.g. 24.08) -> 1 hw ICD (GL.default)
+                self.assertEqual(active_hw_icds(gl_default), [OLD_ICD])
+
+    def test_partial_upgrade_unmasked_mixed_fails_closed(self):
+        import subprocess
+        self.write_branch('25.08', 'aurora-unmasked')
+        self.write_branch('26.08', 'asahi')
         calls = []
         def flatpak(*args):
             calls.append(args)
@@ -91,19 +153,11 @@ class RepositoryTests(unittest.TestCase):
                 patch.object(manager, 'flatpak', side_effect=flatpak):
             with self.assertRaises(subprocess.CalledProcessError):
                 manager.enable(self.root, COMMIT)
-        overrides = [args for args in calls if args[0] == 'override']
-        self.assertEqual(len(overrides), 1)
-        self.assertIn(
-            f'--env=VK_DRIVER_FILES={manager.GL}/vulkan/icd.d/{OLD_ICD}:'
-            f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json',
-            overrides[0],
-        )
+        self.assertFalse(any(args[0] == 'override' for args in calls))
 
     def test_partial_upgrade_location_query_failure_writes_no_override(self):
         import subprocess
-        icd_dir = self.root / 'deploy' / '25.08' / 'files/vulkan/icd.d'
-        icd_dir.mkdir(parents=True)
-        (icd_dir / NEW_ICD).write_text('{}')
+        self.write_branch('25.08', 'aurora-masked')
         calls = []
         def flatpak(*args):
             calls.append(args)
@@ -171,7 +225,9 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(path.exists())
 
     def test_overrides_from_either_mesa_naming_are_removed(self):
-        for env in (manager.environment(OLD_ICD), manager.environment(NEW_ICD)):
+        for env in (manager.environment(OLD_ICD),
+                    manager.environment(NEW_ICD, masked=True),
+                    manager.environment(NEW_ICD, masked=False)):
             with self.subTest(vk=env['VK_DRIVER_FILES']), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'global'
                 path.write_text('[Environment]\n' + '\n'.join(

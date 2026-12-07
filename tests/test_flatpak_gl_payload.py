@@ -37,7 +37,8 @@ class PayloadFixture:
     def rename_to_new(self, root=None):
         root = self.root if root is None else root
         (root / 'lib/libvulkan_asahi.so').rename(root / 'lib/libvulkan_aurora.so')
-        (root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        (root / 'vulkan/icd.d/asahi_icd.aarch64.json').write_text(
+            json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
         (root / 'vulkan/icd.d/aurora_icd.aarch64.json').write_text(json.dumps(
             {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
         (root / 'share/drirc.d/00-hk-defaults.conf').rename(root / 'share/drirc.d/00-borealis-defaults.conf')
@@ -64,7 +65,21 @@ class PayloadValidationTests(PayloadFixture, unittest.TestCase):
         shutil.copyfile(self.root / 'lib/libvulkan_asahi.so', self.root / 'lib/libvulkan_aurora.so')
         self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
             {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json', json.dumps({'comment': 'mask'}))
         self.assertEqual(validator.validate_payload(self.root, COMMIT), 'aurora_icd.aarch64.json')
+
+    def test_new_names_without_shadow_mask_are_rejected(self):
+        self.rename_to_new()
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'shadow GL.default'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_new_names_with_real_legacy_icd_are_rejected(self):
+        self.rename_to_new()
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        with self.assertRaisesRegex(ValueError, 'shadow GL.default'):
+            validator.validate_payload(self.root, COMMIT)
 
     def test_new_library_without_its_manifest_is_rejected(self):
         self.rename_to_new()

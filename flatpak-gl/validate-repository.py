@@ -15,9 +15,35 @@ import tempfile
 
 ID = 'org.freedesktop.Platform.GL.aurora'
 # Mesa renames its Vulkan driver; accept either build, preferring the new names.
-VULKAN_DRIVERS = (('libvulkan_aurora.so', 'aurora_icd.aarch64.json'),
-                  ('libvulkan_asahi.so', 'asahi_icd.aarch64.json'))
+AURORA_ICD = 'aurora_icd.aarch64.json'
+LEGACY_ICD = 'asahi_icd.aarch64.json'
+VULKAN_DRIVERS = (('libvulkan_aurora.so', AURORA_ICD),
+                  ('libvulkan_asahi.so', LEGACY_ICD))
 DRIRC_DEFAULTS = ('00-borealis-defaults.conf', '00-hk-defaults.conf')
+
+
+def parse_json_dict(path):
+    """Return a parsed JSON object from a regular file, or None."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def is_real_icd_manifest(path):
+    """True when path is a Vulkan ICD manifest defining an ICD object."""
+    data = parse_json_dict(path)
+    return bool(data and isinstance(data.get('ICD'), dict))
+
+
+def is_shadow_mask_manifest(path):
+    """True when path masks GL.default's legacy ICD without defining an ICD."""
+    data = parse_json_dict(path)
+    return data is not None and 'ICD' not in data and 'file_format_version' not in data
 
 
 def vulkan_driver(root):
@@ -64,6 +90,10 @@ def validate_payload(root, commit):
             raise ValueError(f'{name}: library_path is absent from the payload')
         if path.resolve() != (root / 'lib' / expected_library).resolve(strict=True):
             raise ValueError(f'{name}: library_path selects the wrong driver')
+    if vulkan_manifest == AURORA_ICD:
+        mask = root / 'vulkan/icd.d' / LEGACY_ICD
+        if mask.is_symlink() or not is_shadow_mask_manifest(mask):
+            raise ValueError(f'vulkan/icd.d/{LEGACY_ICD}: must shadow GL.default without defining an ICD')
     drirc = next((root / 'share/drirc.d' / name for name in DRIRC_DEFAULTS
                   if (root / 'share/drirc.d' / name).is_file()), root / 'share/drirc.d' / DRIRC_DEFAULTS[-1])
     defaults = drirc.read_text()

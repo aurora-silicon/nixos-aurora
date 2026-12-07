@@ -13,20 +13,44 @@ spec.loader.exec_module(repository)
 
 REMOTE = 'aurora-gl'
 GL = '/usr/lib/aarch64-linux-gnu/GL'
-LEGACY_ICD = 'asahi_icd.aarch64.json'
+AURORA_ICD = repository.AURORA_ICD
+LEGACY_ICD = repository.LEGACY_ICD
 
 
-def environment(icd):
-    """Overrides selecting the Vulkan ICD manifest the installed payload ships."""
+def environment(icd, *, masked=True):
+    """Overrides selecting the Vulkan ICD manifest the installed payload ships.
+
+    When GL.aurora ships aurora_icd.aarch64.json it also shadows
+    asahi_icd.aarch64.json with a non-ICD JSON mask at higher priority than
+    GL.default. Listing aurora_icd before asahi_icd therefore yields:
+    - 1 hardware ICD (Borealis) on upgraded branches with GL.aurora + GL.default;
+    - 1 hardware ICD (Borealis) on upgraded branches under FLATPAK_GL_DRIVERS=aurora;
+    - 1 hardware ICD on un-updated GL.aurora branches during a partial upgrade;
+    - 1 hardware ICD (GL.default) on older GL.default-only runtimes (e.g. 24.08).
+    """
+    if icd == AURORA_ICD and masked:
+        vk = (f'{GL}/vulkan/icd.d/{AURORA_ICD}:'
+              f'{GL}/vulkan/icd.d/{LEGACY_ICD}:'
+              f'{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
+    else:
+        vk = f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json'
     return {
-        'VK_DRIVER_FILES': f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
+        'VK_DRIVER_FILES': vk,
         '__EGL_VENDOR_LIBRARY_FILENAMES': f'{GL}/glvnd/egl_vendor.d/50_mesa.json',
         'LIBGL_DRIVERS_PATH': f'{GL}/lib/dri',
     }
 
 
-# Overrides written by either Mesa naming are ours to remove.
-OWNED = {f'{key}={value}' for _, icd in repository.VULKAN_DRIVERS for key, value in environment(icd).items()}
+# Overrides written by any Aurora/Asahi naming variant are ours to remove.
+OWNED = {
+    f'{key}={value}'
+    for env in (
+        environment(LEGACY_ICD),
+        environment(AURORA_ICD, masked=True),
+        environment(AURORA_ICD, masked=False),
+    )
+    for key, value in env.items()
+}
 
 
 def flatpak(*args):
@@ -39,13 +63,29 @@ def remotes():
     return {name: url for name, _, url in rows}
 
 
+def classify_branch(icd_dir):
+    """Classify an installed GL.aurora branch's Vulkan manifest layout."""
+    aurora_path = icd_dir / AURORA_ICD
+    asahi_path = icd_dir / LEGACY_ICD
+    has_aurora = repository.is_real_icd_manifest(aurora_path)
+    has_asahi = repository.is_real_icd_manifest(asahi_path)
+    has_mask = repository.is_shadow_mask_manifest(asahi_path)
+    if has_aurora and has_mask:
+        return 'aurora-masked'
+    if has_aurora and not asahi_path.exists():
+        return 'aurora-unmasked'
+    if has_asahi and not aurora_path.exists():
+        return 'asahi'
+    return None
+
+
 def installed_icds():
-    """Return the set of Aurora Vulkan ICD manifest names across all installed GL.aurora branches.
+    """Return the set of branch classifications across all installed GL.aurora branches.
 
     Returns None if installed branches cannot be inspected or any installed branch
-    lacks a verified Aurora Vulkan ICD manifest.
+    lacks a valid Vulkan ICD layout.
     """
-    manifests = set()
+    states = set()
     try:
         refs = flatpak('list', '--runtime', '--columns=ref').splitlines()
     except subprocess.CalledProcessError:
@@ -60,13 +100,11 @@ def installed_icds():
             return None
         if not location:
             return None
-        icd_dir = Path(location) / 'files' / 'vulkan' / 'icd.d'
-        branch_manifests = [manifest for _, manifest in repository.VULKAN_DRIVERS
-                            if (icd_dir / manifest).exists()]
-        if not branch_manifests:
+        state = classify_branch(Path(location) / 'files' / 'vulkan' / 'icd.d')
+        if state is None:
             return None
-        manifests.update(branch_manifests)
-    return manifests
+        states.add(state)
+    return states
 
 
 def enable(repo, commit):
@@ -88,19 +126,19 @@ def enable(repo, commit):
             if first_error is None:
                 first_error = exc
     if first_error is None:
-        env = environment(icd)
+        env = environment(icd, masked=True)
     else:
         found = installed_icds()
         if not found:
             raise first_error
-        # Switch to aurora_icd only when every installed GL.aurora branch carries
-        # it; if installed branches are mixed during a partial update, keep the
-        # single legacy asahi_icd override so every sandbox loads exactly one
-        # hardware ICD (zero double enumeration, GL.default fallback preserved).
-        if len(found) == 1:
-            env = environment(next(iter(found)))
-        else:
+        if 'aurora-masked' in found and found <= {'aurora-masked', 'asahi'}:
+            env = environment(AURORA_ICD, masked=True)
+        elif found == {'asahi'}:
             env = environment(LEGACY_ICD)
+        elif found == {'aurora-unmasked'}:
+            env = environment(AURORA_ICD, masked=False)
+        else:
+            raise first_error
     flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
     if first_error is not None:
         raise first_error
