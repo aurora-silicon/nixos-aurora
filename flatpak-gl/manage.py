@@ -13,33 +13,20 @@ spec.loader.exec_module(repository)
 
 REMOTE = 'aurora-gl'
 GL = '/usr/lib/aarch64-linux-gnu/GL'
+LEGACY_ICD = 'asahi_icd.aarch64.json'
 
 
-# If a partial upgrade leaves one installed branch on aurora_icd and another on
-# asahi_icd, keep both names in the merged GL directory (aurora_icd first) so
-# both GL.aurora branches and any GL.default-only runtime keep hardware Vulkan
-# until the interrupted upgrade completes.
-VK_MIXED = (f'{GL}/vulkan/icd.d/aurora_icd.aarch64.json:'
-            f'{GL}/vulkan/icd.d/asahi_icd.aarch64.json:'
-            f'{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
-
-
-def environment_for_vk(vk_driver_files):
+def environment(icd):
+    """Overrides selecting the Vulkan ICD manifest the installed payload ships."""
     return {
-        'VK_DRIVER_FILES': vk_driver_files,
+        'VK_DRIVER_FILES': f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
         '__EGL_VENDOR_LIBRARY_FILENAMES': f'{GL}/glvnd/egl_vendor.d/50_mesa.json',
         'LIBGL_DRIVERS_PATH': f'{GL}/lib/dri',
     }
 
 
-def environment(icd):
-    """Overrides selecting the Vulkan ICD manifest the installed payload ships."""
-    return environment_for_vk(f'{GL}/vulkan/icd.d/{icd}:{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
-
-
-# Overrides written by either Mesa naming (or a mixed partial upgrade) are ours to remove.
-OWNED = ({f'{key}={value}' for _, icd in repository.VULKAN_DRIVERS for key, value in environment(icd).items()}
-         | {f'VK_DRIVER_FILES={VK_MIXED}'})
+# Overrides written by either Mesa naming are ours to remove.
+OWNED = {f'{key}={value}' for _, icd in repository.VULKAN_DRIVERS for key, value in environment(icd).items()}
 
 
 def flatpak(*args):
@@ -106,10 +93,14 @@ def enable(repo, commit):
         found = installed_icds()
         if not found:
             raise first_error
+        # Switch to aurora_icd only when every installed GL.aurora branch carries
+        # it; if installed branches are mixed during a partial update, keep the
+        # single legacy asahi_icd override so every sandbox loads exactly one
+        # hardware ICD (zero double enumeration, GL.default fallback preserved).
         if len(found) == 1:
             env = environment(next(iter(found)))
         else:
-            env = environment_for_vk(VK_MIXED)
+            env = environment(LEGACY_ICD)
     flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
     if first_error is not None:
         raise first_error

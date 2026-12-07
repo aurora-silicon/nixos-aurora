@@ -70,7 +70,7 @@ class RepositoryTests(unittest.TestCase):
                     manager.enable(self.root, COMMIT)
                 self.assertEqual([args[0] for args in calls][:2], ['remotes', action])
 
-    def test_partial_upgrade_failure_sets_mixed_override_and_reraises(self):
+    def test_partial_upgrade_failure_keeps_single_legacy_icd_and_reraises(self):
         import subprocess
         for branch, icd in (('25.08', NEW_ICD), ('26.08', OLD_ICD)):
             icd_dir = self.root / 'deploy' / branch / 'files/vulkan/icd.d'
@@ -93,11 +93,10 @@ class RepositoryTests(unittest.TestCase):
                 manager.enable(self.root, COMMIT)
         overrides = [args for args in calls if args[0] == 'override']
         self.assertEqual(len(overrides), 1)
-        self.assertIn(f'--env=VK_DRIVER_FILES={manager.VK_MIXED}', overrides[0])
-        self.assertEqual(
-            manager.VK_MIXED,
-            f'{manager.GL}/vulkan/icd.d/{NEW_ICD}:{manager.GL}/vulkan/icd.d/{OLD_ICD}:'
+        self.assertIn(
+            f'--env=VK_DRIVER_FILES={manager.GL}/vulkan/icd.d/{OLD_ICD}:'
             f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json',
+            overrides[0],
         )
 
     def test_partial_upgrade_location_query_failure_writes_no_override(self):
@@ -172,7 +171,7 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(path.exists())
 
     def test_overrides_from_either_mesa_naming_are_removed(self):
-        for env in (manager.environment(OLD_ICD), manager.environment(NEW_ICD), manager.environment_for_vk(manager.VK_MIXED)):
+        for env in (manager.environment(OLD_ICD), manager.environment(NEW_ICD)):
             with self.subTest(vk=env['VK_DRIVER_FILES']), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'global'
                 path.write_text('[Environment]\n' + '\n'.join(
