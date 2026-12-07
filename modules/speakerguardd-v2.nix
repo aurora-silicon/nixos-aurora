@@ -42,7 +42,7 @@ in {
       message = "aurora.speakerguardd.v2 needs speakerguardd-v2 RC8.2 or later (dual-interface kernel, speakerguardd#117/#131/#134); this package predates it.";
     } {
       assertion = pkgs.asahi-audio.noSpeakerGraphs or false;
-      message = "aurora.speakerguardd.v2 needs Aurora's asahi-audio (aurora-audio >= 4.1-18) with the legacy speaker graphs removed.";
+      message = "aurora.speakerguardd.v2 needs Aurora's aurora-audio (>= 4.1-18) with the legacy speaker graphs removed.";
     }];
     environment.systemPackages = [ cfg.package ];
     environment.pathsToLink = [ "/lib/lv2" ];

@@ -7,11 +7,10 @@ which exposes these names to libva:
 
 ```text
 /run/opengl-driver/lib/dri/v4l2_request_drv_video.so
-/run/opengl-driver/lib/dri/asahi_drv_video.so -> v4l2_request_drv_video.so
 /run/opengl-driver/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The relative aliases cover the older and current render-node driver names, so
+The relative alias matches Aurora's render-node driver name (`aurora`), so
 normal discovery selects the driver. The module sets no global
 `LIBVA_DRIVER_NAME`, browser preference, permission rule, or sandbox exception.
 It supersedes the older opt-in package supplied by the Apple-silicon module
