@@ -593,7 +593,7 @@ in {
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
       done
-      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j714; do
+      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
         test -s "$out/share/asahi-audio/$board/mic.json"
       done
     '';
