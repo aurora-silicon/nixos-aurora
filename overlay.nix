@@ -737,7 +737,13 @@ in {
     # the gate's, which also runs as the older daemons' ExecCondition.
     buildInputs = [ final.python3 ];
     nativeCheckInputs = [ final.python3 ];
+    # test_provision.py runs speakerguardd-provision directly (speakerguardd#341):
+    # its #!/usr/bin/python3 does not exist in the build sandbox, so the
+    # scripts point at this interpreter (the one postInstall patches in) first.
     postCheck = ''
+      sed -i '1s@^#!/usr/bin/python3@#!${final.python3}/bin/python3@' \
+        packaging/session/speakerguardd-provision packaging/session/speakerguardd-gate \
+        packaging/session/speakerguardd-selfcheck packaging/session/speakerguardd-session
       python3 -I packaging/session/test_provision.py
       python3 -I packaging/session/test_wiring.py
       python3 -I packaging/session/test_verify.py
@@ -763,6 +769,11 @@ in {
       substituteInPlace $lx/speakerguardd-gate $lx/speakerguardd-provision \
         --replace-fail 'default="aurora-speaker-tuning"' "default=\"$out/bin/aurora-speaker-tuning\""
       substituteInPlace $lx/speakerguardd-gate --replace-fail '["amixer",' '["${final.alsa-utils}/bin/amixer",'
+      # PipeWire's context.exec starts `speakerguardd-session mic`, whose
+      # chain is a second pipewire process: name it by store path, since the
+      # user pipewire.service PATH need not hold a pipewire binary.
+      substituteInPlace $lx/speakerguardd-session \
+        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"'
       patchShebangs --host $lx
       # The fleet gate's data (qualified boards per protection unit), unchanged
       # from upstream. Every per-board value is derived from the Mac's device
