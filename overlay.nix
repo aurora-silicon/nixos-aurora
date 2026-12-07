@@ -559,11 +559,14 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora20";
+    version = "${pins.aurora-audio.version}-aurora21";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/0001-install-no-speaker-graphs.patch)
+      (stableFile ./patches/0003-wireplumber-never-restore-a-stored-off-profile.patch)
+    ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
       test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
@@ -581,6 +584,11 @@ in {
         echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
       fi
       test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      grep -qF 'session.dont-restore-off-profile = true' "$wp"
+      grep -qF 'event:get_properties () ["node.name"]' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+      ! grep -qF 'event:get_subject ().properties' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # Every filter the rules create is installed: the microphone graphs.
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
@@ -644,6 +652,11 @@ in {
   # The renderer drops the onscreens it queued for power save page flips when
   # it is disposed, before the Cogl display goes away, so gnome-shell does not
   # crash at shutdown while outputs are in power save.
+  # Each stage view keeps its GL viewport within its own framebuffer, so a
+  # scaled built-in panel next to several monitors is not squashed when the
+  # stage is wider than GL's 16384 pixel viewport limit, and a PCI GPU behind
+  # the SoC's platform PCIe bridge (an eGPU) is not taken for the integrated
+  # GPU. The same patches are in fedora-aurora's mutter package.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -653,6 +666,8 @@ in {
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
       ./patches/mutter-ctm-night-light-fallback.patch
+      ./patches/mutter-stage-viewport-within-view-framebuffer.patch
+      ./patches/mutter-udev-pci-gpu-not-platform.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
@@ -680,6 +695,9 @@ in {
   alsa-ucm-conf-asahi = final.callPackage ./pkgs/ucm.nix {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
+    extraPatches = [
+      (stableFile ./patches/0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch)
+    ];
   };
   # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
   # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
@@ -719,7 +737,13 @@ in {
     # the gate's, which also runs as the older daemons' ExecCondition.
     buildInputs = [ final.python3 ];
     nativeCheckInputs = [ final.python3 ];
+    # test_provision.py runs speakerguardd-provision directly (speakerguardd#341):
+    # its #!/usr/bin/python3 does not exist in the build sandbox, so the
+    # scripts point at this interpreter (the one postInstall patches in) first.
     postCheck = ''
+      sed -i '1s@^#!/usr/bin/python3@#!${final.python3}/bin/python3@' \
+        packaging/session/speakerguardd-provision packaging/session/speakerguardd-gate \
+        packaging/session/speakerguardd-selfcheck packaging/session/speakerguardd-session
       python3 -I packaging/session/test_provision.py
       python3 -I packaging/session/test_wiring.py
       python3 -I packaging/session/test_verify.py
@@ -745,6 +769,11 @@ in {
       substituteInPlace $lx/speakerguardd-gate $lx/speakerguardd-provision \
         --replace-fail 'default="aurora-speaker-tuning"' "default=\"$out/bin/aurora-speaker-tuning\""
       substituteInPlace $lx/speakerguardd-gate --replace-fail '["amixer",' '["${final.alsa-utils}/bin/amixer",'
+      # PipeWire's context.exec starts `speakerguardd-session mic`, whose
+      # chain is a second pipewire process: name it by store path, since the
+      # user pipewire.service PATH need not hold a pipewire binary.
+      substituteInPlace $lx/speakerguardd-session \
+        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"'
       patchShebangs --host $lx
       # The fleet gate's data (qualified boards per protection unit), unchanged
       # from upstream. Every per-board value is derived from the Mac's device
