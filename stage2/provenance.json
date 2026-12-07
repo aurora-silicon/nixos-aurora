@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "a749f6c4901a170943a403960f3d9e02aab76b57",
-  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/646",
+  "commit": "daa2b6192b4835ec7af21059e03c5a69c01c753c",
+  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/656",
   "source_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "8b582942fd35ad1355ff8607030405660dce34637af64b4faa9637eef690f35a",
-    "test_bootchain.py": "a1978e96b25318be65504a42843ff2423020a14113bbae45ce1d94e5745188e5"
+    "bootchain.py": "fe524666255379233486cbc4ba75c874cca3f9ae3f176b338253a784e543d7ac",
+    "test_bootchain.py": "324f83f9abdc56e9584837dd5535f023d3274e071aa8db7cbf2179c1276c8c92"
   },
   "dtb_abi": {
     "source": "packages/kernel-aurora/dtb-abi",
