@@ -559,11 +559,14 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora20";
+    version = "${pins.aurora-audio.version}-aurora21";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/0001-install-no-speaker-graphs.patch)
+      (stableFile ./patches/0003-wireplumber-never-restore-a-stored-off-profile.patch)
+    ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
       test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
@@ -581,6 +584,11 @@ in {
         echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
       fi
       test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      grep -qF 'session.dont-restore-off-profile = true' "$wp"
+      grep -qF 'event:get_properties () ["node.name"]' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+      ! grep -qF 'event:get_subject ().properties' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # Every filter the rules create is installed: the microphone graphs.
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
@@ -680,6 +688,9 @@ in {
   alsa-ucm-conf-asahi = final.callPackage ./pkgs/ucm.nix {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
+    extraPatches = [
+      (stableFile ./patches/0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch)
+    ];
   };
   # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
   # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
