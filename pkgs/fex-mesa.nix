@@ -11,11 +11,21 @@ runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}
   chmod -R u+w $out/usr/share
   cp -a --update=none ${mesa32}/usr/share/. $out/usr/share/
   echo ${pin.commit} > $out/.aurora-mesa-commit
-  for library in $out/usr/lib64/libgallium*.so $out/usr/lib64/libvulkan_asahi.so; do
+  # Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; accept whichever it built.
+  vulkan_driver() {
+    for name in aurora asahi; do
+      if [ -e "$1/libvulkan_$name.so" ]; then echo "$1/libvulkan_$name.so"; return; fi
+    done
+    echo "$1: no Aurora Vulkan driver" >&2
+    return 1
+  }
+  vulkan64=$(vulkan_driver $out/usr/lib64)
+  vulkan32=$(vulkan_driver $out/usr/lib)
+  for library in $out/usr/lib64/libgallium*.so "$vulkan64"; do
     readelf -h "$library" | grep -q 'Advanced Micro Devices X86-64'
     readelf -n "$library" | grep -Eq 'Build ID: [0-9a-f]{40}'
   done
-  for library in $out/usr/lib/libgallium*.so $out/usr/lib/libvulkan_asahi.so; do
+  for library in $out/usr/lib/libgallium*.so "$vulkan32"; do
     readelf -h "$library" | grep -q 'Intel 80386'
     readelf -n "$library" | grep -Eq 'Build ID: [0-9a-f]{40}'
   done

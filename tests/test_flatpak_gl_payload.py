@@ -34,6 +34,15 @@ class PayloadFixture:
             self.write(path, json.dumps({'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/' + lib}}))
         self.write('share/drirc.d/00-hk-defaults.conf', 'hk_report_honeykrisp_driver_id')
 
+    def rename_to_new(self, root=None):
+        root = self.root if root is None else root
+        (root / 'lib/libvulkan_asahi.so').rename(root / 'lib/libvulkan_aurora.so')
+        (root / 'vulkan/icd.d/asahi_icd.aarch64.json').write_text(
+            json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
+        (root / 'vulkan/icd.d/aurora_icd.aarch64.json').write_text(json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        (root / 'share/drirc.d/00-hk-defaults.conf').rename(root / 'share/drirc.d/00-borealis-defaults.conf')
+
     def write(self, path, value):
         path = self.root / path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +52,45 @@ class PayloadFixture:
 class PayloadValidationTests(PayloadFixture, unittest.TestCase):
     def test_complete_payload(self):
         validator.validate_payload(self.root, COMMIT)
+
+    def test_old_names_only(self):
+        self.assertEqual(validator.validate_payload(self.root, COMMIT), 'asahi_icd.aarch64.json')
+
+    def test_new_names_only(self):
+        self.rename_to_new()
+        self.assertFalse((self.root / 'lib/libvulkan_asahi.so').exists())
+        self.assertEqual(validator.validate_payload(self.root, COMMIT), 'aurora_icd.aarch64.json')
+
+    def test_new_names_are_preferred(self):
+        shutil.copyfile(self.root / 'lib/libvulkan_asahi.so', self.root / 'lib/libvulkan_aurora.so')
+        self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json', json.dumps({'comment': 'mask'}))
+        self.assertEqual(validator.validate_payload(self.root, COMMIT), 'aurora_icd.aarch64.json')
+
+    def test_new_names_without_shadow_mask_are_rejected(self):
+        self.rename_to_new()
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'shadow GL.default'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_new_names_with_real_legacy_icd_are_rejected(self):
+        self.rename_to_new()
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        with self.assertRaisesRegex(ValueError, 'shadow GL.default'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_new_library_without_its_manifest_is_rejected(self):
+        self.rename_to_new()
+        (self.root / 'vulkan/icd.d/aurora_icd.aarch64.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_no_vulkan_driver_is_rejected(self):
+        (self.root / 'lib/libvulkan_asahi.so').unlink()
+        with self.assertRaises(FileNotFoundError):
+            validator.validate_payload(self.root, COMMIT)
 
     def test_missing_gl_library_is_rejected_despite_valid_stamp(self):
         (self.root / 'lib/libEGL_mesa.so.0').unlink()
@@ -96,10 +144,20 @@ class RepositoryValidationTests(PayloadFixture, unittest.TestCase):
     def validate_repo(self):
         def checkout(ref, tree):
             shutil.copytree(self.repo / ref.rsplit('/', 1)[1], tree)
-        validator.validate(self.repo, COMMIT, checkout)
+        return validator.validate(self.repo, COMMIT, checkout)
 
     def test_both_complete_branches(self):
-        self.validate_repo()
+        self.assertEqual(self.validate_repo(), 'asahi_icd.aarch64.json')
+
+    def test_renamed_mesa_in_every_branch(self):
+        for branch in validator.supported_branches():
+            self.rename_to_new(self.repo / branch / 'files')
+        self.assertEqual(self.validate_repo(), 'aurora_icd.aarch64.json')
+
+    def test_branches_with_different_icd_names_are_rejected(self):
+        self.rename_to_new(self.repo / validator.supported_branches()[0] / 'files')
+        with self.assertRaisesRegex(ValueError, 'disagree'):
+            self.validate_repo()
 
     def test_standalone_validator_uses_the_explicit_runtime_lock(self):
         script = self.root / 'validate.py'

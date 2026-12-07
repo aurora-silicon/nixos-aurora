@@ -78,12 +78,15 @@ def mesa_dso(image, package, closure):
     if len(entries) != 1 or len(entries[0]) != 7 or entries[0][-1] not in closure:
         raise ValueError('the NixOS generation has no graphics driver tree in its closure')
     driver_tree = entries[0][-1]
-    lib = 'lib/libvulkan_asahi.so'
+    # Mesa renames its Vulkan driver to aurora; prove whichever name the package ships.
+    lib, icd = next(((f'lib/libvulkan_{name}.so', f'{name}_icd.aarch64.json') for name in ('aurora', 'asahi')
+                     if image.path(f'{package}/lib/libvulkan_{name}.so').is_file()),
+                    ('lib/libvulkan_asahi.so', 'asahi_icd.aarch64.json'))
     dso = image.path(f'{driver_tree}/{lib}')
     packaged = image.path(f'{package}/{lib}')
     if dso != packaged or not dso.is_relative_to(image.root / package.lstrip('/')):
         raise ValueError('the active graphics driver tree does not use the expected Edge Mesa')
-    manifest = json.loads(image.text(f'{driver_tree}/share/vulkan/icd.d/asahi_icd.aarch64.json') or '{}')
+    manifest = json.loads(image.text(f'{driver_tree}/share/vulkan/icd.d/{icd}') or '{}')
     if manifest.get('ICD', {}).get('library_path') != f'{package}/{lib}':
         raise ValueError('the Vulkan manifest does not load the packaged Edge Mesa driver')
     return digest(dso)

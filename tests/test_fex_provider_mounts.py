@@ -70,12 +70,12 @@ class OverlayUnitTests(unittest.TestCase):
 
 
 class RootfsBindTests(unittest.TestCase):
-    def run_select(self, mounts, remount_fails=False):
+    def run_select(self, mounts, remount_fails=False, tree=TREE):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         provider, run = root / 'provider', root / 'run/fex-emu'
-        for name, data in TREE.items():
+        for name, data in tree.items():
             (provider / name).parent.mkdir(parents=True, exist_ok=True)
             (provider / name).write_bytes(data)
         names = {'provider': str(provider), 'rootfs': str(run / 'rootfs')}
@@ -119,6 +119,21 @@ class RootfsBindTests(unittest.TestCase):
         self.assertEqual(stack, [('provider', 'ovl1', '0'), ('rootfs', 'ovl1', '1')])
         self.assertEqual(flags['rootfs'], {'ro', 'nosuid', 'nodev'})
         self.assertEqual(selected, {'Config': {'RootFS': rootfs}})
+
+    def test_either_mesa_driver_name_is_usable(self):
+        renamed = {k.replace('libvulkan_asahi', 'libvulkan_aurora'): v for k, v in TREE.items()}
+        self.assertIn('usr/lib64/libvulkan_aurora.so', renamed)
+        for tree in (TREE, renamed):
+            with self.subTest(tree=sorted(tree)):
+                result, _, _, selected, rootfs = self.run_select([('provider', 'ovl1', 0, 'ro')], tree=tree)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(selected, {'Config': {'RootFS': rootfs}})
+
+    def test_provider_without_a_vulkan_driver_is_not_selected(self):
+        tree = {k: v for k, v in TREE.items() if 'libvulkan' not in k}
+        result, _, _, selected, _ = self.run_select([('provider', 'ovl1', 0, 'ro')], tree=tree)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(selected)
 
     def test_failed_remount_leaves_no_runtime_rootfs(self):
         result, _, _, selected, _ = self.run_select([('provider', 'ovl1', 0, 'ro')], remount_fails=True)
