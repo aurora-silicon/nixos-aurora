@@ -94,6 +94,34 @@ class RepositoryTests(unittest.TestCase):
         overrides = [args for args in calls if args[0] == 'override']
         self.assertEqual(len(overrides), 1)
         self.assertIn(f'--env=VK_DRIVER_FILES={manager.VK_MIXED}', overrides[0])
+        self.assertEqual(
+            manager.VK_MIXED,
+            f'{manager.GL}/vulkan/icd.d/{NEW_ICD}:{manager.GL}/vulkan/icd.d/{OLD_ICD}:'
+            f'{manager.GL}/vulkan/icd.d/lvp_icd.aarch64.json',
+        )
+
+    def test_partial_upgrade_location_query_failure_writes_no_override(self):
+        import subprocess
+        icd_dir = self.root / 'deploy' / '25.08' / 'files/vulkan/icd.d'
+        icd_dir.mkdir(parents=True)
+        (icd_dir / NEW_ICD).write_text('{}')
+        calls = []
+        def flatpak(*args):
+            calls.append(args)
+            if args[0] == 'install' and args[-1].endswith('/26.08'):
+                raise subprocess.CalledProcessError(1, ['flatpak', *args])
+            if args[0] == 'list':
+                return f'{repository.ID}/aarch64/25.08\n{repository.ID}/aarch64/26.08\n'
+            if args[0] == 'info':
+                if args[-1].endswith('/26.08'):
+                    raise subprocess.CalledProcessError(1, ['flatpak', *args])
+                return str(self.root / 'deploy' / '25.08') + '\n'
+            return ''
+        with patch.object(manager.repository, 'validate', return_value=NEW_ICD), \
+                patch.object(manager, 'flatpak', side_effect=flatpak):
+            with self.assertRaises(subprocess.CalledProcessError):
+                manager.enable(self.root, COMMIT)
+        self.assertFalse(any(args[0] == 'override' for args in calls))
 
     def test_failed_install_with_zero_installed_branches_writes_no_override(self):
         import subprocess

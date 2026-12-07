@@ -16,10 +16,11 @@ GL = '/usr/lib/aarch64-linux-gnu/GL'
 
 
 # If a partial upgrade leaves one installed branch on aurora_icd and another on
-# asahi_icd, select both from GL.aurora's own subdirectory so each sandbox loads
-# only the manifest its installed extension carries, never GL.default's copy.
-VK_MIXED = (f'{GL}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
-            f'{GL}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:'
+# asahi_icd, keep both names in the merged GL directory (aurora_icd first) so
+# both GL.aurora branches and any GL.default-only runtime keep hardware Vulkan
+# until the interrupted upgrade completes.
+VK_MIXED = (f'{GL}/vulkan/icd.d/aurora_icd.aarch64.json:'
+            f'{GL}/vulkan/icd.d/asahi_icd.aarch64.json:'
             f'{GL}/vulkan/icd.d/lvp_icd.aarch64.json')
 
 
@@ -52,12 +53,16 @@ def remotes():
 
 
 def installed_icds():
-    """Return the set of Aurora Vulkan ICD manifest names across installed GL.aurora branches."""
+    """Return the set of Aurora Vulkan ICD manifest names across all installed GL.aurora branches.
+
+    Returns None if installed branches cannot be inspected or any installed branch
+    lacks a verified Aurora Vulkan ICD manifest.
+    """
     manifests = set()
     try:
         refs = flatpak('list', '--runtime', '--columns=ref').splitlines()
     except subprocess.CalledProcessError:
-        return manifests
+        return None
     for ref in refs:
         ref = ref.strip()
         if not ref.startswith(repository.ID + '/aarch64/'):
@@ -65,13 +70,15 @@ def installed_icds():
         try:
             location = flatpak('info', '--show-location', 'runtime/' + ref).strip()
         except subprocess.CalledProcessError:
-            continue
+            return None
         if not location:
-            continue
+            return None
         icd_dir = Path(location) / 'files' / 'vulkan' / 'icd.d'
-        for _, manifest in repository.VULKAN_DRIVERS:
-            if (icd_dir / manifest).exists():
-                manifests.add(manifest)
+        branch_manifests = [manifest for _, manifest in repository.VULKAN_DRIVERS
+                            if (icd_dir / manifest).exists()]
+        if not branch_manifests:
+            return None
+        manifests.update(branch_manifests)
     return manifests
 
 
@@ -97,12 +104,12 @@ def enable(repo, commit):
         env = environment(icd)
     else:
         found = installed_icds()
+        if not found:
+            raise first_error
         if len(found) == 1:
             env = environment(next(iter(found)))
-        elif len(found) > 1:
-            env = environment_for_vk(VK_MIXED)
         else:
-            raise first_error
+            env = environment_for_vk(VK_MIXED)
     flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
     if first_error is not None:
         raise first_error
