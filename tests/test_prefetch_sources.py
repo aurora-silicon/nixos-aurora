@@ -1,7 +1,9 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('prefetch_sources', ROOT / 'scripts/prefetch-sources.py')
@@ -69,6 +71,36 @@ class PrefetchSourcesTests(unittest.TestCase):
             name, urls, digest = self.archives['proton/' + key]
             self.assertEqual((name, urls), (record['name'], [record['url']]))
             self.assertEqual(module.lib.sri_from_hex(digest), record['hash'])
+
+    def test_valid_fixed_output_skips_the_download(self):
+        archive = self.archives['kernel-aurora']
+        store = '/nix/store/example-kernel.tar.gz'
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(module.subprocess, 'check_output', return_value=store + '\n') as command, \
+                patch.object(module.subprocess, 'run') as validity, \
+                patch.object(module.lib, 'download') as download:
+            validity.return_value.returncode = 0
+            result = module.prefetch('kernel-aurora', archive, temporary, None)
+        name, _, digest = archive
+        command.assert_called_once_with(
+            ['nix-store', '--print-fixed-path', 'sha256', digest, name], text=True,
+        )
+        self.assertIn('already in the Nix store', result)
+        download.assert_not_called()
+
+    def test_import_must_match_the_expected_fixed_output(self):
+        archive = self.archives['kernel-aurora']
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(module.subprocess, 'check_output', side_effect=['/nix/store/expected', '/nix/store/actual']), \
+                patch.object(module.subprocess, 'run') as validity, \
+                patch.object(module.lib, 'download') as download:
+            validity.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, 'expected /nix/store/expected, imported /nix/store/actual'):
+                module.prefetch('kernel-aurora', archive, temporary, None)
+            _, urls, digest = archive
+            self.assertEqual(download.call_args.args[0], urls)
+            self.assertEqual(download.call_args.kwargs['sha256'], digest)
+            self.assertEqual(list(Path(temporary).iterdir()), [])
 
 
 if __name__ == '__main__':

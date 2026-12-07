@@ -1,13 +1,36 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 set -euo pipefail
-property=${AURORA_EFI_PROPERTY:-/sys/firmware/devicetree/base/chosen/asahi,efi-system-partition}
-if [ ! -r "$property" ]; then exit 0; fi
-uuid=$(tr -d '\000' < "$property")
-[[ "$uuid" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]] || {
-  echo 'Invalid Apple EFI partition identity' >&2; exit 1;
+read_esp_uuid() {
+  local path=$1 val=''
+  [[ -f $path && -r $path ]] || return 1
+  IFS= read -r -d '' val < "$path" || true
+  val=${val#"${val%%[![:space:]]*}"}
+  val=${val%"${val##*[![:space:]]}"}
+  [[ $val =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]] || return 1
+  printf '%s\n' "${val,,}"
 }
-uuid=${uuid,,}
+
+chosen_dir=${AURORA_DEVICE_TREE_CHOSEN:-/sys/firmware/devicetree/base/chosen}
+uuid=''
+if [[ -n ${AURORA_EFI_PROPERTY:-} ]]; then
+  if [ ! -r "$AURORA_EFI_PROPERTY" ]; then exit 0; fi
+  uuid=$(read_esp_uuid "$AURORA_EFI_PROPERTY") || {
+    echo 'Invalid Apple EFI partition identity' >&2; exit 1;
+  }
+else
+  # LEGACY-ASAHI(2027-02-28): aura before the rename writes only the asahi, name.
+  aurora_prop=$chosen_dir/aurora,efi-system-partition
+  asahi_prop=$chosen_dir/asahi,efi-system-partition
+  if ! uuid=$(read_esp_uuid "$aurora_prop"); then
+    if ! uuid=$(read_esp_uuid "$asahi_prop"); then
+      if [[ -r $aurora_prop || -r $asahi_prop ]]; then
+        echo 'Invalid Apple EFI partition identity' >&2; exit 1
+      fi
+      exit 0
+    fi
+  fi
+fi
 device=${AURORA_PARTUUID_ROOT:-/dev/disk/by-partuuid}/$uuid
 destination=${AURORA_FIRMWARE_DESTINATION:-/run/aurora-firmware}
 complete=$destination/.vendorfw-extracted

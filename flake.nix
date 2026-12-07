@@ -26,6 +26,9 @@
           { nixpkgs.overlays = overlays; aurora.desktop = desktop; }
           ./modules/image.nix ];
       };
+      makeEdgeSystem = desktop: (makeSystem desktop).extendModules {
+        modules = [ { aurora.edge.enable = true; } ];
+      };
     in {
       overlays.default = import ./overlay.nix;
       nixosModules.image = ./modules/image.nix;
@@ -38,13 +41,16 @@
         aurora-kde = makeSystem "kde";
         aurora-gnome = makeSystem "gnome";
         aurora-minimal = makeSystem "minimal";
+        aurora-kde-edge = makeEdgeSystem "kde";
+        aurora-gnome-edge = makeEdgeSystem "gnome";
+        aurora-minimal-edge = makeEdgeSystem "minimal";
       };
       packages.${system} = {
         inherit (pkgs)
           plymouth docker libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless
           plymouth-theme-aurora omdrop-awdl speakerguardd-v2 iio-sensor-proxy
-          gnome-settings-daemon;
+          gnome-settings-daemon gnome-control-center;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
@@ -59,10 +65,15 @@
         aura = pkgs.m1n1;
         uboot = pkgs.uboot-asahi;
         kernel = pkgs.linux-asahi.kernel;
+        kernel-edge = pkgs.auroraEdgePackages.linux-asahi.kernel;
         userpages = pkgs.aurora-userpages;
+        userpages-edge = pkgs.auroraEdgePackages.aurora-userpages;
         proton = pkgs.aurora-proton;
         rusticl = pkgs.aurora-rusticl;
         lavapipe = pkgs.aurora-lavapipe;
+        mesa-edge = pkgs.auroraEdgePackages.mesa;
+        rusticl-edge = pkgs.auroraEdgePackages.aurora-rusticl;
+        lavapipe-edge = pkgs.auroraEdgePackages.aurora-lavapipe;
         graphics = pkgs.buildEnv {
           name = "aurora-graphics-interfaces";
           paths = [ pkgs.mesa pkgs.mesa.dev pkgs.aurora-rusticl pkgs.aurora-lavapipe ];
@@ -78,7 +89,9 @@
         audio = pkgs.asahi-audio;
         ucm = pkgs.alsa-ucm-conf-asahi;
         fex-mesa = pkgs.aurora-fex-mesa;
+        fex-mesa-edge = pkgs.auroraEdgePackages.aurora-fex-mesa;
         flatpak-gl = pkgs.aurora-flatpak-gl;
+        flatpak-gl-edge = pkgs.auroraEdgePackages.aurora-flatpak-gl;
         kwin = pkgs.kdePackages.kwin;
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
@@ -97,7 +110,10 @@
         firefox = pkgs.firefox-unwrapped;
       };
       # The payload runs in an ARM machine's x86 guest, and is built on x86.
-      packages.x86_64-linux.fex-mesa = pkgs.aurora-fex-mesa;
+      packages.x86_64-linux = {
+        fex-mesa = pkgs.aurora-fex-mesa;
+        fex-mesa-edge = pkgs.auroraEdgePackages.aurora-fex-mesa;
+      };
       checks.${system} = import ./checks {
         inherit self nixpkgs pkgs system overlays makeSystem;
       };

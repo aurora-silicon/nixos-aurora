@@ -15,6 +15,17 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'aurora-silicon/nixos-aurora'
+WORKFLOW = '.github/workflows/checks.yml'
+WORKFLOW_ID = 388347633
+GCP_LABEL = 'aurora-gcp-arm64'
+# checks.yml builds these packages on this runner group on main (ci-plan.py and
+# .github/ci/build-nix-on-gcp.sh take the same list).
+GCP_PACKAGES = frozenset({
+    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
+    'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
+    'pipewire', 'plymouth', 'rusticl', 'kernel-edge', 'mesa-edge', 'lavapipe-edge',
+    'rusticl-edge',
+})
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
 
@@ -23,8 +34,12 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def gh_json(route):
-    return json.loads(subprocess.check_output(['gh', 'api', route]))
+def gh_json(route, *, paginate=False):
+    args = ['gh', 'api']
+    if paginate:
+        args += ['--paginate', '--slurp']
+    args.append(route)
+    return json.loads(subprocess.check_output(args))
 
 
 def validate_build(metadata, ancestor):
@@ -33,7 +48,7 @@ def validate_build(metadata, ancestor):
             or metadata.get('head_repository', {}).get('full_name') != REPOSITORY
             or metadata.get('event') not in ('push', 'workflow_dispatch')
             or (metadata.get('event') == 'push' and metadata.get('head_branch') != 'main')
-            or metadata.get('path') != '.github/workflows/checks.yml'
+            or metadata.get('path') != WORKFLOW
             or not re.fullmatch('[a-f0-9]{40}', commit) or not ancestor(commit)):
         raise ValueError('Not a successful merged native main-branch or manual build')
 
@@ -95,6 +110,11 @@ def current_build(record, expected):
             and set(record[0]['outputs'].values()) == set(expected['outputs']))
 
 
+def narinfo_identity(path):
+    """Every narinfo field except signatures, which independent exports may differ in."""
+    return [line for line in path.read_text().splitlines() if not line.startswith('Sig: ')]
+
+
 def merge_file(source, target):
     if source.is_symlink() or not source.is_file():
         raise ValueError('Cache input must be a regular file')
@@ -105,9 +125,7 @@ def merge_file(source, target):
             # Keep the first valid signature only when every other field agrees.
             if source.suffix != '.narinfo':
                 raise ValueError('Conflicting cache transport: ' + source.name)
-            without_signatures = lambda p: [line for line in p.read_text().splitlines()
-                                             if not line.startswith('Sig: ')]
-            if without_signatures(source) != without_signatures(target):
+            if narinfo_identity(source) != narinfo_identity(target):
                 raise ValueError('Conflicting cache identity: ' + source.name)
     else:
         shutil.copyfile(source, target)
@@ -149,23 +167,63 @@ def newest_per_name(artifacts):
 
 
 def attests(commit):
-    workflow = subprocess.run(['git', 'show', f'{commit}:.github/workflows/checks.yml'], cwd=ROOT,
+    workflow = subprocess.run(['git', 'show', f'{commit}:{WORKFLOW}'], cwd=ROOT,
                               capture_output=True, text=True)
     return 'actions/attest-build-provenance' in workflow.stdout
 
 
-def verify_attestation(archive, commit):
-    subprocess.run(['gh', 'attestation', 'verify', str(archive), '--repo', REPOSITORY,
-                    '--signer-workflow', f'{REPOSITORY}/.github/workflows/checks.yml',
-                    '--source-digest', commit, '--deny-self-hosted-runners'],
-                   check=True, stdout=subprocess.DEVNULL)
+def gcp_build_invocations(metadata, package, *, repository=REPOSITORY, jobs=None, api=None):
+    """Return signed invocation URIs mapped to successful, eligible GitHub job IDs."""
+    run = metadata.get('id')
+    if (repository != REPOSITORY or package not in GCP_PACKAGES
+            or type(run) is not int or run <= 0
+            or metadata.get('head_branch') != 'main'
+            or metadata.get('workflow_id') != WORKFLOW_ID or metadata.get('path') != WORKFLOW
+            or metadata.get('event') not in ('push', 'workflow_dispatch')
+            or metadata.get('status') != 'completed' or metadata.get('conclusion') != 'success'
+            or (metadata.get('head_repository') or {}).get('full_name') != repository):
+        return {}
+    if jobs is None:
+        fetch = api or gh_json
+        pages = fetch(f'repos/{repository}/actions/runs/{run}/jobs?filter=all&per_page=100', paginate=True)
+        jobs = (job for page in pages for job in page['jobs'])
+    name = f'hardware ({package})'
+    return {
+        f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']
+        for job in jobs
+        if job.get('name') == name and job.get('run_id') == run
+        and job.get('status') == 'completed' and job.get('conclusion') == 'success'
+        and job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ())
+        and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
+        and type(job.get('id')) is int and job['id'] > 0
+    }
+
+
+def verify_attestation(archive, commit, gcp_invocations=None, *, repository=REPOSITORY):
+    """Return the attested GCP invocation, or None for a verified hosted artifact."""
+    command = ['gh', 'attestation', 'verify', str(archive), '--repo', repository,
+               '--signer-workflow', f'{repository}/{WORKFLOW}', '--source-digest', commit]
+    if not gcp_invocations:
+        subprocess.run([*command, '--deny-self-hosted-runners'], check=True, stdout=subprocess.DEVNULL)
+        return None
+    verified = subprocess.check_output([*command, '--source-ref', 'refs/heads/main',
+                                        '--signer-digest', commit, '--format', 'json'], text=True)
+    for entry in json.loads(verified):
+        certificate = entry['verificationResult']['signature']['certificate']
+        invocation = certificate.get('runInvocationURI')
+        if certificate.get('runnerEnvironment') == 'self-hosted' and invocation in gcp_invocations:
+            return invocation
+    raise ValueError(f'{Path(archive).name}: no attestation from the expected Aurora GCP runner job')
 
 
 @contextmanager
-def authenticated_artifact(artifact, commit, *, require_attestation=True, parent=None):
+def authenticated_artifact(artifact, commit, *, require_attestation=True,
+                           gcp_invocations=None, provenance=None, parent=None):
     """Yield bounded extracted bytes after digest and provenance verification."""
     if artifact['expired'] or artifact['size_in_bytes'] > 2 * 1024**3:
         raise ValueError('Required artifact is unavailable or exceeds its budget')
+    if gcp_invocations and not require_attestation:
+        raise ValueError('GCP runner artifacts always require build provenance attestation')
     with tempfile.TemporaryDirectory(prefix='aurora-cache-input-', dir=parent) as temporary:
         staging = Path(temporary)
         if shutil.disk_usage(staging).free < 10 * 1024**3 + 6 * 1024**3:
@@ -177,7 +235,17 @@ def authenticated_artifact(artifact, commit, *, require_attestation=True, parent
         if 'sha256:' + digest(archive) != artifact['digest']:
             raise ValueError('Native artifact digest mismatch')
         if require_attestation:
-            verify_attestation(archive, commit)
+            if gcp_invocations:
+                invocation = verify_attestation(archive, commit, gcp_invocations)
+                if provenance is not None:
+                    provenance.update({
+                        'schema': 1,
+                        'source_sha': commit,
+                        'invocation_uri': invocation,
+                        'job_id': gcp_invocations[invocation],
+                    })
+            else:
+                verify_attestation(archive, commit)
         unpack(archive, staging / 'unpacked')
         yield staging / 'unpacked'
 

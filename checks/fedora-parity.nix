@@ -46,6 +46,12 @@ let
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
         "the Type-C port controllers find their USB4 router in the initrd" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules) [ "tps6598x" "thunderbolt_apple" ];
+        "bolt authorizes USB4 and Thunderbolt PCIe tunnels on every profile, with Plasma's Thunderbolt settings on KDE, as on Fedora and ALARM" =
+          config.services.hardware.bolt.enable
+          && lib.elem config.services.hardware.bolt.package config.services.udev.packages
+          && lib.elem config.services.hardware.bolt.package config.systemd.packages
+          && (config.aurora.desktop != "kde"
+            || lib.elem value.pkgs.kdePackages.plasma-thunderbolt config.environment.systemPackages);
         "the display chain and its PMP come up before the root is unlocked" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "apple-pmp" "mux-apple-display-crossbar" "appledrm" ];
@@ -106,10 +112,10 @@ let
           && !(lib.elem value.pkgs.omdrop-awdl config.systemd.packages);
         "aurora-diag stays off unless asked for, as on Fedora and ALARM" = !config.aurora.diag.enable
           && !(lib.elem value.pkgs.aurora-diag config.environment.systemPackages);
-        "Flatpak uses the Aurora repository" = config.services.flatpak.enable
+        "Flatpak and FEX use the native Mesa revision" = config.services.flatpak.enable
           && config.aurora.flatpak.enable
-          && config.aurora.flatpak.package.commit == pkgs.aurora-flatpak-gl.commit
-          && config.aurora.flatpak.package.commit == pkgs.aurora-fex-mesa.commit;
+          && config.aurora.flatpak.package.commit == config.hardware.graphics.package.auroraCommit
+          && config.aurora.fexMesa.package.commit == config.hardware.graphics.package.auroraCommit;
         "the image installs and pins GL before desktop login" =
           lib.elem "multi-user.target" config.systemd.services.aurora-flatpak-gl.wantedBy
           && lib.elem "display-manager.service" config.systemd.services.aurora-flatpak-gl.before;

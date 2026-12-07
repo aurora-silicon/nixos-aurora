@@ -27,7 +27,6 @@ without softVolumes), a mute-only unmute, mute and unmute, and checks
 softVolumes/softMute in the props passed on; and that a graph without
 volume controls passes softVolumes through.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  spa/plugins/filter-graph/filter-graph.c |  29 +++-

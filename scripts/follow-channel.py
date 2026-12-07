@@ -3,7 +3,7 @@
 
 The image builder first locks flake.nix against the exact commit the image
 was built from. This rewrites the `aurora` input to follow the channel ref
-(`channel-testing` or `channel-stable`) and records that ref as the lock's
+(`channel-testing`, `channel-stable` or `channel-edge`) and records that ref as the lock's
 `original` while leaving the locked commit untouched, so:
 
 - the first rebuild uses exactly the image's commit, offline from GitHub's
@@ -23,8 +23,8 @@ OWNER, REPO = 'aurora-silicon', 'nixos-aurora'
 
 
 def follow(directory, revision, channel):
-    if not re.fullmatch(r'[0-9a-f]{40}', revision) or channel not in ('pinned', 'testing', 'stable'):
-        raise ValueError('expected a full commit and pinned, testing or stable')
+    if not re.fullmatch(r'[0-9a-f]{40}', revision) or channel not in ('pinned', 'testing', 'stable', 'edge'):
+        raise ValueError('expected a full commit and pinned, testing, stable or edge')
     directory = Path(directory)
     flake = directory / 'flake.nix'
     lock_path = directory / 'flake.lock'
@@ -61,5 +61,5 @@ def follow(directory, revision, channel):
 
 if __name__ == '__main__':
     if len(sys.argv) != 4:
-        raise SystemExit('usage: follow-channel.py ETC_NIXOS COMMIT pinned|testing|stable')
+        raise SystemExit('usage: follow-channel.py ETC_NIXOS COMMIT pinned|testing|stable|edge')
     follow(*sys.argv[1:])

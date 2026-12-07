@@ -66,9 +66,11 @@ covers that commit's hardware outputs, so installed systems can substitute them.
 ### Stage 2 on rebuild
 
 `nixosModules.installed` (`modules/installed.nix`) refreshes the ESP Stage 2 on every bootloader install
-(`nixos-rebuild switch` or `boot`), exactly as `update-m1n1` does on ALARM and Fedora: aura, every Apple
-device tree of the system's kernel and U-Boot in one `m1n1/boot.bin`, the same layout on every Mac
-including the MacBook Neo.
+(`nixos-rebuild switch` or `boot`), exactly as `update-m1n1` does on ALARM and Fedora: aura, every Mac
+device tree of the system's kernel (`t6*.dtb` and `t81*.dtb`, as `update-m1n1` selects them) and U-Boot in
+one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo. The Apple Silicon module's
+own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees, and with the symbols Nixpkgs
+builds into every tree it no longer fits aura's 16 MiB slot on Mach-O Macs, so it is not used.
 
 - At build time `scripts/check-stage2.py` requires the file to start with the system's aura build, carry
   only device trees, one gzip U-Boot member and m1n1 option lines, and include the device trees of
@@ -279,7 +281,7 @@ snapshot containing both rather than replacing the live cache with it.
 | `publish-cache.yml` | Manual, after a successful main build, or every six hours with `AUTO_PUBLISH_TESTING`. Collects and publishes a signed snapshot, or reuses existing signed outputs. `deploy=yes` or `AUTO_DEPLOY_TESTING` activates it. |
 | `deploy-cache.yml` | Verifies a cache release and builds documentation in parallel, then deploys one Pages site. `advance-testing=false` leaves the channel ref unchanged; an intentional downgrade uses `allow-downgrade=true` and the `stable-promotion` environment. |
 | `promote.yml` | Promotes a tested commit through `stable-promotion`; `STABLE_MIN_SOAK_HOURS` sets the minimum soak interval. |
-| `images.yml` | Builds a selected profile and checked Stage 2. `channel` selects the generated configuration's update channel. |
+| `images.yml` | Builds a selected profile and checked Stage 2. `channel` selects the generated configuration's update channel. Edge also selects the Edge kernel and Mesa. |
 | `publish-payload.yml` | Manually publishes a signed installer payload from a successful image run. Signing uses `catalog-signing`. |
 
 Start with a publication dry run, then publish and deploy:
@@ -305,3 +307,16 @@ See [development](development.md) for local checks and the
 [shared update policy](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/updates.md)
 for cross-distribution signing procedures. Artifact verification and physical
 installation or hardware qualification remain separate results.
+
+## Edge
+
+Edge is offered to the Macs whose chip family the adopted Edge train's rows qualify, one named machine per family; every other Mac stays on Nightly. The [Edge train document](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/edge-train.md) lists the families and machines. On NixOS it is the ref `channel-edge`: `scripts/follow-channel.py` supports `edge`, and `deploy-cache.yml -f advance-edge=true` moves `channel-edge` (leaving `channel-testing` unchanged unless `advance-testing=true` is also requested). That deploy reads `site/installer/edge-train.json` from aurora-distributions main and refuses any commit the adopted train does not name, or whose Edge pins (`kernel-aurora-edge`, `mesa-aurora-edge` in `sources.json`) are not valid 40-hex revisions matching the train's aurora-edge pair (`scripts/edgelib.py`).
+
+Signing (`testing-signing`) and cache releases accept only commits on main, so the Edge kernel and Mesa live on main beside Testing's:
+
+- `sources.json` carries `kernel-aurora-edge` and `mesa-aurora-edge`, with their own `kernel/edge/config` and `kernel/edge/provenance.json`. `tracking.json` never tracks them: they move only in a train PR.
+- `packages.aarch64-linux` exports the Edge kernel and Mesa, built and cached like every hardware output.
+- `aurora.edge.enable` selects the Edge kernel and the matching native, FEX and Flatpak Mesa packages. Edge images set the option in `/etc/nixos/machine.nix` and lock the exact image commit while following `channel-edge`.
+- Dispatch `images.yml` on main with `channel=edge` for each Edge profile. The image job verifies the copied GRUB kernel and the active native graphics package against the installed NixOS closure. It attests the filesystem archive and its byte-identical detached `edge-image-proof.json` (schema 2).
+
+The release train uses the NixOS image commit as its snapshot. `channel-edge` moves to that commit after central adoption and signed-cache coverage.

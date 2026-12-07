@@ -12,7 +12,7 @@ let
   # ships as packages/kernel-aurora/dtb-abi. Raise it only for a device tree
   # change older kernels cannot boot with: Stage 2 updates then wait until no
   # configuration GRUB lists has an older generation (docs/updates.md).
-  kernelDtbAbi = let value = final.lib.fileContents ./kernel/dtb-abi; in
+  kernelDtbAbi = configDir: let value = final.lib.fileContents (configDir + "/dtb-abi"); in
     assert final.lib.assertMsg (builtins.match "0|[1-9][0-9]*" value != null)
       "kernel/dtb-abi must hold one non-negative integer";
     final.lib.toInt value;
@@ -40,7 +40,8 @@ let
   '';
   pins = builtins.fromJSON (builtins.readFile ./sources.json);
   source = name: final.fetchurl {
-    name = "${name}-${pins.${name}.commit}.tar.gz";
+    # Reuse the same fixed-output archive when Edge and Testing share a revision.
+    name = "${final.lib.removeSuffix "-edge" name}-${pins.${name}.commit}.tar.gz";
     url = pins.${name}.source_url;
     hash = pins.${name}.nix_hash;
   };
@@ -54,16 +55,54 @@ let
   guestPkgs = system: import final.path { inherit system; };
   x86 = guestPkgs "x86_64-linux";
   x86_32 = guestPkgs "i686-linux";
-  mesaCompilerTools = x86.callPackage ./pkgs/mesa-compiler-tools.nix {
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
+  kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
+    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
+      # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
+      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
+      inherit configDir kernelCtxrExecmem;
+      src = source sourceName // { rev = pins.${sourceName}.commit; };
+      pin = pins.${sourceName};
+      llvmPackages = kernelLLVM;
+      kernelDtbAbi = kernelDtbAbi configDir;
+      kernelPatches = _kernelPatches;
+    }))) { };
+  userpages = name: final.callPackage ./pkgs/userpages.nix {
+    src = source name;
+    pin = pins.${name};
   };
-  guestMesa = packages: packages.callPackage ./mesa.nix {
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-    guest = true;
-    compilerTools = mesaCompilerTools;
+  graphicsPackages = name: rusticl: let
+    pin = pins.${name};
+    src = source name;
+    args = { inherit src; inherit (pin) version commit; };
+    hostArgs = args // { inherit (prev) mesa; };
+    mesaCompilerTools = x86.callPackage ./pkgs/mesa-compiler-tools.nix args;
+    guestMesa = packages: packages.callPackage ./mesa.nix (args // {
+      guest = true;
+      compilerTools = mesaCompilerTools;
+    });
+  in {
+    mesa = (final.callPackage ./mesa.nix (hostArgs // {
+      nvkCrates = final.lib.mapAttrsToList (_: c: {
+        name = c.archive_file;
+        src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
+      }) (pin.extra_sources or { });
+    })).overrideAttrs (old: {
+      # Preserve the conventional interface without retaining LLVM in GL's closure.
+      passthru = old.passthru // { opencl = rusticl; };
+    });
+    aurora-lavapipe = final.callPackage ./lavapipe.nix hostArgs;
+    aurora-rusticl = final.callPackage ./rusticl.nix hostArgs;
+    aurora-fex-mesa = x86.callPackage ./pkgs/fex-mesa.nix {
+      inherit pin;
+      mesa64 = guestMesa x86;
+      mesa32 = guestMesa x86_32;
+    };
+    aurora-flatpak-gl = final.callPackage ./flatpak-gl/package.nix {
+      mesaSrc = src;
+      mesaPin = pin;
+    };
   };
+  edgeGraphics = graphicsPackages "mesa-aurora-edge" final.auroraEdgePackages.aurora-rusticl;
 in {
   libvaV4l2RequestAvd = final.callPackage ./libva-v4l2-request-avd.nix {
     src = source "libva-v4l2-request-avd";
@@ -136,8 +175,9 @@ in {
   aurora-logos = final.callPackage ./logos/package.nix { };
   plymouth-theme-aurora = final.callPackage ./plymouth-theme-aurora/package.nix { };
   kdePackages = prev.kdePackages.overrideScope (_: kdePrev: {
-    # Opt-in ambient white point in Night Light (AmbientWhitePoint in kwinrc,
-    # off by default), fed by iio-sensor-proxy's ColorTemperature. The same
+    # Ambient white point in Night Light (AmbientWhitePoint in kwinrc, on by
+    # default where a light sensor with a colour channel is present), fed by
+    # iio-sensor-proxy's ColorTemperature. The same
     # patch is in fedora-aurora's and alarm-aurora's kwin packages. Also
     # upstream c9d72079 (6.8 branch), as in Fedora's kwin 6.8.2-3: no crash on
     # a scanout device without a render device (DisplayLink).
@@ -190,14 +230,24 @@ in {
       runHook postCheck
     '';
   });
-  # Opt-in ambient white point in the colour plugin
-  # (org.gnome.settings-daemon.plugins.color ambient-white-point-enabled, off
-  # by default). The same patch is in fedora-aurora's and alarm-aurora's
-  # gnome-settings-daemon packages.
+  # Settings switch for the ambient white point on the Night Light page, shown
+  # where a light sensor reports colour. The same patch is in fedora-aurora's
+  # and alarm-aurora's gnome-control-center packages.
+  gnome-control-center = prev.gnome-control-center.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/gnome-control-center-ambient-white-point-switch.patch)
+    ];
+  });
+  # Ambient white point in the colour plugin
+  # (org.gnome.settings-daemon.plugins.color ambient-white-point-enabled, on by
+  # default where a light sensor with a colour channel is present). The same
+  # patch is in fedora-aurora's and alarm-aurora's gnome-settings-daemon
+  # packages.
   gnome-settings-daemon = prev.gnome-settings-daemon.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-settings-daemon-ambient-white-point.patch)
       (stableFile ./patches/gnome-settings-daemon-ambient-brightness-neutral.patch)
+      (stableFile ./patches/gnome-settings-daemon-ambient-brightness-log-curve.patch)
     ];
     nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ final.dbus ];
     doCheck = true;
@@ -417,6 +467,8 @@ in {
       ./patches/pipewire/1008-alsa-a-start-on-a-suspended-PCM-is-expected-not-an-error.patch
       ./patches/pipewire/1009-alsa-put-the-ELD-product-name-on-HDMI-DP-nodes.patch
       ./patches/pipewire/1010-alsa-prepare-a-stream-again-after-its-start-failed.patch
+      ./patches/pipewire/1011-alsa-announce-an-HDMI-DP-node-again-when-its-monitor.patch
+      ./patches/pipewire/1012-alsa-use-the-ELD-product-name-as-the-HDMI-DP-node-an.patch
     ];
     doCheck = true;
   });
@@ -456,21 +508,13 @@ in {
   steam = final.callPackage ./steam/fhs.nix { };
   # The userpages launcher, from the kernel's own source: it uses that tree's
   # private PR_AURORA_* prctl numbers.
-  aurora-userpages = final.callPackage ./pkgs/userpages.nix {
-    src = source "kernel-aurora";
-    pin = pins.kernel-aurora;
+  aurora-userpages = userpages "kernel-aurora";
+  auroraEdgePackages = edgeGraphics // {
+    linux-asahi = kernelPackages "kernel-aurora-edge" ./kernel/edge;
+    aurora-userpages = userpages "kernel-aurora-edge";
   };
   aurora-bindgen = final.callPackage ./bindgen { llvmPackages = kernelLLVM; };
-  linux-asahi = final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
-    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
-      # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
-      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
-      src = source "kernel-aurora" // { rev = pins.kernel-aurora.commit; };
-      pin = pins.kernel-aurora;
-      llvmPackages = kernelLLVM;
-      inherit kernelCtxrExecmem kernelDtbAbi;
-      kernelPatches = _kernelPatches;
-    }))) { };
+  linux-asahi = kernelPackages "kernel-aurora" ./kernel;
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
@@ -487,37 +531,6 @@ in {
     version = pins.uboot-aurora.version;
     patches = [ ];
   });
-  mesa = (final.callPackage ./mesa.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-    nvkCrates = final.lib.mapAttrsToList (_: c: {
-      name = c.archive_file;
-      src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
-    }) (pins.mesa-aurora.extra_sources or { });
-  }).overrideAttrs (old: {
-    # Preserve the conventional interface without retaining LLVM in GL's closure.
-    passthru = old.passthru // { opencl = final.aurora-rusticl; };
-  });
-  aurora-lavapipe = final.callPackage ./lavapipe.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-  };
-  aurora-rusticl = final.callPackage ./rusticl.nix {
-    inherit (prev) mesa;
-    src = source "mesa-aurora";
-    inherit (pins.mesa-aurora) version commit;
-  };
-  aurora-fex-mesa = x86.callPackage ./pkgs/fex-mesa.nix {
-    pin = pins.mesa-aurora;
-    mesa64 = guestMesa x86;
-    mesa32 = guestMesa x86_32;
-  };
-  aurora-flatpak-gl = final.callPackage ./flatpak-gl/package.nix {
-    mesaSrc = source "mesa-aurora";
-    mesaPin = pins.mesa-aurora;
-  };
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";
     version = pins.alsa-utils.version;
@@ -546,11 +559,14 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora19";
+    version = "${pins.aurora-audio.version}-aurora21";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/0001-install-no-speaker-graphs.patch) ];
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/0001-install-no-speaker-graphs.patch)
+      (stableFile ./patches/0003-wireplumber-never-restore-a-stored-off-profile.patch)
+    ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
       test ! -e "$out/share/wireplumber/scripts/device/asahi-keep-profile.lua"
@@ -568,6 +584,11 @@ in {
         echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
       fi
       test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      grep -qF 'session.dont-restore-off-profile = true' "$wp"
+      grep -qF 'event:get_properties () ["node.name"]' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+      ! grep -qF 'event:get_subject ().properties' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
       # Every filter the rules create is installed: the microphone graphs.
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
@@ -580,6 +601,43 @@ in {
     # asahi-audio#36 drops asahi-keep-profile.lua and #44 adds asahi-jack-switch.lua.
     passthru = (old.passthru or { }) // { noSpeakerGraphs = true; };
   });
+  # The Asahi speaker DSP for a user who sets aurora.speakers.stack =
+  # "speakersafetyd": the speaker graphs, their FIRs and the raw speaker volume
+  # lock, cut from the same asahi-audio tree with the four Plan A board rules
+  # restored and checked per speaker PCM with aurora-speaker-stack's own check.
+  # modules/audio.nix adds it to WirePlumber only for that opt-out.
+  aurora-audio-legacy-speakers = final.stdenvNoCC.mkDerivation {
+    pname = "aurora-audio-legacy-speakers";
+    version = "${pins.aurora-audio.version}-aurora1";
+    src = source "aurora-audio";
+    patches = [ (stableFile ./patches/0002-legacy-speakers-restore-plan-a-boards.patch) ];
+    nativeBuildInputs = [ final.python3 ];
+    dontConfigure = true;
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      make install DESTDIR="$PWD/full" PREFIX=/usr
+      python3 -I ${./speaker-stack/gen-legacy-speakers.py} ${./speaker-stack/aurora-speaker-stack} full cut
+      mkdir -p "$out/share"
+      cp -a cut/usr/share/asahi-audio "$out/share/"
+      install -Dm644 cut/usr/share/wireplumber/scripts/device/asahi-lock-volume.lua \
+        "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+      install -Dm644 cut/usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf \
+        "$out/share/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf"
+      # The fragment and the graphs point into this output.
+      grep -rlZ /usr/share/asahi-audio "$out/share" | xargs -0 sed -i "s|/usr/share/asahi-audio|$out/share/asahi-audio|g"
+      if grep -rq /usr/share "$out/share"; then echo 'a /usr/share path is left' >&2; exit 1; fi
+      install -Dm644 LICENSE "$out/share/licenses/aurora-audio-legacy-speakers/LICENSE"
+      runHook postInstall
+    '';
+    # WirePlumber's module puts these on the daemon's LV2_PATH.
+    passthru.requiredLv2Packages = [ final.bankstown-lv2 final.lsp-plugins ];
+    meta = {
+      description = "Asahi speaker DSP for the speakersafetyd user opt-out";
+      license = final.lib.licenses.mit;
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   # A VRR-capable output defaults to variable refresh rate: the variable
   # variant of the preferred mode becomes the preferred one, which new monitor
   # configurations use. Saved configurations still win. The same patch is in
@@ -594,6 +652,11 @@ in {
   # The renderer drops the onscreens it queued for power save page flips when
   # it is disposed, before the Cogl display goes away, so gnome-shell does not
   # crash at shutdown while outputs are in power save.
+  # Each stage view keeps its GL viewport within its own framebuffer, so a
+  # scaled built-in panel next to several monitors is not squashed when the
+  # stage is wider than GL's 16384 pixel viewport limit, and a PCI GPU behind
+  # the SoC's platform PCIe bridge (an eGPU) is not taken for the integrated
+  # GPU. The same patches are in fedora-aurora's mutter package.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -602,6 +665,9 @@ in {
       ./patches/mutter-power-save-onscreens-dispose.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
+      ./patches/mutter-ctm-night-light-fallback.patch
+      ./patches/mutter-stage-viewport-within-view-framebuffer.patch
+      ./patches/mutter-udev-pci-gpu-not-platform.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
@@ -629,6 +695,9 @@ in {
   alsa-ucm-conf-asahi = final.callPackage ./pkgs/ucm.nix {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
+    extraPatches = [
+      (stableFile ./patches/0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch)
+    ];
   };
   # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
   # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
@@ -668,7 +737,13 @@ in {
     # the gate's, which also runs as the older daemons' ExecCondition.
     buildInputs = [ final.python3 ];
     nativeCheckInputs = [ final.python3 ];
+    # test_provision.py runs speakerguardd-provision directly (speakerguardd#341):
+    # its #!/usr/bin/python3 does not exist in the build sandbox, so the
+    # scripts point at this interpreter (the one postInstall patches in) first.
     postCheck = ''
+      sed -i '1s@^#!/usr/bin/python3@#!${final.python3}/bin/python3@' \
+        packaging/session/speakerguardd-provision packaging/session/speakerguardd-gate \
+        packaging/session/speakerguardd-selfcheck packaging/session/speakerguardd-session
       python3 -I packaging/session/test_provision.py
       python3 -I packaging/session/test_wiring.py
       python3 -I packaging/session/test_verify.py
@@ -694,6 +769,11 @@ in {
       substituteInPlace $lx/speakerguardd-gate $lx/speakerguardd-provision \
         --replace-fail 'default="aurora-speaker-tuning"' "default=\"$out/bin/aurora-speaker-tuning\""
       substituteInPlace $lx/speakerguardd-gate --replace-fail '["amixer",' '["${final.alsa-utils}/bin/amixer",'
+      # PipeWire's context.exec starts `speakerguardd-session mic`, whose
+      # chain is a second pipewire process: name it by store path, since the
+      # user pipewire.service PATH need not hold a pipewire binary.
+      substituteInPlace $lx/speakerguardd-session \
+        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"'
       patchShebangs --host $lx
       # The fleet gate's data (qualified boards per protection unit), unchanged
       # from upstream. Every per-board value is derived from the Mac's device
@@ -1212,4 +1292,4 @@ in {
       platforms = [ "aarch64-linux" ];
     };
   };
-}
+} // graphicsPackages "mesa-aurora" final.aurora-rusticl

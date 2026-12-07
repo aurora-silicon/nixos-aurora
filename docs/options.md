@@ -270,6 +270,18 @@ The aurora-diag package to use.
 
 **Declared in:** [diag.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/diag.nix)
 
+## `aurora.edge.enable`
+
+Whether to enable Aurora's Edge kernel and Mesa packages, including the matching FEX and Flatpak graphics providers.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Example:** `true`
+
+**Declared in:** [edge.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/edge.nix)
+
 ## `aurora.fexMesa.enable`
 
 Mount x86_64 and i686 Aurora Mesa over the guest rootfs at
@@ -966,9 +978,13 @@ Speaker protection stack for Apple Silicon Macs. The default `"sgv2"`
 runs speakerguardd v2 with `aurora-speaker-upgrade`. Setting
 `"speakersafetyd"` is an explicit user opt-out that disables
 speakerguardd v2 and `aurora-speaker-upgrade`, adds nixpkgs'
-`speakersafetyd` systemd unit and udev rules, installs the privileged
+`speakersafetyd` systemd unit and udev rules, adds the Asahi speaker
+graphs, FIRs and raw speaker volume lock (`aurora-audio-legacy-speakers`)
+to WirePlumber, installs the privileged
 `aurora-speaker-stack interlock-apply` `ExecStartPre` hook, and writes
 `/etc/aurora/speaker-stack.conf` so upgrades preserve the choice.
+interlock-apply refuses to release the speakers on a Mac without an
+Asahi speaker graph.
 
 **Type:** one of "sgv2", "speakersafetyd"
 

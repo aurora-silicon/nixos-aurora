@@ -30,7 +30,9 @@ in {
       description = "CPU power budget for the power-saver profile (Apple silicon)";
       documentation = [ "https://github.com/aurora-silicon/aurora-platform/blob/main/power/README.md" ];
       wantedBy = [ "multi-user.target" ];
-      after = [ "power-profiles-daemon.service" ];
+      # Let multi-user.target pull in this service without waiting for it
+      # (aurora-platform#39): the profile provider can start after multi-user.target.
+      after = [ "multi-user.target" "tuned-ppd.service" "power-profiles-daemon.service" ];
       unitConfig.ConditionPathExists = "/sys/firmware/devicetree/base/cpus";
       path = [ config.systemd.package ];
       serviceConfig = {
@@ -51,7 +53,9 @@ in {
       description = "Power profile legs beyond the CPU budget, and Low Power Mode scheduling (Apple silicon)";
       documentation = [ "https://github.com/aurora-silicon/aurora-platform/blob/main/power/README.md" ];
       wantedBy = [ "multi-user.target" ];
-      after = [ "tuned-ppd.service" "power-profiles-daemon.service" ];
+      # Let multi-user.target pull in this service without waiting for it
+      # (aurora-platform#39): the profile provider can start after multi-user.target.
+      after = [ "multi-user.target" "tuned-ppd.service" "power-profiles-daemon.service" ];
       unitConfig.ConditionPathExists = "/sys/firmware/devicetree/base/cpus";
       path = [ config.systemd.package ];
       # The configuration is read at start.

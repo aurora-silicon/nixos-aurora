@@ -16,7 +16,6 @@ retry that comes sooner than 5 s is still reported, so a sensor that
 never captures cannot spin.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  libfprint/drivers/aurora/aurora.c | 61 ++++++++++++++++++++++++++++---
  1 file changed, 56 insertions(+), 5 deletions(-)

@@ -36,7 +36,6 @@ Remove the timeout source and drop the queued onscreens in dispose,
 before the backend tears down the Clutter context, so they are disposed
 while the Cogl display still exists.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 ---
  src/backends/native/meta-renderer-native.c | 14 +++++++++-----
