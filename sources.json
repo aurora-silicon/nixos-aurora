@@ -39,12 +39,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "bec7272ac66b92e500b293520215afcdbb34fa14",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
-    "nix_hash": "sha256-Xtsdh4zIIioKCPgCwXLh2JvCzw6zpsD/CFmIKrPx+IQ=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/bec7272ac66b92e500b293520215afcdbb34fa14",
+    "archive_root": "mesa-bec7272ac66b92e500b293520215afcdbb34fa14",
+    "sha256": "f49e5a84f0ab8e11f431a5d1b8ad5d9e2863dff78bb4b1f3441920fab1d271c2",
+    "nix_hash": "sha256-9J5ahPCrjhH0MaXRuK1dnihj3/eLtLHzRBkg+rHSccI=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -87,13 +87,13 @@
   "mesa-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/mesa",
     "branch": "aurora-wip",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "tree": "60af2a06e78a8a6016d8ff910b6bd724efe9db7e",
+    "commit": "bec7272ac66b92e500b293520215afcdbb34fa14",
+    "tree": "e2676e37f8b64e935733b68993213f8dc70f88ef",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
-    "nix_hash": "sha256-Xtsdh4zIIioKCPgCwXLh2JvCzw6zpsD/CFmIKrPx+IQ=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/bec7272ac66b92e500b293520215afcdbb34fa14",
+    "archive_root": "mesa-bec7272ac66b92e500b293520215afcdbb34fa14",
+    "sha256": "f49e5a84f0ab8e11f431a5d1b8ad5d9e2863dff78bb4b1f3441920fab1d271c2",
+    "nix_hash": "sha256-9J5ahPCrjhH0MaXRuK1dnihj3/eLtLHzRBkg+rHSccI=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
