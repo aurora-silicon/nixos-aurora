@@ -654,9 +654,11 @@ in {
   # crash at shutdown while outputs are in power save.
   # Each stage view keeps its GL viewport within its own framebuffer, so a
   # scaled built-in panel next to several monitors is not squashed when the
-  # stage is wider than GL's 16384 pixel viewport limit, and a PCI GPU behind
+  # stage is wider than GL's 16384 pixel viewport limit, a PCI GPU behind
   # the SoC's platform PCIe bridge (an eGPU) is not taken for the integrated
-  # GPU. The same patches are in fedora-aurora's mutter package.
+  # GPU, and unplugged secondary GPUs are removed and their DRM/GBM fds
+  # released so hot-unplugging an eGPU does not leave stale devices or leak
+  # driver references. The same patches are in fedora-aurora's mutter package.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -668,6 +670,7 @@ in {
       ./patches/mutter-ctm-night-light-fallback.patch
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
+      ./patches/mutter-remove-unplugged-secondary-gpus.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
