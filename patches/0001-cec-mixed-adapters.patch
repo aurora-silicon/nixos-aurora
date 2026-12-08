@@ -1,0 +1,126 @@
+From a06faa5b433f96859609558617fd0a307dc27c2e Mon Sep 17 00:00:00 2001
+From: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 02:36:55 +1100
+Subject: [PATCH] cec: keep built-in adapter selection working with non-Apple
+ CEC devices
+
+In adapters(), the final non-Apple CEC device (such as a USB CEC dongle) made the loop's trailing 'is_apple ... && echo ...' return non-zero. With 'set -o pipefail', resolve_dev()'s 'adapters | head -n 1 | grep .' treated the whole enumeration as failed and exited 1 even after printing the valid built-in apple-dcp adapter.
+
+Return 0 from adapters() once enumeration finishes, and select the first existing built-in adapter in resolve_dev() without piping through head (also avoiding SIGPIPE under pipefail when multiple apple-dcp adapters exist).
+
+Add unit tests covering mixed apple-dcp + USB adapters in both orders (verifying default selection picks the built-in adapter while explicit USB selection is still rejected) and multiple apple-dcp adapters.
+
+Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+---
+ cec/aurora-cec    | 13 ++++++++--
+ tests/test_cec.py | 62 +++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 73 insertions(+), 2 deletions(-)
+
+diff --git a/cec/aurora-cec b/cec/aurora-cec
+index c12af48..5a303fb 100755
+--- a/cec/aurora-cec
++++ b/cec/aurora-cec
+@@ -60,8 +60,11 @@ adapters() {
+   local path
+   for path in "$SYSFS"/bus/cec/devices/cec*; do
+     [[ -e $path ]] || continue
+-    is_apple "${path##*/}" && echo "${path##*/}"
++    if is_apple "${path##*/}"; then
++      echo "${path##*/}"
++    fi
+   done
++  return 0
+ }
+ 
+ resolve_dev() {
+@@ -71,7 +74,13 @@ resolve_dev() {
+     [[ -e $DEV/$dev ]] && is_apple "$dev" && echo "$dev" && return 0
+     return 1
+   fi
+-  adapters | head -n 1 | grep .
++  local first
++  for first in $(adapters); do
++    [[ -e $DEV/$first ]] || continue
++    echo "$first"
++    return 0
++  done
++  return 1
+ }
+ 
+ phys_addr() { ctl 0.3 "$1" -x | tail -n 1; }
+diff --git a/tests/test_cec.py b/tests/test_cec.py
+index 130cdf7..a6494f4 100644
+--- a/tests/test_cec.py
++++ b/tests/test_cec.py
+@@ -296,6 +296,68 @@ class AuroraCec(unittest.TestCase):
+         self.assertIn('no active HDMI sink', r.stderr)
+         self.assertFalse(any('--active-source' in c for c in self.calls()))
+ 
++    def test_mixed_apple_then_usb_selects_builtin(self):
++        self.adapter('cec0', 'apple-dcp')
++        self.adapter('cec1', 'pulse8-cec')
++        (self.state / 'la').write_text('4\n')
++        (self.state / 'tv_power').write_text('on (0x00)\n')
++
++        r_st = self.run_cec('status')
++        self.assertEqual(r_st.returncode, 0, r_st.stderr)
++        self.assertIn('cec0: PA=1.0.0.0 LA=4 tv_power=on (0x00) audio_la=0', r_st.stdout)
++
++        r_wk = self.run_cec('wake')
++        self.assertEqual(r_wk.returncode, 0, r_wk.stderr)
++        self.assertIn('cec0: TV on, input set to 1.0.0.0', r_wk.stdout)
++
++        r_in = self.run_cec('input')
++        self.assertEqual(r_in.returncode, 0, r_in.stderr)
++        self.assertIn('cec0: input set to 1.0.0.0', r_in.stdout)
++
++        r_vol = self.run_cec('volume-up')
++        self.assertEqual(r_vol.returncode, 0, r_vol.stderr)
++        self.assertIn('cec0: volume-up (LA 0)', r_vol.stdout)
++
++        r_sb = self.run_cec('standby')
++        self.assertEqual(r_sb.returncode, 0, r_sb.stderr)
++        self.assertIn('cec0: TV standby', r_sb.stdout)
++
++        r_sp = self.run_cec('suspend')
++        self.assertEqual(r_sp.returncode, 0, r_sp.stderr)
++        self.assertIn('cec0: TV standby', r_sp.stdout)
++
++        for verb in ('status', 'input', 'standby', 'volume-up'):
++            r_usb = self.run_cec(verb, 'cec1')
++            self.assertEqual(r_usb.returncode, 1)
++            self.assertIn('no apple-dcp CEC adapter', r_usb.stderr)
++
++        self.assertFalse(any('cec1' in c for c in self.calls()), self.calls())
++
++    def test_mixed_usb_then_apple_selects_builtin(self):
++        self.adapter('cec0', 'pulse8-cec')
++        self.adapter('cec1', 'apple-dcp')
++        (self.state / 'la').write_text('4\n')
++        (self.state / 'tv_power').write_text('on (0x00)\n')
++
++        r_st = self.run_cec('status')
++        self.assertEqual(r_st.returncode, 0, r_st.stderr)
++        self.assertIn('cec1: PA=1.0.0.0 LA=4 tv_power=on (0x00) audio_la=0', r_st.stdout)
++
++        r_usb = self.run_cec('status', 'cec0')
++        self.assertEqual(r_usb.returncode, 1)
++        self.assertIn('no apple-dcp CEC adapter', r_usb.stderr)
++        self.assertFalse(any('cec0' in c for c in self.calls()), self.calls())
++
++    def test_multiple_apple_adapters_default_selection(self):
++        self.adapter('cec0', 'apple-dcp')
++        self.adapter('cec1', 'apple-dcp')
++        (self.state / 'la').write_text('4\n')
++        (self.state / 'tv_power').write_text('on (0x00)\n')
++
++        r_st = self.run_cec('status')
++        self.assertEqual(r_st.returncode, 0, r_st.stderr)
++        self.assertIn('cec0: PA=1.0.0.0 LA=4 tv_power=on (0x00) audio_la=0', r_st.stdout)
++
+ 
+ if __name__ == '__main__':
+     unittest.main()
+-- 
+2.54.0
+

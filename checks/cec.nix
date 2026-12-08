@@ -82,5 +82,22 @@ in assert lib.assertMsg (lib.all (c: c.aurora.cec.enable
      status_out=$(AURORA_CEC_SYSFS="$work/sys" AURORA_CEC_DEV="$work/dev" AURORA_CEC_CTL="${fakeCecCtl}" \
        ${package}/bin/aurora-cec status)
      printf '%s\n' "$status_out" | grep -Fx 'cec0: PA=1.0.0.0 LA=4 tv_power=on (0x00) audio_la=0'
+
+     # Mixed Apple DCP cec0 + USB cec1: default selection must still pick cec0
+     # while explicit USB selection stays rejected.
+     mkdir -p "$work/sys/devices/platform/usb/cec1" \
+              "$work/sys/bus/platform/drivers/pulse8-cec"
+     ln -s ../../../devices/platform/usb/cec1 "$work/sys/bus/cec/devices/cec1"
+     ln -s ../../../bus/platform/drivers/pulse8-cec "$work/sys/devices/platform/usb/driver"
+     touch "$work/dev/cec1"
+
+     mixed_out=$(AURORA_CEC_SYSFS="$work/sys" AURORA_CEC_DEV="$work/dev" AURORA_CEC_CTL="${fakeCecCtl}" \
+       ${package}/bin/aurora-cec status)
+     printf '%s\n' "$mixed_out" | grep -Fx 'cec0: PA=1.0.0.0 LA=4 tv_power=on (0x00) audio_la=0'
+     if AURORA_CEC_SYSFS="$work/sys" AURORA_CEC_DEV="$work/dev" AURORA_CEC_CTL="${fakeCecCtl}" \
+       ${package}/bin/aurora-cec status cec1 2>/dev/null; then
+       echo "expected explicit USB cec1 selection to fail" >&2
+       exit 1
+     fi
      touch "$out"
    ''

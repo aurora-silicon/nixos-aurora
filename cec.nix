@@ -9,6 +9,9 @@ in stdenvNoCC.mkDerivation {
     url = pin.source_url;
     hash = pin.nix_hash;
   };
+  patches = [
+    ./patches/0001-cec-mixed-adapters.patch
+  ];
   nativeBuildInputs = [ makeWrapper ];
   buildInputs = [ bash ];
   dontBuild = true;
