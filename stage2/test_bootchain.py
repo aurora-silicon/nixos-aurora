@@ -882,10 +882,45 @@ class TrialTests(unittest.TestCase):
                                   ('1.0.0', True), ('1.6.1', False), ('unknown', False)]:
             self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version.encode() + b'\0')
             self.assertEqual(update.supports_trial(), expected, version)
-        # aura#313 renames the property; Stage 2 writes the old name too until 2027-02-28.
-        self.put('/proc/device-tree/chosen/aurora,aura-stage1-version', b'1.6.1\0')
-        self.assertTrue(update.supports_trial())
-        self.put('/proc/device-tree/chosen/aura,stage1-version', b'2.0.0\0')
+        # aura#313 renames the property and copies its value, which can be stock
+        # m1n1's: the new name gets the same qualification (LEGACY-ASAHI(2027-02-28)).
+        new = '/proc/device-tree/chosen/aurora,aura-stage1-version'
+        self.put(new, b'1.6.1\0')
+        self.assertFalse(update.supports_trial())
+        for version, expected in [('1.0.0b3', False), ('1.0.0b4', True), ('1.6.1', False)]:
+            self.put(new, version.encode() + b'\0')
+            self.assertEqual(update.supports_trial(), expected, version)
+        old = '/proc/device-tree/chosen/asahi,m1n1-stage1-version'
+        aura = '/proc/device-tree/chosen/aura,stage1-version'
+        # A stock value under the new name wins over the old name and stays unqualified.
+        self.put(old, b'1.0.0b4\0')
+        self.put(new, b'1.6.1\0')
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        (self.root / old.lstrip('/')).unlink()
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        # A blank, NUL-led, whitespace, malformed or non-ASCII new name falls back
+        # to a valid old one; bytes after the first NUL are ignored.
+        self.put(old, b'1.0.0b4\0')
+        for raw in (b'', b'\0', b' \0', b' \n\0', b'\0foo', b'unknown\0', b'\xff\xfe\0'):
+            self.put(new, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+            self.assertTrue(update.supports_trial(), raw)
+        self.put(new, b'1.0.0b4\0junk')
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        # An unreadable property counts as absent.
+        (self.root / new.lstrip('/')).unlink()
+        (self.root / new.lstrip('/')).mkdir()
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        (self.root / new.lstrip('/')).rmdir()
+        # Blank or NUL-led aura,stage1-version does not mask the legacy names.
+        for raw in (b' \0', b'\0foo'):
+            self.put(aura, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+        # aura,stage1-version stays authoritative.
+        self.put(aura, b'2.0.0\0')
+        self.assertEqual(update.stage1_version(), ('2.0.0', True))
         self.assertTrue(update.supports_trial())
 
     def test_display_alias_required_in_board_tree(self):
@@ -1939,6 +1974,15 @@ class KernelTransactionTests(unittest.TestCase):
                  + start + b' 0 0\n')
         self.update(AURORA_RPM_TRANSACTION_PID='4242').begin_transaction()
         self.assertTrue(self.record.exists())
+        # Its remove phases run under it: dnf5 -> %preun -> kernel-install -> this hook.
+        self.run_under(4242)
+
+    def run_under(self, parent):
+        """Make this test process a child of kernel-install (pid 5000), a child of parent."""
+        self.put('/proc/5000/stat', f'5000 (kernel-install) S {parent} 5000 5000 0 -1 0 0 0 0 0 0 0 0 0 '
+                 '20 0 1 0 987700 0 0\n'.encode())
+        self.put(f'/proc/{os.getpid()}/stat', f'{os.getpid()} (python3) R 5000 5000 5000 0 -1 0 0 0 0 0 '
+                 '0 0 0 0 20 0 1 0 987800 0 0\n'.encode())
 
     def end(self):
         """The transaction's closing file triggers."""
@@ -2110,6 +2154,44 @@ class KernelTransactionTests(unittest.TestCase):
                 self.assertFalse(self.update('remove', self.DEFAULT).defer_remove())
                 self.assertFalse(self.record.exists())
 
+    def test_a_live_record_defers_only_removals_run_under_its_process(self):
+        # A daemon such as packagekitd ran a transaction that stopped before
+        # its closing triggers, and is still running: its record stays live.
+        self.boot_setup()
+        self.begin()
+        self.run_under(1)  # kernel-install run from a shell, not by the daemon.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.remove_default_for_good()
+        self.assertNotIn('removed inside a package transaction', out.getvalue())
+        # Acted at once: GRUB's next kernel gets its own trees, nothing waits for a refresh.
+        self.assert_trial_for(self.OLDER)
+        # The record is the daemon's transaction's, and stays for its own phases.
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [])
+        self.run_under(4242)
+        self.assertTrue(self.update('remove', self.OLDER).defer_remove())
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [self.OLDER])
+
+    def test_a_removal_run_under_the_recorded_process_defers(self):
+        self.boot_setup()
+        self.begin()
+        self.assertTrue(self.update('remove', self.DEFAULT).defer_remove())
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [self.DEFAULT])
+
+    def test_runs_under_follows_the_parent_chain(self):
+        self.boot_setup()
+        self.run_under(4242)
+        update = self.update()
+        self.assertTrue(update.runs_under(5000))
+        self.assertTrue(update.runs_under(4242))
+        self.assertFalse(update.runs_under(4343))
+        # A broken chain (a parent that has exited) is not a descendant.
+        (self.root / 'proc/5000/stat').unlink()
+        self.assertFalse(update.runs_under(4242))
+        # A cycle ends the walk.
+        self.put('/proc/5000/stat', f'5000 (x) S {os.getpid()} 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0\n'.encode())
+        self.assertFalse(update.runs_under(4242))
+
     def leave_record_of_a_downgrade(self):
         # Erasing this updater runs its pre-transaction trigger but not its
         # closing ones, so the record outlives the dnf process that wrote it.
@@ -2173,6 +2255,172 @@ class KernelTransactionTests(unittest.TestCase):
         update = self.update('add', self.NEW)
         menu = update.boot_menu(update.kernel_images())
         self.assertEqual(menu[0], (self.entry_id(self.NEW), self.NEW, ''))
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class RefusedAddTests(unittest.TestCase):
+    """A kernel add whose Stage 2 update is refused, through kernel-install's later plugins."""
+    setUp = BootchainTests.setUp
+    put = BootchainTests.put
+    dtb = BootchainTests.dtb
+    kernel = BootchainTests.kernel
+    MACHINE = KernelTransactionTests.MACHINE
+    OLDER = KernelTransactionTests.OLDER
+    DEFAULT = KernelTransactionTests.DEFAULT
+    NEW = KernelTransactionTests.NEW
+    LOCAL = KernelTransactionTests.LOCAL
+    boot_setup = KernelTransactionTests.boot_setup
+    install = KernelTransactionTests.install
+    entry_id = KernelTransactionTests.entry_id
+    entry = KernelTransactionTests.entry
+    set_default = KernelTransactionTests.set_default
+    update = KernelTransactionTests.update
+    assert_no_trial = KernelTransactionTests.assert_no_trial
+    assert_trial_for = KernelTransactionTests.assert_trial_for
+    NEWER = '7.3.0-42.fc44.aurora.aarch64'
+    STALE = '7.3.0-40.s2r7.fc44.aurora.aarch64+'
+
+    def stale_kernel(self):
+        """A hand-installed kernel with a boot entry but no device trees, as a local experiment leaves it."""
+        self.put(f'/boot/vmlinuz-{self.STALE}', b'local kernel')
+        self.entry(self.STALE)
+
+    def kernel_install_add(self, version):
+        """kernel-install add: this plugin as its entry point runs it, then the later plugins if it passed."""
+        settings = dict(self.env, AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION=version)
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log), contextlib.redirect_stdout(io.StringIO()):
+            status = bootchain.main(['--check'], self.root, settings)
+            status = bootchain.main(['--finish-add'] if status else [], self.root, settings)
+        if status == 0:
+            # dracut's initramfs and GRUB's boot entry, which becomes the default.
+            self.put(f'/boot/initramfs-{version}.img', b'initramfs')
+            self.entry(version)
+            self.set_default(version)
+        return status, log.getvalue()
+
+    def installed(self, version):
+        """Whether the kernel has its initramfs and its boot entry."""
+        return ((self.root / f'boot/initramfs-{version}.img').is_file(),
+                (self.root / f'boot/loader/entries/{self.entry_id(version)}.conf').is_file())
+
+    def assert_stopped(self, status, log, version):
+        self.assertEqual(status, 1, log)
+        self.assertIn(f'kernel-install stops before kernel {version} gets an initramfs', log)
+        self.assertIn(f'`sudo kernel-install add {version} /usr/lib/modules/{version}/vmlinuz`', log)
+        self.assertEqual(self.installed(version), (False, False))
+
+    def test_a_stale_entry_without_trees_keeps_stage2_and_the_new_kernel_installs(self):
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'kernel {self.STALE} has no DTB directory', log)
+        self.assertIn(f'WARNING: Stage 2 was not updated for kernel {self.NEW}', log)
+        self.assertIn(f'm1n1/boot.bin carries the apple,j413 device tree of kernel {self.DEFAULT}', log)
+        self.assertEqual(self.installed(self.NEW), (True, True))
+        # Stage 2, its backup and /boot/dtb are exactly as they were.
+        self.assert_no_trial()
+        self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
+        self.assertEqual(os.readlink(self.link), f'dtb-{self.DEFAULT}')
+        self.assertFalse((self.root / f'boot/dtb-{self.NEW}').exists())
+        # Once the local kernel is gone, an update stages the new default kernel's trees.
+        (self.root / f'boot/loader/entries/{self.entry_id(self.STALE)}.conf').unlink()
+        (self.root / f'boot/vmlinuz-{self.STALE}').unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.update().apply()
+        self.assert_trial_for(self.NEW)
+
+    def test_a_kernel_of_another_generation_than_the_kept_trees_stops_kernel_install(self):
+        # Generation 1 fallbacks refuse generation 2 trees, and the kept
+        # generation 1 trees are not shown to boot the new kernel.
+        self.boot_setup()
+        self.trees[self.NEW] = self.kernel(self.NEW, 6, generation=2).read_bytes()
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertIn('require an older generation', log)
+        self.assertIn(f'no installed kernel of DT ABI generation 2 ships the apple,j413 device tree '
+                      f'in m1n1/boot.bin', log)
+        self.assert_stopped(status, log, self.NEW)
+        self.assert_no_trial()
+        self.assertEqual(os.readlink(self.link), f'dtb-{self.DEFAULT}')
+
+    def test_kept_trees_that_no_installed_kernel_ships_stop_kernel_install(self):
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        self.live = b'AURA' + self.dtb('j413', 9) + gzip.compress(b'U-BOOT', mtime=0)
+        self.target.write_bytes(self.live)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertIn('no installed kernel of DT ABI generation 1 ships the apple,j413 device tree '
+                      'in m1n1/boot.bin', log)
+        self.assert_stopped(status, log, self.NEW)
+        self.assert_no_trial()
+
+    def test_kept_trees_of_several_payload_profiles_must_all_be_shipped(self):
+        # aura can rank an earlier tree for the board above a later one by the
+        # firmware's payload profile, so the last tree is not necessarily the
+        # loaded one: an unshipped tree anywhere in the image stops kernel-install.
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        shipped = self.trees[self.DEFAULT]
+        for live in (self.dtb('j413', 9) + shipped, shipped + self.dtb('j413', 9)):
+            with self.subTest(unshipped_first=live.startswith(self.dtb('j413', 9))):
+                self.target.write_bytes(b'AURA' + live + gzip.compress(b'U-BOOT', mtime=0))
+                status, log = self.kernel_install_add(self.NEW)
+                self.assertIn('no installed kernel of DT ABI generation 1 ships every apple,j413 device '
+                              'tree in m1n1/boot.bin', log)
+                self.assert_stopped(status, log, self.NEW)
+        # Two shipped profiles prove it.
+        self.target.write_bytes(b'AURA' + shipped + self.trees[self.NEW] + gzip.compress(b'U-BOOT', mtime=0))
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'm1n1/boot.bin carries the apple,j413 device trees of kernel {self.DEFAULT}, {self.NEW}', log)
+
+    def test_an_armed_trial_must_carry_shipped_trees_too(self):
+        self.boot_setup()
+        self.install(self.NEW, 6)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assert_trial_for(self.NEW)
+        armed = self.candidate.read_bytes()
+        self.stale_kernel()
+        self.install(self.NEWER, 7)
+        status, log = self.kernel_install_add(self.NEWER)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'm1n1/boot.bin.next carries the apple,j413 device tree of kernel {self.NEW}', log)
+        self.assertEqual(self.candidate.read_bytes(), armed)
+        # The next boot tries the armed candidate first, so its trees count as well.
+        self.candidate.write_bytes(b'AURA' + self.dtb('j413', 9) + gzip.compress(b'U-BOOT', mtime=0))
+        later = '7.3.0-43.fc44.aurora.aarch64'
+        self.install(later, 8)
+        status, log = self.kernel_install_add(later)
+        self.assertIn('ships the apple,j413 device tree in m1n1/boot.bin.next', log)
+        self.assert_stopped(status, log, later)
+
+    def test_finishing_needs_an_added_kernel(self):
+        self.boot_setup()
+        with self.assertRaisesRegex(bootchain.Refused, 'requires an add action'):
+            self.update().finish_add()
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class Stage2TreeTests(unittest.TestCase):
+    dtb = BootchainTests.dtb
+
+    def test_the_trees_run_from_after_aura_to_u_boots_gzip_stream(self):
+        first, second = self.dtb('j413', 1), self.dtb('j413', 2)
+        other = self.dtb('j700', 1)
+        aura = b'AURA' + bootchain.FDT_MAGIC + b'\xff' * 60  # A magic inside aura is not a tree.
+        image = aura + first + other + second + gzip.compress(b'U-BOOT', mtime=0) + b'display=1\n'
+        self.assertEqual(bootchain.stage2_dtbs(image), [first, other, second])
+        # Every tree for the board counts: aura picks one by the payload profile.
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image + first, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j316c'), [])
+        self.assertEqual(bootchain.stage2_dtbs(b'GOOD-STAGE2'), [])
+        self.assertEqual(bootchain.stage2_dtbs(aura + first), [])
 
 
 if __name__ == '__main__':
