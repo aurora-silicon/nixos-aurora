@@ -78,21 +78,33 @@ class NixosTrialTests(unittest.TestCase):
             self.put('/stage2/dtb-abi', f'{abi}\n'.encode())
         return payload
 
-    def generation(self, number, kernel, abi=None, profile='system', specialisations=()):
+    def generation(
+        self,
+        number,
+        kernel,
+        abi=None,
+        profile='system',
+        specialisations=(),
+        nixos_version=True,
+        bootspec=True,
+    ):
         """A system profile link to a toplevel, as nixos-rebuild leaves it."""
         toplevel = self.root / f'nix/store/{profile}-{number}-toplevel'
         toplevel.mkdir(parents=True)
-        (toplevel / 'nixos-version').write_text('26.05\n')
+        if nixos_version:
+            (toplevel / 'nixos-version').write_text('26.05\n')
         image = self.root / f'nix/store/{kernel}/Image'
         image.parent.mkdir(parents=True, exist_ok=True)
         image.touch()
         (toplevel / 'kernel').symlink_to(image)
         if abi is not None:
             (toplevel / 'aurora-dtb-abi').write_text(f'{abi}\n')
+        spec_json = {}
         for name, special_kernel, special_abi in specialisations:
             special = self.root / f'nix/store/{profile}-{number}-{name}'
             special.mkdir()
-            (special / 'nixos-version').write_text('26.05\n')
+            if nixos_version:
+                (special / 'nixos-version').write_text('26.05\n')
             other = self.root / f'nix/store/{special_kernel}/Image'
             other.parent.mkdir(parents=True, exist_ok=True)
             other.touch()
@@ -101,6 +113,31 @@ class NixosTrialTests(unittest.TestCase):
                 (special / 'aurora-dtb-abi').write_text(f'{special_abi}\n')
             (toplevel / 'specialisation').mkdir(exist_ok=True)
             (toplevel / 'specialisation' / name).symlink_to(special)
+            spec_json[name] = {
+                'org.nixos.bootspec.v1': {
+                    'init': f'/nix/store/{profile}-{number}-{name}/init',
+                    'initrd': f'/nix/store/{profile}-{number}-{name}/initrd',
+                    'kernel': f'/nix/store/{special_kernel}/Image',
+                    'kernelParams': [],
+                    'label': f'NixOS {number} ({name})',
+                    'system': 'aarch64-linux',
+                    'toplevel': f'/nix/store/{profile}-{number}-{name}',
+                },
+                'org.nixos.specialisation.v1': {},
+            }
+        if bootspec:
+            (toplevel / 'boot.json').write_text(json.dumps({
+                'org.nixos.bootspec.v1': {
+                    'init': f'/nix/store/{profile}-{number}-toplevel/init',
+                    'initrd': f'/nix/store/{profile}-{number}-toplevel/initrd',
+                    'kernel': f'/nix/store/{kernel}/Image',
+                    'kernelParams': [],
+                    'label': f'NixOS {number}',
+                    'system': 'aarch64-linux',
+                    'toplevel': f'/nix/store/{profile}-{number}-toplevel',
+                },
+                'org.nixos.specialisation.v1': spec_json,
+            }))
         base = self.root / 'nix/var/nix/profiles'
         if profile != 'system':
             base = base / 'system-profiles'
@@ -374,6 +411,37 @@ class NixosTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, r'system-2 \(generation 0\)'):
             self.stage2(self.payload + b'chosen.bootargs=quiet\n')
             nixos_stage2.NixosUpdate(self.root, self.env).check_generations()
+        # GRUB configurationLimit = 0 emits zero historical entries.
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
+        nixos_stage2.NixosUpdate(self.root, self.env).check_generations()
+
+    def test_systemd_boot_configuration_limit_zero_is_unlimited(self):
+        self.generation(2, 'kernel-7.1', abi=0)
+        for number in (3, 4):
+            self.generation(number, 'kernel-7.3', abi=1)
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '2'
+        self.update().check_generations()
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
+        with self.assertRaisesRegex(Refused, r'systemd-boot still lists system-2 \(generation 0\)'):
+            self.update().check_generations()
+
+    def test_loader_generation_eligibility_matches_grub_and_systemd_boot(self):
+        # ABI 0 generation with a valid BootSpec (boot.json) and no GRUB marker.
+        self.generation(2, 'kernel-7.1', abi=0, nixos_version=False, bootspec=True)
+        # ABI 0 generation with only the GRUB marker and no BootSpec.
+        self.generation(3, 'kernel-7.0', abi=0, nixos_version=True, bootspec=False)
+
+        # GRUB sees system-3 (nixos-version) and skips system-2 (no nixos-version).
+        with self.assertRaisesRegex(Refused, r'GRUB still lists system-3 \(generation 0\)'):
+            self.update().check_generations()
+        self.assertEqual(set(self.update().retained()), {'system-1', 'system-3'})
+
+        # systemd-boot sees system-2 (boot.json) and skips system-3 (no boot.json).
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        with self.assertRaisesRegex(Refused, r'systemd-boot still lists system-2 \(generation 0\)'):
+            self.update().check_generations()
+        self.assertEqual(set(self.update().retained()), {'system-1', 'system-2'})
 
     def test_specialisations_and_named_profiles_are_listed(self):
         self.generation(2, 'kernel-7.3', abi=1, specialisations=[('old', 'kernel-7.1', 0)])
@@ -382,6 +450,19 @@ class NixosTrialTests(unittest.TestCase):
         shutil.rmtree(self.root / 'nix/store/system-2-toplevel/specialisation')
         self.generation(1, 'kernel-7.0', abi=0, profile='work')
         with self.assertRaisesRegex(Refused, r'work-1 \(generation 0\).*system-profiles/work --delete-generations 1'):
+            self.install()
+        self.unchanged()
+
+    def test_systemd_boot_includes_hyphenated_named_profiles(self):
+        self.generation(2, 'kernel-7.3', abi=1)
+        self.generation(1, 'kernel-7.0', abi=0, profile='work-rescue')
+        # GRUB ignores profile names outside [A-Za-z0-9_]+, while systemd-boot retains them.
+        self.update().check_generations()
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        with self.assertRaisesRegex(
+            Refused,
+            r'systemd-boot still lists work-rescue-1 \(generation 0\).*system-profiles/work-rescue --delete-generations 1',
+        ):
             self.install()
         self.unchanged()
 

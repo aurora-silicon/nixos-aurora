@@ -5,7 +5,7 @@
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
     ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./m5-platform.nix
-    ./nixpkgs-grub.nix ];
+    ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
     default = "kde";
@@ -36,10 +36,10 @@
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
     networking.hostName = lib.mkDefault "aurora";
     networking.networkmanager.enable = true;
-    boot.loader.grub.enable = true;
-    boot.loader.grub.efiSupport = true;
-    boot.loader.grub.efiInstallAsRemovable = true;
-    boot.loader.grub.device = "nodev";
+    boot.loader.grub.enable = lib.mkDefault (!config.boot.loader.systemd-boot.enable);
+    boot.loader.grub.efiSupport = lib.mkDefault true;
+    boot.loader.grub.efiInstallAsRemovable = lib.mkDefault true;
+    boot.loader.grub.device = lib.mkDefault "nodev";
     # MTE stays off on the M5 (T8142) until it is qualified there. The M5 Pro
     # and Max (T6050) run with MTE: aura reserves the tag storage, and without
     # that reservation the kernel keeps MTE off by itself.
