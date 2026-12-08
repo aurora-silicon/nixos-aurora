@@ -446,6 +446,11 @@ in {
   # 1009: display audio nodes carry the ELD product name (upstream efb5aa06).
   # 1010: a stream whose start the driver refused is prepared again on the next
   # start (it failed every later start with -EPIPE until PipeWire restarted).
+  # 1013-1014: upstream b71b90721d and 2daeb938a8, a client going idle or
+  # reactivating mid-cycle no longer stalls the graph cycle (speaker XRUN and
+  # pop on a seek or short sound). 1015: a filter-graph volume control with
+  # soft-mute = false carries the mute itself, so a mute no longer cuts the
+  # speaker graph's input and makes its filters ring.
   # 1000-1004: AirPlay (RAOP)
   # sender fixes. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
@@ -463,6 +468,9 @@ in {
       ./patches/pipewire/1010-alsa-prepare-a-stream-again-after-its-start-failed.patch
       ./patches/pipewire/1011-alsa-announce-an-HDMI-DP-node-again-when-its-monitor.patch
       ./patches/pipewire/1012-alsa-use-the-ELD-product-name-as-the-HDMI-DP-node-an.patch
+      ./patches/pipewire/1013-impl-node-don-t-update-the-driver-pending-state.patch
+      ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
+      ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
     ];
     doCheck = true;
   });
