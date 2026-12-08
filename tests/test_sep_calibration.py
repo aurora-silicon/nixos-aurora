@@ -351,6 +351,24 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(extractor.discover_isc_inputs(lsblk_run(*disks), tree),
                                  [Path("/dev/nvme0n1p1")])
 
+    def test_aurora_esp_preferred_and_degenerate_falls_back_to_asahi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = self.tree(directory, None)
+            chosen = tree / "chosen"
+            chosen.mkdir()
+            (chosen / "aurora,efi-system-partition").write_bytes(self.UUID.encode() + b"\0")
+            self.assertEqual(extractor.discover_isc_inputs(lsblk_run(self.INTERNAL, self.PLUGGED), tree),
+                             [Path("/dev/nvme0n1p1")])
+            (chosen / "asahi,efi-system-partition").write_bytes(self.UUID.encode() + b"\0")
+            for bad in (b"", b"\0", b"  \n\0", b"\0" + self.UUID.encode(), b"\xff\xfe\0", b"not-a-uuid\0"):
+                (chosen / "aurora,efi-system-partition").write_bytes(bad)
+                self.assertEqual(extractor.discover_isc_inputs(lsblk_run(self.INTERNAL, self.PLUGGED), tree),
+                                 [Path("/dev/nvme0n1p1")])
+            (chosen / "aurora,efi-system-partition").unlink()
+            (chosen / "aurora,efi-system-partition").mkdir()
+            self.assertEqual(extractor.discover_isc_inputs(lsblk_run(self.INTERNAL, self.PLUGGED), tree),
+                             [Path("/dev/nvme0n1p1")])
+
     def test_discovery_without_a_known_esp_is_refused_cleanly(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RuntimeError, "pass the container's block device"):

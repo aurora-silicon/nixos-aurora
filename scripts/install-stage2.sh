@@ -28,8 +28,26 @@ source_dir=${1:-}
 esp=${2:-}
 toplevel=${3:-}
 # Where the booted Stage 2 records the partition UUID of its ESP.
-device_tree_esp=${AURORA_DEVICE_TREE_ESP:-/proc/device-tree/chosen/asahi,efi-system-partition}
+device_tree_chosen=${AURORA_DEVICE_TREE_CHOSEN:-/proc/device-tree/chosen}
+device_tree_esp=${AURORA_DEVICE_TREE_ESP:-}
 device_tree_compatible=${AURORA_DEVICE_TREE_COMPATIBLE:-/proc/device-tree/compatible}
+
+read_esp_value() {
+  local path=$1 val=''
+  [[ -f $path && -r $path ]] || return 1
+  IFS= read -r -d '' val < "$path" || true
+  val=${val#"${val%%[![:space:]]*}"}
+  val=${val%"${val##*[![:space:]]}"}
+  [[ -n $val ]] || return 1
+  printf '%s\n' "${val,,}"
+}
+
+read_esp_uuid() {
+  local val
+  val=$(read_esp_value "$1") || return 1
+  [[ $val =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || return 1
+  printf '%s\n' "$val"
+}
 
 refuse() {
   echo "aurora-install-stage2: $*; the ESP Stage 2 was left unchanged" >&2
@@ -77,8 +95,23 @@ mountpoint -q "$esp" || refuse "$esp is not mounted"
 # The last entry is the file system on top at the mount point.
 [[ $(findmnt -n -o FSTYPE --mountpoint "$esp" | tail -n 1) == vfat ]] || refuse "$esp is not a FAT ESP"
 device=$(findmnt -n -o SOURCE --mountpoint "$esp" | tail -n 1)
-if [[ -r $device_tree_esp ]]; then
-  booted=$(tr -d '\000' < "$device_tree_esp" | tr '[:upper:]' '[:lower:]')
+booted=''
+have_dt_esp=0
+if [[ -n $device_tree_esp ]]; then
+  if [[ -r $device_tree_esp ]]; then
+    have_dt_esp=1
+    booted=$(read_esp_value "$device_tree_esp" || true)
+  fi
+else
+  # LEGACY-ASAHI(2027-02-28): aura before the rename writes only the asahi, name.
+  aurora_esp=$device_tree_chosen/aurora,efi-system-partition
+  asahi_esp=$device_tree_chosen/asahi,efi-system-partition
+  if [[ -r $aurora_esp || -r $asahi_esp ]]; then
+    have_dt_esp=1
+    booted=$(read_esp_uuid "$aurora_esp" || read_esp_uuid "$asahi_esp" || read_esp_value "$asahi_esp" || true)
+  fi
+fi
+if (( have_dt_esp )); then
   mounted=$(lsblk -n -d -o PARTUUID "$device" | tr '[:upper:]' '[:lower:]')
   [[ -n $booted && $booted == "$mounted" ]] || refuse "$esp ($mounted) is not the ESP this Mac booted from ($booted)"
 fi
