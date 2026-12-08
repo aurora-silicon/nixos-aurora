@@ -463,7 +463,7 @@ m.Update(root, env).apply()
         self.assertIn('DT ABI generation 2', message)
         self.assertIn('7.1 (generation 0), 7.2 (generation 1)', message)
         self.assertIn("sudo dnf remove '/usr/lib/modules/7.1/vmlinuz' '/usr/lib/modules/7.2/vmlinuz'", message)
-        self.assertIn('sudo update-m1n1', message)
+        self.assertIn('sudo update-aura', message)
         self.assertNotIn('\n', message)
         self.unchanged()
         self.assertTrue((self.root / 'usr/lib/modules/7.1/vmlinuz').exists())
@@ -1920,7 +1920,7 @@ class KernelTransactionTests(unittest.TestCase):
         self.candidate = self.target.with_name('boot.bin.next')
         self.receipt = self.target.with_name('boot.bin.next.json')
         self.attempts = self.root / 'var/lib/aurora-stage2/attempts'
-        self.record = self.root / 'run/update-m1n1/transaction'
+        self.record = self.root / 'run/update-aura/transaction'
         self.trees = {}
         for cells, version in enumerate((self.OLDER, self.DEFAULT, self.LOCAL), start=2):
             self.install(version, cells)
@@ -2421,6 +2421,156 @@ class Stage2TreeTests(unittest.TestCase):
         self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j316c'), [])
         self.assertEqual(bootchain.stage2_dtbs(b'GOOD-STAGE2'), [])
         self.assertEqual(bootchain.stage2_dtbs(aura + first), [])
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class TrialRetryTests(unittest.TestCase):
+    setUp = BootchainTests.setUp
+    put = BootchainTests.put
+    dtb = BootchainTests.dtb
+    kernel = BootchainTests.kernel
+    apply = BootchainTests.apply
+    trial_setup = TrialTests.trial_setup
+    trial_boot = TrialTests.trial_boot
+    commit = TrialTests.commit
+    ordinary_boot = TrialTests.ordinary_boot
+    sane = TrialTests.sane
+
+    def retry(self):
+        bootchain.Update(self.root, self.env).retry_trial()
+
+    def test_arm_and_fallback_notices_guide_encrypted_boot_and_retry(self):
+        self.trial_setup()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('unlock the disk in that boot', out.getvalue())
+
+        # Stage 1 spent the marker and fell back (e.g., stopped at LUKS prompt).
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertIn('fell back', out.getvalue())
+        self.assertIn('sudo update-aura --retry', out.getvalue())
+
+        # Automatic re-apply still never rearms, and points to --retry.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('already attempted', out.getvalue())
+        self.assertIn('sudo update-aura --retry', out.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_rearms_spent_trial_and_commits_on_next_boot(self):
+        self.trial_setup()
+        self.apply()
+        candidate_bytes = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = bootchain.main(['--retry'], root=self.root, env=self.env)
+        self.assertEqual(rc, 0)
+        self.assertIn('Stage 2 trial rearmed for kernel 7.3', out.getvalue())
+        self.assertIn('unlock the disk in that boot', out.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+        # Next boot runs the rearmed trial and commits it cleanly.
+        self.sane()
+        self.trial_boot()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), candidate_bytes)
+        self.assertFalse(self.marker.exists())
+
+    def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
+        self.trial_setup()
+        with self.assertRaisesRegex(bootchain.Refused, 'no spent Stage 2 trial'):
+            self.retry()
+
+        self.apply()
+        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
+            self.retry()
+
+        # Running trial cannot be retried.
+        self.trial_boot()
+        with self.assertRaisesRegex(bootchain.Refused, 'a trial is running'):
+            self.retry()
+        self.ordinary_boot()
+
+        # Foreign marker is left untouched.
+        self.marker.write_bytes(b'spent\nm1n1/other.bin\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'another aura-try'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/other.bin\n')
+
+    def test_retry_refuses_tampered_candidate_or_stale_kernel(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+        # Tampered candidate refused.
+        original = self.candidate.read_bytes()
+        self.candidate.write_bytes(original + b'X')
+        with self.assertRaisesRegex(bootchain.Refused, 'changed since it was armed'):
+            self.retry()
+        self.candidate.write_bytes(original)
+
+        # Newer kernel now selected by GRUB -> stale spent trial refused.
+        self.kernel('7.4', 3)
+        with self.assertRaisesRegex(bootchain.Refused, 'spent trial is for kernel 7.3, not 7.4'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_prefers_aurora_boot_and_aura_conf_with_legacy_fallbacks(self):
+        self.kernel('7.3', 2)
+        self.put('/etc/m1n1.conf', b'display=1280x800\n')
+        # Legacy-only fallback when /usr/lib/aurora-boot and /etc/aura.conf are absent.
+        _, _, _, legacy_payload = bootchain.Update(self.root, self.env).plan()
+        self.assertTrue(legacy_payload.startswith(b'AURA'))
+        self.assertIn(b'display=1280x800\n', legacy_payload)
+
+        # Empty /usr/lib/aurora-boot files still fall back to legacy paths.
+        self.put('/usr/lib/aurora-boot/aura.bin', b'')
+        self.put('/usr/lib/aurora-boot/u-boot-nodtb.bin', b'')
+        _, _, _, fallback_payload = bootchain.Update(self.root, self.env).plan()
+        self.assertEqual(fallback_payload, legacy_payload)
+
+        # Populated /usr/lib/aurora-boot and /etc/aura.conf take precedence.
+        self.put('/usr/lib/aurora-boot/aura.bin', b'AURA-NEW')
+        self.put('/usr/lib/aurora-boot/u-boot-nodtb.bin', b'UBOOT-NEW')
+        self.put('/etc/aura.conf', b'display=1920x1080\n')
+        _, _, _, new_payload = bootchain.Update(self.root, self.env).plan()
+        self.assertTrue(new_payload.startswith(b'AURA-NEW'))
+        self.assertIn(b'display=1920x1080\n', new_payload)
+        self.assertNotIn(b'display=1280x800\n', new_payload)
+        self.assertIn(gzip.compress(b'UBOOT-NEW', mtime=0), new_payload)
+
+        # An empty /etc/aura.conf overrides /etc/m1n1.conf rather than resurrecting it.
+        self.put('/etc/aura.conf', b'')
+        _, _, _, empty_cfg_payload = bootchain.Update(self.root, self.env).plan()
+        self.assertNotIn(b'display=1280x800\n', empty_cfg_payload)
+
+        # Explicit AURA overrides M1N1.
+        self.put('/custom/aura.bin', b'AURA-CUSTOM')
+        _, _, _, custom_payload = bootchain.Update(
+            self.root, dict(self.env, M1N1='/usr/lib64/m1n1/m1n1.bin', AURA='/custom/aura.bin')).plan()
+        self.assertTrue(custom_payload.startswith(b'AURA-CUSTOM'))
+
+    def test_inflight_legacy_transaction_record_is_migrated_and_cleaned(self):
+        self.kernel('7.3', 2)
+        self.put('/proc/4242/stat', b'4242 (dnf) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 999\n')
+        self.put(f'/proc/{os.getpid()}/stat', f'{os.getpid()} (python3) R 4242 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1000\n'.encode())
+        legacy = self.root / 'run/update-m1n1/transaction'
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps({'pid': 4242, 'start': '999', 'deferred': []}) + '\n')
+        u = bootchain.Update(self.root, dict(self.env, AURORA_KERNEL_ACTION='remove', AURORA_KERNEL_VERSION='7.3'))
+        self.assertTrue(u.defer_remove())
+        self.assertFalse(legacy.exists())
+        self.assertTrue((self.root / 'run/update-aura/transaction').exists())
+        self.assertTrue(bootchain.Update(self.root, self.env).end_transaction())
+        self.assertFalse((self.root / 'run/update-aura/transaction').exists())
 
 
 if __name__ == '__main__':
