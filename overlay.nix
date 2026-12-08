@@ -559,13 +559,12 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora21";
+    version = "${pins.aurora-audio.version}-aurora22";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/0001-install-no-speaker-graphs.patch)
-      (stableFile ./patches/0003-wireplumber-never-restore-a-stored-off-profile.patch)
     ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
@@ -593,7 +592,13 @@ in {
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
       done
-      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j714; do
+      grep -qF 'node.description = "External Headphones"' "$wp"
+      grep -qF 'Apple[JK][0-9][0-9][0-9][a-z]?Mic,0' "$wp"
+      test -s "$out/share/wireplumber/scripts/device/asahi-headphone-law.lua"
+      test -s "$out/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
+      test -s "$out/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+      test -s "$out/share/asahi-audio/j714/headphones.json"
+      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
         test -s "$out/share/asahi-audio/$board/mic.json"
       done
     '';
@@ -608,7 +613,7 @@ in {
   # modules/audio.nix adds it to WirePlumber only for that opt-out.
   aurora-audio-legacy-speakers = final.stdenvNoCC.mkDerivation {
     pname = "aurora-audio-legacy-speakers";
-    version = "${pins.aurora-audio.version}-aurora1";
+    version = "${pins.aurora-audio.version}-aurora2";
     src = source "aurora-audio";
     patches = [ (stableFile ./patches/0002-legacy-speakers-restore-plan-a-boards.patch) ];
     nativeBuildInputs = [ final.python3 ];
@@ -695,9 +700,6 @@ in {
   alsa-ucm-conf-asahi = final.callPackage ./pkgs/ucm.nix {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
-    extraPatches = [
-      (stableFile ./patches/0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch)
-    ];
   };
   # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
   # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
