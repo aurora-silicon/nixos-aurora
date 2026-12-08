@@ -1,0 +1,750 @@
+From 78f08bb83af9c60804082f7ae79b7d0bb761ceab Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 8 Dec 2026 16:24:45 +1100
+Subject: [PATCH] backends/native: remove unplugged secondary GPUs and release
+ their fds
+
+When a secondary GPU (such as a Thunderbolt eGPU) is hot-unplugged,
+udev emits a remove event, but Mutter kept the MetaGpuKms and
+MetaKmsDevice around forever and could keep both the KMS fd and the
+secondary render_device (GBM/EGL) fd pinned open:
+
+1. meta_kms_impl_device_update_states() called ensure_latched_fd_hold()
+   before drmModeGetResources() failed with ENODEV, and its err path
+   cleared planes/crtcs/connectors without discarding pending page flips
+   or calling clear_latched_fd_hold(). If the unplugged GPU had no active
+   monitor (so no mode set ran), neither meta_kms_notify_modes_set() nor
+   free_unused_gpu_datas() ever ran, leaking both fds.
+2. Even after fds closed, MetaBackend::gpus and MetaKms::devices retained
+   the dead secondary GPU with zero CRTCs and zero planes. On replug,
+   on_udev_device_added() either rejected the reused /dev/dri/cardN with
+   "device already present" or leaked a new card node on every cycle.
+3. Hot-plugging a secondary GPU in on_udev_device_added() did not emit
+   MetaKms::resources-changed, so outputs already attached to a
+   hot-plugged eGPU were not picked up until a separate HOTPLUG uevent.
+
+Discard pending page flips and release the latched fd hold on the KMS
+update error path, hold a strong ref from MetaGpuKms to MetaKmsDevice,
+and remove unplugged non-primary GPUs once they have no active views,
+detached onscreens, lingering onscreens, or power-save page-flip
+onscreens (releasing secondary EGL/GBM gpu_data, backend GPU, and KMS
+device cleanly so replug recreates them fresh). Keep MetaRenderDevice
+alive via MetaDrmBufferGbm through asynchronous GBM cursor-buffer and
+DMA-BUF destruction so gbm_bo_destroy() always runs against a live
+gbm_device, and scope the imported Wayland cursor wrapper with
+g_autoptr (MetaDrmBufferGbm) so its caller reference is released after
+queueing with MetaKmsCursorManager. Also emit resources-changed after
+hot-plugging a secondary GPU.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/backends/meta-backend-private.h           |   3 +
+ src/backends/meta-backend.c                   |  30 +++
+ .../native/meta-backend-native-private.h      |   3 +
+ src/backends/native/meta-backend-native.c     |  66 +++++++
+ .../native/meta-cursor-renderer-native.c      |  53 +++++-
+ src/backends/native/meta-drm-buffer-gbm.c     |  12 ++
+ src/backends/native/meta-drm-buffer-gbm.h     |   3 +
+ src/backends/native/meta-gpu-kms.c            |  14 +-
+ src/backends/native/meta-kms-impl-device.c    |   2 +
+ src/backends/native/meta-kms.c                |  15 ++
+ src/backends/native/meta-kms.h                |   3 +
+ src/backends/native/meta-render-device-gbm.c  |   2 +
+ .../native/meta-renderer-native-private.h     |   5 +
+ src/backends/native/meta-renderer-native.c    | 177 ++++++++++++++++++
+ 14 files changed, 383 insertions(+), 5 deletions(-)
+
+diff --git a/src/backends/meta-backend-private.h b/src/backends/meta-backend-private.h
+index e95e985..c1562c7 100644
+--- a/src/backends/meta-backend-private.h
++++ b/src/backends/meta-backend-private.h
+@@ -198,6 +198,9 @@ META_EXPORT_TEST
+ void meta_backend_add_gpu (MetaBackend *backend,
+                            MetaGpu     *gpu);
+ 
++void meta_backend_remove_gpu (MetaBackend *backend,
++                              MetaGpu     *gpu);
++
+ META_EXPORT_TEST
+ GList * meta_backend_get_gpus (MetaBackend *backend);
+ 
+diff --git a/src/backends/meta-backend.c b/src/backends/meta-backend.c
+index 90bcc8e..fa179cf 100644
+--- a/src/backends/meta-backend.c
++++ b/src/backends/meta-backend.c
+@@ -119,6 +119,7 @@ enum
+   LAST_DEVICE_CHANGED,
+   LID_IS_CLOSED_CHANGED,
+   GPU_ADDED,
++  GPU_REMOVED,
+   PREPARE_SHUTDOWN,
+   OVERRIDE_CURSOR,
+   RESET_KEYMAP_DESCRIPTION,
+@@ -889,6 +890,18 @@ meta_backend_class_init (MetaBackendClass *klass)
+                   0,
+                   NULL, NULL, NULL,
+                   G_TYPE_NONE, 1, META_TYPE_GPU);
++  /**
++   * MetaBackend::gpu-removed: (skip)
++   * @backend: the #MetaBackend
++   * @gpu: (type gpointer): the #MetaGpu
++   */
++  signals[GPU_REMOVED] =
++    g_signal_new ("gpu-removed",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST,
++                  0,
++                  NULL, NULL, NULL,
++                  G_TYPE_NONE, 1, META_TYPE_GPU);
+   signals[PREPARE_SHUTDOWN] =
+     g_signal_new ("prepare-shutdown",
+                   G_TYPE_FROM_CLASS (klass),
+@@ -1948,6 +1961,23 @@ meta_backend_add_gpu (MetaBackend *backend,
+   g_signal_emit (backend, signals[GPU_ADDED], 0, gpu);
+ }
+ 
++void
++meta_backend_remove_gpu (MetaBackend *backend,
++                         MetaGpu     *gpu)
++{
++  MetaBackendPrivate *priv = meta_backend_get_instance_private (backend);
++  GList *l;
++
++  l = g_list_find (priv->gpus, gpu);
++  if (!l)
++    return;
++
++  priv->gpus = g_list_delete_link (priv->gpus, l);
++
++  g_signal_emit (backend, signals[GPU_REMOVED], 0, gpu);
++  g_object_unref (gpu);
++}
++
+ GList *
+ meta_backend_get_gpus (MetaBackend *backend)
+ {
+diff --git a/src/backends/native/meta-backend-native-private.h b/src/backends/native/meta-backend-native-private.h
+index 46c5775..0acb08b 100644
+--- a/src/backends/native/meta-backend-native-private.h
++++ b/src/backends/native/meta-backend-native-private.h
+@@ -38,3 +38,6 @@ MetaDevicePool * meta_backend_native_get_device_pool (MetaBackendNative *native)
+ MetaRenderDevice * meta_backend_native_get_render_device (MetaBackendNative  *backend_native,
+                                                           const char         *device_path,
+                                                           GError            **error);
++
++void meta_backend_native_finish_remove_gpu (MetaBackendNative *backend_native,
++                                            MetaGpuKms        *gpu_kms);
+diff --git a/src/backends/native/meta-backend-native.c b/src/backends/native/meta-backend-native.c
+index c55d33f..2b80732 100644
+--- a/src/backends/native/meta-backend-native.c
++++ b/src/backends/native/meta-backend-native.c
+@@ -54,9 +54,11 @@
+ #include "backends/native/meta-drm-lease.h"
+ #include "backends/native/meta-kms.h"
+ #include "backends/native/meta-kms-device.h"
++#include "backends/native/meta-kms-private.h"
+ #include "backends/native/meta-monitor-manager-native.h"
+ #include "backends/native/meta-render-device-gbm.h"
+ #include "backends/native/meta-renderer-native.h"
++#include "backends/native/meta-renderer-native-private.h"
+ #include "backends/native/meta-seat-native.h"
+ #include "backends/native/meta-stage-native.h"
+ #include "cogl/cogl.h"
+@@ -656,6 +658,66 @@ on_udev_device_added (MetaUdev          *udev,
+           g_warning ("Failed to hotplug secondary gpu '%s': %s",
+                      device_path, error->message);
+         }
++      return;
++    }
++
++  meta_kms_emit_resources_changed (meta_backend_native_get_kms (native),
++                                   META_KMS_RESOURCE_CHANGE_FULL);
++}
++
++void
++meta_backend_native_finish_remove_gpu (MetaBackendNative *backend_native,
++                                       MetaGpuKms        *gpu_kms)
++{
++  MetaBackendNativePrivate *priv =
++    meta_backend_native_get_instance_private (backend_native);
++  MetaBackend *backend = META_BACKEND (backend_native);
++  g_autoptr (MetaKmsDevice) kms_device =
++    g_object_ref (meta_gpu_kms_get_kms_device (gpu_kms));
++
++  g_message ("Removing secondary GPU '%s'",
++             meta_gpu_kms_get_file_path (gpu_kms));
++
++  meta_backend_remove_gpu (backend, META_GPU (gpu_kms));
++  meta_kms_remove_device (priv->kms, kms_device);
++}
++
++static void
++on_udev_device_removed (MetaUdev          *udev,
++                        GUdevDevice       *device,
++                        MetaBackendNative *native)
++{
++  MetaBackend *backend = META_BACKEND (native);
++  MetaRenderer *renderer = meta_backend_get_renderer (backend);
++  MetaRendererNative *renderer_native;
++  const char *device_path;
++  GList *l;
++
++  if (!META_IS_RENDERER_NATIVE (renderer))
++    return;
++
++  if (!meta_udev_is_drm_device (udev, device))
++    return;
++
++  device_path = g_udev_device_get_device_file (device);
++  if (!device_path)
++    return;
++
++  renderer_native = META_RENDERER_NATIVE (renderer);
++
++  for (l = meta_backend_get_gpus (backend); l; l = l->next)
++    {
++      MetaGpuKms *gpu_kms = l->data;
++
++      if (!g_strcmp0 (device_path, meta_gpu_kms_get_file_path (gpu_kms)))
++        {
++          if (gpu_kms == meta_renderer_native_get_primary_gpu (renderer_native))
++            return;
++
++          if (meta_renderer_native_release_gpu (renderer_native, gpu_kms))
++            meta_backend_native_finish_remove_gpu (native, gpu_kms);
++          return;
++        }
+     }
+ }
+ 
+@@ -746,6 +808,10 @@ init_gpus (MetaBackendNative  *native,
+                            G_CALLBACK (on_udev_device_added),
+                            native,
+                            G_CONNECT_DEFAULT);
++  g_signal_connect_object (udev, "device-removed",
++                           G_CALLBACK (on_udev_device_removed),
++                           native,
++                           G_CONNECT_AFTER);
+ 
+   return TRUE;
+ }
+diff --git a/src/backends/native/meta-cursor-renderer-native.c b/src/backends/native/meta-cursor-renderer-native.c
+index ec32a9c..2d7a022 100644
+--- a/src/backends/native/meta-cursor-renderer-native.c
++++ b/src/backends/native/meta-cursor-renderer-native.c
+@@ -48,6 +48,7 @@
+ #include "backends/native/meta-kms-plane.h"
+ #include "backends/native/meta-kms-update.h"
+ #include "backends/native/meta-kms.h"
++#include "backends/native/meta-render-device-gbm.h"
+ #include "backends/native/meta-renderer-native.h"
+ #include "backends/native/meta-renderer-native-private.h"
+ #include "backends/native/meta-seat-native.h"
+@@ -521,6 +522,7 @@ meta_cursor_renderer_native_invalidate_gpu_state (MetaCursorRendererNative *nati
+ static MetaDrmBuffer *
+ create_cursor_drm_buffer_gbm (MetaGpuKms         *gpu_kms,
+                               MetaDeviceFile     *device_file,
++                              MetaRenderDevice   *render_device,
+                               struct gbm_device  *gbm_device,
+                               uint8_t            *pixels,
+                               int                 width,
+@@ -580,6 +582,8 @@ create_cursor_drm_buffer_gbm (MetaGpuKms         *gpu_kms,
+       return NULL;
+     }
+ 
++  meta_drm_buffer_gbm_set_render_device (buffer_gbm, render_device);
++
+   return META_DRM_BUFFER (buffer_gbm);
+ }
+ 
+@@ -632,9 +636,27 @@ create_cursor_drm_buffer (MetaGpuKms      *gpu_kms,
+ 
+   if (cursor_renderer_gpu_data->use_gbm)
+     {
+-      struct gbm_device *gbm_device = meta_gbm_device_from_gpu (gpu_kms);
++      MetaRenderDevice *render_device = meta_render_device_from_gpu (gpu_kms);
++      struct gbm_device *gbm_device;
++
++      if (!render_device || !META_IS_RENDER_DEVICE_GBM (render_device))
++        {
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                       "No GBM render device available for cursor");
++          return NULL;
++        }
+ 
+-      return create_cursor_drm_buffer_gbm (gpu_kms, device_file, gbm_device,
++      gbm_device =
++        meta_render_device_gbm_get_gbm_device (META_RENDER_DEVICE_GBM (render_device));
++      if (!gbm_device)
++        {
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                       "No GBM device available for cursor");
++          return NULL;
++        }
++
++      return create_cursor_drm_buffer_gbm (gpu_kms, device_file,
++                                           render_device, gbm_device,
+                                            pixels,
+                                            width, height, stride,
+                                            cursor_width, cursor_height,
+@@ -1169,7 +1191,7 @@ realize_cursor_sprite_from_wl_buffer_for_crtc (MetaCursorRenderer *renderer,
+       struct gbm_bo *bo;
+       g_autoptr (GError) error = NULL;
+       MetaDrmBufferFlags flags;
+-      MetaDrmBufferGbm *buffer_gbm;
++      g_autoptr (MetaDrmBufferGbm) buffer_gbm = NULL;
+ 
+       device_file = meta_device_pool_open (device_pool,
+                                            meta_gpu_kms_get_file_path (gpu_kms),
+@@ -1201,7 +1223,14 @@ realize_cursor_sprite_from_wl_buffer_for_crtc (MetaCursorRenderer *renderer,
+           return FALSE;
+         }
+ 
+-      gbm_device = meta_gbm_device_from_gpu (gpu_kms);
++      MetaRenderDevice *render_device;
++
++      render_device = meta_render_device_from_gpu (gpu_kms);
++      if (!render_device || !META_IS_RENDER_DEVICE_GBM (render_device))
++        return FALSE;
++
++      gbm_device =
++        meta_render_device_gbm_get_gbm_device (META_RENDER_DEVICE_GBM (render_device));
+       if (!gbm_device)
+         return FALSE;
+ 
+@@ -1226,6 +1255,8 @@ realize_cursor_sprite_from_wl_buffer_for_crtc (MetaCursorRenderer *renderer,
+           return FALSE;
+         }
+ 
++      meta_drm_buffer_gbm_set_render_device (buffer_gbm, render_device);
++
+       kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
+       meta_kms_cursor_manager_update_sprite (kms_cursor_manager,
+                                              kms_crtc,
+@@ -1493,6 +1524,17 @@ on_gpu_added_for_cursor (MetaBackend              *backend,
+     init_hw_cursor_support_for_gpu (native, META_GPU_KMS (gpu));
+ }
+ 
++static void
++on_gpu_removed_for_cursor (MetaBackend              *backend,
++                           MetaGpu                  *gpu,
++                           MetaCursorRendererNative *native)
++{
++  MetaCursorRendererNativePrivate *priv =
++    meta_cursor_renderer_native_get_instance_private (native);
++
++  g_hash_table_remove (priv->deferred_hw_cursor_init, gpu);
++}
++
+ static void
+ on_pointer_position_changed_in_input_impl (MetaSeatImpl           *seat_impl,
+                                            const graphene_point_t *position,
+@@ -1649,6 +1691,9 @@ meta_cursor_renderer_native_new (MetaBackend *backend)
+   g_signal_connect (backend, "gpu-added",
+                     G_CALLBACK (on_gpu_added_for_cursor),
+                     cursor_renderer_native);
++  g_signal_connect (backend, "gpu-removed",
++                    G_CALLBACK (on_gpu_removed_for_cursor),
++                    cursor_renderer_native);
+   g_signal_connect (backend,
+                     "prepare-shutdown",
+                     G_CALLBACK (on_prepare_shutdown),
+diff --git a/src/backends/native/meta-drm-buffer-gbm.c b/src/backends/native/meta-drm-buffer-gbm.c
+index b23d891..187de22 100644
+--- a/src/backends/native/meta-drm-buffer-gbm.c
++++ b/src/backends/native/meta-drm-buffer-gbm.c
+@@ -33,6 +33,7 @@
+ #include "backends/meta-backend-private.h"
+ #include "backends/native/meta-device-pool.h"
+ #include "backends/native/meta-drm-buffer-private.h"
++#include "backends/native/meta-render-device.h"
+ #include "cogl/cogl.h"
+ #include "common/meta-cogl-drm-formats.h"
+ 
+@@ -43,6 +44,8 @@ struct _MetaDrmBufferGbm
+   struct gbm_surface *surface;
+ 
+   struct gbm_bo *bo;
++
++  MetaRenderDevice *render_device;
+ };
+ 
+ static void
+@@ -58,6 +61,13 @@ meta_drm_buffer_gbm_get_bo (MetaDrmBufferGbm *buffer_gbm)
+   return buffer_gbm->bo;
+ }
+ 
++void
++meta_drm_buffer_gbm_set_render_device (MetaDrmBufferGbm *buffer_gbm,
++                                       MetaRenderDevice *render_device)
++{
++  g_set_object (&buffer_gbm->render_device, render_device);
++}
++
+ static int
+ meta_drm_buffer_gbm_export_fd (MetaDrmBuffer  *buffer,
+                                GError        **error)
+@@ -405,6 +415,8 @@ meta_drm_buffer_gbm_finalize (GObject *object)
+         gbm_bo_destroy (buffer_gbm->bo);
+     }
+ 
++  g_clear_object (&buffer_gbm->render_device);
++
+   G_OBJECT_CLASS (meta_drm_buffer_gbm_parent_class)->finalize (object);
+ }
+ 
+diff --git a/src/backends/native/meta-drm-buffer-gbm.h b/src/backends/native/meta-drm-buffer-gbm.h
+index ab5a7fd..d8e38d9 100644
+--- a/src/backends/native/meta-drm-buffer-gbm.h
++++ b/src/backends/native/meta-drm-buffer-gbm.h
+@@ -42,3 +42,6 @@ MetaDrmBufferGbm * meta_drm_buffer_gbm_new_take (MetaDeviceFile      *device_fil
+                                                  GError             **error);
+ 
+ struct gbm_bo * meta_drm_buffer_gbm_get_bo (MetaDrmBufferGbm *buffer_gbm);
++
++void meta_drm_buffer_gbm_set_render_device (MetaDrmBufferGbm *buffer_gbm,
++                                            MetaRenderDevice *render_device);
+diff --git a/src/backends/native/meta-gpu-kms.c b/src/backends/native/meta-gpu-kms.c
+index 8ed6d46..6431219 100644
+--- a/src/backends/native/meta-gpu-kms.c
++++ b/src/backends/native/meta-gpu-kms.c
+@@ -402,7 +402,7 @@ meta_gpu_kms_new (MetaBackendNative  *backend_native,
+                           "backend", backend_native,
+                           NULL);
+ 
+-  gpu_kms->kms_device = kms_device;
++  gpu_kms->kms_device = g_object_ref (kms_device);
+ 
+   init_crtcs (gpu_kms);
+ 
+@@ -419,10 +419,22 @@ meta_gpu_kms_init (MetaGpuKms *gpu_kms)
+   gpu_kms->id = ++id;
+ }
+ 
++static void
++meta_gpu_kms_finalize (GObject *object)
++{
++  MetaGpuKms *gpu_kms = META_GPU_KMS (object);
++
++  g_clear_object (&gpu_kms->kms_device);
++
++  G_OBJECT_CLASS (meta_gpu_kms_parent_class)->finalize (object);
++}
++
+ static void
+ meta_gpu_kms_class_init (MetaGpuKmsClass *klass)
+ {
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+   MetaGpuClass *gpu_class = META_GPU_CLASS (klass);
+ 
++  object_class->finalize = meta_gpu_kms_finalize;
+   gpu_class->read_current = meta_gpu_kms_read_current;
+ }
+diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
+index 1ecbf03..a348978 100644
+--- a/src/backends/native/meta-kms-impl-device.c
++++ b/src/backends/native/meta-kms-impl-device.c
+@@ -1196,10 +1196,12 @@ meta_kms_impl_device_update_states (MetaKmsImplDevice *impl_device,
+   return changes;
+ 
+ err:
++  meta_kms_impl_device_discard_pending_page_flips (impl_device);
+   g_clear_list (&priv->planes, g_object_unref);
+   g_clear_list (&priv->crtcs, g_object_unref);
+   g_clear_list (&priv->connectors, g_object_unref);
+   g_clear_pointer (&priv->crtc_frames, g_hash_table_unref);
++  clear_latched_fd_hold (impl_device);
+ 
+   return META_KMS_RESOURCE_CHANGE_FULL;
+ }
+diff --git a/src/backends/native/meta-kms.c b/src/backends/native/meta-kms.c
+index 74cf277..6a989d2 100644
+--- a/src/backends/native/meta-kms.c
++++ b/src/backends/native/meta-kms.c
+@@ -381,6 +381,21 @@ meta_kms_create_device (MetaKms            *kms,
+   return device;
+ }
+ 
++void
++meta_kms_remove_device (MetaKms       *kms,
++                        MetaKmsDevice *device)
++{
++  GList *l;
++
++  l = g_list_find (kms->devices, device);
++  if (!l)
++    return;
++
++  kms->devices = g_list_delete_link (kms->devices, l);
++  meta_kms_emit_resources_changed (kms, META_KMS_RESOURCE_CHANGE_FULL);
++  g_object_unref (device);
++}
++
+ gboolean
+ meta_kms_is_shutting_down (MetaKms *kms)
+ {
+diff --git a/src/backends/native/meta-kms.h b/src/backends/native/meta-kms.h
+index 77fd626..4bb8f22 100644
+--- a/src/backends/native/meta-kms.h
++++ b/src/backends/native/meta-kms.h
+@@ -61,6 +61,9 @@ MetaKmsDevice * meta_kms_create_device (MetaKms            *kms,
+                                         MetaKmsDeviceFlag   flags,
+                                         GError            **error);
+ 
++void meta_kms_remove_device (MetaKms       *kms,
++                             MetaKmsDevice *device);
++
+ gboolean meta_kms_is_shutting_down (MetaKms *kms);
+ 
+ MetaKms * meta_kms_new (MetaBackend   *backend,
+diff --git a/src/backends/native/meta-render-device-gbm.c b/src/backends/native/meta-render-device-gbm.c
+index 81a9d7a..2392913 100644
+--- a/src/backends/native/meta-render-device-gbm.c
++++ b/src/backends/native/meta-render-device-gbm.c
+@@ -285,6 +285,8 @@ meta_render_device_gbm_allocate_dma_buf (MetaRenderDevice    *render_device,
+   device_file = meta_render_device_get_device_file (render_device);
+   buffer_gbm = meta_drm_buffer_gbm_new_take (device_file, gbm_bo, flags,
+                                              error);
++  if (buffer_gbm)
++    meta_drm_buffer_gbm_set_render_device (buffer_gbm, render_device);
+   return META_DRM_BUFFER (buffer_gbm);
+ }
+ 
+diff --git a/src/backends/native/meta-renderer-native-private.h b/src/backends/native/meta-renderer-native-private.h
+index a306420..a6b6a24 100644
+--- a/src/backends/native/meta-renderer-native-private.h
++++ b/src/backends/native/meta-renderer-native-private.h
+@@ -92,6 +92,11 @@ void meta_renderer_native_queue_mode_set_update (MetaRendererNative *renderer_na
+ void meta_renderer_native_queue_power_save_page_flip (MetaRendererNative *renderer_native,
+                                                       CoglOnscreen       *onscreen);
+ 
++gboolean meta_renderer_native_release_gpu (MetaRendererNative *renderer_native,
++                                           MetaGpuKms         *gpu_kms);
++
++MetaRenderDevice * meta_render_device_from_gpu (MetaGpuKms *gpu_kms);
++
+ CoglFramebuffer * meta_renderer_native_create_dma_buf_framebuffer (MetaRendererNative  *renderer_native,
+                                                                    uint32_t             width,
+                                                                    uint32_t             height,
+diff --git a/src/backends/native/meta-renderer-native.c b/src/backends/native/meta-renderer-native.c
+index 01107b0..ff9f884 100644
+--- a/src/backends/native/meta-renderer-native.c
++++ b/src/backends/native/meta-renderer-native.c
+@@ -108,6 +108,8 @@ struct _MetaRendererNative
+   guint power_save_page_flip_source_id;
+ 
+   GHashTable *mode_set_updates;
++
++  GList *pending_removed_gpus;
+ };
+ 
+ static void
+@@ -197,6 +199,19 @@ meta_renderer_native_from_gpu (MetaGpuKms *gpu_kms)
+   return META_RENDERER_NATIVE (meta_backend_get_renderer (backend));
+ }
+ 
++MetaRenderDevice *
++meta_render_device_from_gpu (MetaGpuKms *gpu_kms)
++{
++  MetaRendererNative *renderer_native = meta_renderer_native_from_gpu (gpu_kms);
++  MetaRendererNativeGpuData *renderer_gpu_data =
++    meta_renderer_native_get_gpu_data (renderer_native, gpu_kms);
++
++  if (!renderer_gpu_data)
++    return NULL;
++
++  return renderer_gpu_data->render_device;
++}
++
+ struct gbm_device *
+ meta_gbm_device_from_gpu (MetaGpuKms *gpu_kms)
+ {
+@@ -860,6 +875,20 @@ free_unused_gpu_datas (MetaRendererNative *renderer_native)
+       g_hash_table_add (used_gpus, gpu);
+     }
+ 
++  for (l = renderer_native->detached_onscreens; l; l = l->next)
++    {
++      MetaOnscreenNative *onscreen_native;
++      MetaCrtc *crtc;
++
++      if (!META_IS_ONSCREEN_NATIVE (l->data))
++        continue;
++
++      onscreen_native = META_ONSCREEN_NATIVE (l->data);
++      crtc = meta_onscreen_native_get_crtc (onscreen_native);
++      if (crtc)
++        g_hash_table_add (used_gpus, meta_crtc_get_gpu (crtc));
++    }
++
+   for (l = renderer_native->lingering_onscreens; l; l = l->next)
+     {
+       MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (l->data);
+@@ -868,9 +897,155 @@ free_unused_gpu_datas (MetaRendererNative *renderer_native)
+       g_hash_table_add (used_gpus, meta_crtc_get_gpu (crtc));
+     }
+ 
++  for (l = renderer_native->power_save_page_flip_onscreens; l; l = l->next)
++    {
++      MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (l->data);
++      MetaCrtc *crtc = meta_onscreen_native_get_crtc (onscreen_native);
++
++      if (crtc)
++        g_hash_table_add (used_gpus, meta_crtc_get_gpu (crtc));
++    }
++
+   g_hash_table_foreach_remove (renderer_native->gpu_datas,
+                                is_gpu_unused,
+                                used_gpus);
++
++  l = renderer_native->pending_removed_gpus;
++  while (l)
++    {
++      GList *next = l->next;
++      MetaGpuKms *gpu_kms = l->data;
++
++      if (!g_hash_table_contains (used_gpus, gpu_kms))
++        {
++          MetaBackend *backend = meta_renderer_get_backend (renderer);
++
++          renderer_native->pending_removed_gpus =
++            g_list_delete_link (renderer_native->pending_removed_gpus, l);
++          meta_backend_native_finish_remove_gpu (META_BACKEND_NATIVE (backend),
++                                                 gpu_kms);
++          g_object_unref (gpu_kms);
++        }
++
++      l = next;
++    }
++}
++
++static gboolean
++is_gpu_in_use (MetaRendererNative *renderer_native,
++               MetaGpuKms         *gpu_kms)
++{
++  MetaRenderer *renderer = META_RENDERER (renderer_native);
++  GList *l;
++
++  if (gpu_kms == renderer_native->primary_gpu_kms)
++    return TRUE;
++
++  for (l = meta_renderer_get_views (renderer); l; l = l->next)
++    {
++      MetaRendererView *view = l->data;
++      MetaCrtc *crtc = meta_renderer_view_get_crtc (view);
++
++      if (crtc && meta_crtc_get_gpu (crtc) == META_GPU (gpu_kms))
++        return TRUE;
++    }
++
++  for (l = renderer_native->detached_onscreens; l; l = l->next)
++    {
++      MetaOnscreenNative *onscreen_native;
++      MetaCrtc *crtc;
++
++      if (!META_IS_ONSCREEN_NATIVE (l->data))
++        continue;
++
++      onscreen_native = META_ONSCREEN_NATIVE (l->data);
++      crtc = meta_onscreen_native_get_crtc (onscreen_native);
++      if (crtc && meta_crtc_get_gpu (crtc) == META_GPU (gpu_kms))
++        return TRUE;
++    }
++
++  for (l = renderer_native->lingering_onscreens; l; l = l->next)
++    {
++      MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (l->data);
++      MetaCrtc *crtc = meta_onscreen_native_get_crtc (onscreen_native);
++
++      if (crtc && meta_crtc_get_gpu (crtc) == META_GPU (gpu_kms))
++        return TRUE;
++    }
++
++  for (l = renderer_native->power_save_page_flip_onscreens; l; l = l->next)
++    {
++      MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (l->data);
++      MetaCrtc *crtc = meta_onscreen_native_get_crtc (onscreen_native);
++
++      if (crtc && meta_crtc_get_gpu (crtc) == META_GPU (gpu_kms))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static void old_onscreen_freed (gpointer  user_data,
++                                GObject  *freed_onscreen);
++
++static void
++clear_detached_onscreens_for_gpu (MetaRendererNative *renderer_native,
++                                  MetaGpuKms         *gpu_kms)
++{
++  GList *l = renderer_native->detached_onscreens;
++
++  while (l)
++    {
++      GList *next = l->next;
++      CoglOnscreen *onscreen = l->data;
++
++      if (META_IS_ONSCREEN_NATIVE (onscreen))
++        {
++          MetaCrtc *crtc =
++            meta_onscreen_native_get_crtc (META_ONSCREEN_NATIVE (onscreen));
++
++          if (crtc && meta_crtc_get_gpu (crtc) == META_GPU (gpu_kms))
++            {
++              renderer_native->detached_onscreens =
++                g_list_delete_link (renderer_native->detached_onscreens, l);
++              g_object_weak_ref (G_OBJECT (onscreen),
++                                 old_onscreen_freed,
++                                 renderer_native);
++              renderer_native->lingering_onscreens =
++                g_list_prepend (renderer_native->lingering_onscreens, onscreen);
++              g_object_unref (onscreen);
++            }
++        }
++
++      l = next;
++    }
++}
++
++gboolean
++meta_renderer_native_release_gpu (MetaRendererNative *renderer_native,
++                                  MetaGpuKms         *gpu_kms)
++{
++  MetaKmsDevice *kms_device = meta_gpu_kms_get_kms_device (gpu_kms);
++
++  if (gpu_kms == renderer_native->primary_gpu_kms)
++    return FALSE;
++
++  g_hash_table_remove (renderer_native->mode_set_updates, kms_device);
++  clear_detached_onscreens_for_gpu (renderer_native, gpu_kms);
++
++  if (is_gpu_in_use (renderer_native, gpu_kms))
++    {
++      if (!g_list_find (renderer_native->pending_removed_gpus, gpu_kms))
++        {
++          renderer_native->pending_removed_gpus =
++            g_list_prepend (renderer_native->pending_removed_gpus,
++                            g_object_ref (gpu_kms));
++        }
++      return FALSE;
++    }
++
++  g_hash_table_remove (renderer_native->gpu_datas, gpu_kms);
++  return TRUE;
+ }
+ 
+ static void
+@@ -2589,6 +2764,8 @@ meta_renderer_native_finalize (GObject *object)
+   g_clear_handle_id (&renderer_native->release_unused_gpus_idle_id,
+                      g_source_remove);
+ 
++  g_clear_list (&renderer_native->pending_removed_gpus, g_object_unref);
++
+   g_hash_table_destroy (renderer_native->gpu_datas);
+   g_clear_object (&renderer_native->gles3);
+ 
+-- 
+2.54.0
+
