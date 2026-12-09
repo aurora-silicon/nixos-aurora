@@ -233,6 +233,32 @@ CPU worker count; 0 uses one worker. Null leaves the package default (0).
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 
+## `aurora.cec.enable`
+
+HDMI-CEC TV power, input switch, and volume control on the built-in
+HDMI port (`apple-dcp` CEC adapters). Turns the TV on and selects this
+Mac at boot, resume, and hotplug, puts the TV in standby on sleep
+unless another device is the active source, grants the local seat
+`uaccess` on the built-in adapter, and installs the `aurora-cec` CLI.
+Macs without an HDMI port, kernels without `CONFIG_DRM_APPLE_CEC`, and
+USB CEC dongles are left untouched.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
+## `aurora.cec.package`
+
+The aurora-cec package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-cec`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
 ## `aurora.desktop`
 
 Desktop profile: KDE with Plasma Login Manager, GNOME with GDM, or

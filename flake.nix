@@ -55,6 +55,7 @@
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
         secboot = pkgs.aurora-secboot;
+        cec = pkgs.aurora-cec;
         sep = pkgs.aurora-sep;
         avd-fw = pkgs.aurora-avd-firmware;
         speaker-upgrade = pkgs.aurora-speaker-upgrade;
