@@ -33,20 +33,32 @@ with tempfile.TemporaryDirectory() as work:
     assert staged.read_bytes() == b'test placeholder'
     assert not (root / 'usr/lib/firmware').exists()
     assert f.VENDOR == 'run/aurora-firmware/vendorfw'
-    with contextlib.redirect_stderr(io.StringIO()):
+    missing_err = io.StringIO()
+    with contextlib.redirect_stderr(missing_err):
         assert f.main(['--root', str(root), '--check']) == 1
+    assert 'aurora.ane.firmwarePackage' in missing_err.getvalue()
+    assert 'rebuild NixOS' in missing_err.getvalue()
     active = root / 'run/current-system/firmware' / name
     active.parent.mkdir(parents=True)
+    active.write_bytes(b'test placeholder')
+    assert f.main(['--root', str(root), '--check']) == 0
+    # A wrong-pin active image must fail --check and direct the owner to rebuild NixOS.
+    def verify(data, size, sha):
+        if data.startswith(b'conflicting'):
+            raise f.Refuse('wrong pin')
+    f.verify = verify
+    active.write_bytes(b'conflicting active')
+    mismatch_err = io.StringIO()
+    with contextlib.redirect_stderr(mismatch_err):
+        assert f.main(['--root', str(root), '--check']) == 1
+    assert 'aurora.ane.firmwarePackage' in mismatch_err.getvalue()
+    assert 'rebuild NixOS' in mismatch_err.getvalue()
     active.write_bytes(b'test placeholder')
     assert f.main(['--root', str(root), '--check']) == 0
     # Detect an earlier vendor image before accepting the store fallback.
     vendor = root / f.VENDOR / name
     vendor.parent.mkdir(parents=True)
     vendor.write_bytes(b'conflicting placeholder')
-    def verify(data, size, sha):
-        if data.startswith(b'conflicting'):
-            raise f.Refuse('wrong pin')
-    f.verify = verify
     with contextlib.redirect_stderr(io.StringIO()):
         assert f.main(['--root', str(root), '--check']) == 1
 print('NixOS staged, activated, and shadowed firmware checks: PASS')
