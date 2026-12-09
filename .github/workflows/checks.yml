@@ -16,7 +16,8 @@ defaults:
 jobs:
   evaluate:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
+    timeout-minutes: 60
     outputs:
       packages: ${{ steps.plan.outputs.packages }}
       pool: ${{ steps.plan.outputs.pool }}
