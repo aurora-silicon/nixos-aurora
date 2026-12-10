@@ -1,10 +1,10 @@
-{ lib, stdenv, src, version, portabilityPatch, extraPatches ? [ ], meson, ninja, pkg-config
+{ lib, stdenv, src, version, extraPatches ? [ ], meson, ninja, pkg-config
 , python3, libva, libdrm, linuxHeaders }:
 stdenv.mkDerivation {
   pname = "libva-v4l2-request-avd";
   inherit version src;
 
-  patches = [ portabilityPatch ] ++ extraPatches;
+  patches = extraPatches;
   strictDeps = true;
   nativeBuildInputs = [ meson ninja pkg-config python3 ];
   buildInputs = [ libva libdrm linuxHeaders ];
@@ -39,8 +39,8 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "VA-API driver for the AVD V4L2 Request decoder";
-    homepage = "https://github.com/omacom/libva-v4l2_request";
+    description = "VA-API driver for the AVD V4L2 Request decoder and AVE V4L2 M2M encoder";
+    homepage = "https://github.com/aurora-silicon/libva-v4l2_request";
     license = lib.licenses.gpl3Plus;
     platforms = [ "aarch64-linux" ];
   };

@@ -11,7 +11,8 @@ in {
         Start the denoise filter with each user's PipeWire service and enable
         PipeWire by default. It publishes filtered camera nodes while retaining
         the originals. False omits this integration, its settings and its
-        default PipeWire enablement; PipeWire then follows other configuration.
+        default PipeWire enablement. It also disables the WirePlumber rules that
+        remove the `(V4L2)` suffix and hide the raw camera.
 
         CPU filtering is built in. Additional backends must be installed in
         the selected package's `lib/aurora-camera-denoise` directory.

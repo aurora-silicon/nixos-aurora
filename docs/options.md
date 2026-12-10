@@ -124,7 +124,8 @@ The aurora-btsync package to use.
 Start the denoise filter with each user's PipeWire service and enable
 PipeWire by default. It publishes filtered camera nodes while retaining
 the originals. False omits this integration, its settings and its
-default PipeWire enablement; PipeWire then follows other configuration.
+default PipeWire enablement. It also disables the WirePlumber rules that
+remove the `(V4L2)` suffix and hide the raw camera.
 
 CPU filtering is built in. Additional backends must be installed in
 the selected package's `lib/aurora-camera-denoise` directory.
@@ -232,6 +233,32 @@ CPU worker count; 0 uses one worker. Null leaves the package default (0).
 **Default:** `null`
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
+
+## `aurora.cec.enable`
+
+HDMI-CEC TV power, input switch, and volume control on the built-in
+HDMI port (`apple-dcp` CEC adapters). Turns the TV on and selects this
+Mac at boot, resume, and hotplug, puts the TV in standby on sleep
+unless another device is the active source, grants the local seat
+`uaccess` on the built-in adapter, and installs the `aurora-cec` CLI.
+Macs without an HDMI port, kernels without `CONFIG_DRM_APPLE_CEC`, and
+USB CEC dongles are left untouched.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
+## `aurora.cec.package`
+
+The aurora-cec package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-cec`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
 
 ## `aurora.desktop`
 

@@ -18,6 +18,9 @@ PATCHES = [
     '1010-alsa-prepare-a-stream-again-after-its-start-failed.patch',
     '1011-alsa-announce-an-HDMI-DP-node-again-when-its-monitor.patch',
     '1012-alsa-use-the-ELD-product-name-as-the-HDMI-DP-node-an.patch',
+    '1013-impl-node-don-t-update-the-driver-pending-state.patch',
+    '1014-impl-node-remove-pending-from-peers-of-inactive-node.patch',
+    '1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch',
 ]
 
 
