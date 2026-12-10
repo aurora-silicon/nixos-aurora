@@ -33,6 +33,10 @@ let
       lib.all (c: c.boot.kernelPackages.kernel.auroraDtbAbi == lib.toInt (lib.fileContents ../kernel/dtb-abi)
         && lib.hasInfix "echo ${lib.fileContents ../kernel/dtb-abi} > $out/aurora-dtb-abi" (text c.system.systemBuilderCommands))
         ([ probe ] ++ map (system: system.config) (lib.attrValues self.nixosConfigurations));
+    "aurora.stage2.bootFile reaches systemd-boot installs only when configured" =
+      lib.hasInfix "aurora-install-stage2 --boot-file ${lib.escapeShellArg "boot.bin"} "
+        (text explicit.boot.loader.systemd-boot.extraInstallCommands)
+      && !(lib.hasInfix "--boot-file" (text probe.boot.loader.systemd-boot.extraInstallCommands));
     "aurora.stage2.bootFile reaches the install and the pre-switch check as an argument" =
       lib.hasInfix "aurora-install-stage2 --boot-file ${lib.escapeShellArg "boot.bin"} "
         (text explicit.boot.loader.grub.extraInstallCommands)

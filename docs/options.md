@@ -233,6 +233,32 @@ CPU worker count; 0 uses one worker. Null leaves the package default (0).
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 
+## `aurora.cec.enable`
+
+HDMI-CEC TV power, input switch, and volume control on the built-in
+HDMI port (`apple-dcp` CEC adapters). Turns the TV on and selects this
+Mac at boot, resume, and hotplug, puts the TV in standby on sleep
+unless another device is the active source, grants the local seat
+`uaccess` on the built-in adapter, and installs the `aurora-cec` CLI.
+Macs without an HDMI port, kernels without `CONFIG_DRM_APPLE_CEC`, and
+USB CEC dongles are left untouched.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
+## `aurora.cec.package`
+
+The aurora-cec package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-cec`
+
+**Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
 ## `aurora.desktop`
 
 Desktop profile: KDE with Plasma Login Manager, GNOME with GDM, or
@@ -1001,7 +1027,14 @@ the update and trial target, not the board-specific image or Stage 1.
 It is a checked destination: the file must exist, "boot-ctxr.bin"
 needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
 previous image stays live until the trial commits), and the boot must
-show that Stage 1 loaded this file; otherwise nothing is written.
+show that Stage 1 loaded this file. Stage 1 b12 and later verify the
+recorded image digest. Versions b4 through b11 compare the aura version
+tag, so they cannot distinguish two builds with the same tag.
+
+With an explicit filename, a failed check blocks `nixos-rebuild switch`
+and `nixos-rebuild boot` before the bootloader menu changes. The install
+hook checks again before writing Stage 2. Correct the filename or remove
+the override to return to packaged-layout handling.
 
 **Type:** null or one of "boot.bin", "boot-ctxr.bin"
 

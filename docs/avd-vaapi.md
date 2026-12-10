@@ -1,17 +1,16 @@
 # AVD VA-API driver
 
-Aurora NixOS packages the public `omacom/libva-v4l2_request` `avd-fixes`
-branch at commit `4f60c51f7841dd74bb61c94a4ad31e630bbdab01` as
-`libva-v4l2-request-avd`. The package is part of the graphics driver closure,
+Aurora NixOS packages Aurora's fork `aurora-silicon/libva-v4l2_request`
+`avd-fixes` branch at commit `bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0` as
+`libva-v4l2-request-avd` (AVD stateless decode + AVE stateful H.264/HEVC encode). The package is part of the graphics driver closure,
 which exposes these names to libva:
 
 ```text
 /run/opengl-driver/lib/dri/v4l2_request_drv_video.so
-/run/opengl-driver/lib/dri/asahi_drv_video.so -> v4l2_request_drv_video.so
 /run/opengl-driver/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The relative aliases cover the older and current render-node driver names, so
+The relative alias matches Aurora's render-node driver name (`aurora`), so
 normal discovery selects the driver. The module sets no global
 `LIBVA_DRIVER_NAME`, browser preference, permission rule, or sandbox exception.
 It supersedes the older opt-in package supplied by the Apple-silicon module

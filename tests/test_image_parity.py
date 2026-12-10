@@ -68,6 +68,15 @@ class ImageParityTests(unittest.TestCase):
         self.write(self.system + '/initrd', gzip.compress(data, mtime=0))
         self.check()
 
+    def test_fex_mesa_driver_under_either_name(self):
+        for arch in ('lib64', 'lib'):
+            (self.root / f'nix/store/fexMesa/usr/{arch}/libvulkan_asahi.so').rename(
+                self.root / f'nix/store/fexMesa/usr/{arch}/libvulkan_aurora.so')
+        self.check()
+        (self.root / 'nix/store/fexMesa/usr/lib/libvulkan_aurora.so').unlink()
+        with self.assertRaisesRegex(ValueError, 'FEX Mesa lib is missing'):
+            self.check()
+
     def test_t6040_firmware_must_be_installed(self):
         (self.root / 'nix/store/avdFirmware/lib/firmware/apple/avd-fw-v5-t2.bin').unlink()
         with self.assertRaisesRegex(ValueError, 'AVD firmware v5-t2 is missing'):

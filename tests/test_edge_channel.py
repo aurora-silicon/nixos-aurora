@@ -215,6 +215,28 @@ class ImageProofTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Vulkan manifest'):
             self.prove()
 
+    def use_renamed_mesa(self):
+        for path in (self.mesa + '/lib/libvulkan_asahi.so', self.drivers + '/lib/libvulkan_asahi.so',
+                     self.drivers + '/share/vulkan/icd.d/asahi_icd.aarch64.json'):
+            (self.root / path.lstrip('/')).unlink()
+        self.write(self.mesa + '/lib/libvulkan_aurora.so', 'mesa bytes')
+        self.link(self.drivers + '/lib/libvulkan_aurora.so', self.mesa + '/lib/libvulkan_aurora.so')
+        self.write(self.drivers + '/share/vulkan/icd.d/aurora_icd.aarch64.json',
+                   json.dumps({'ICD': {'library_path': self.mesa + '/lib/libvulkan_aurora.so'}}))
+
+    def test_proof_accepts_the_renamed_mesa_driver(self):
+        self.use_renamed_mesa()
+        self.assertEqual(self.prove()['files']['mesaDsoSHA256'],
+                         'sha256:' + hashlib.sha256(b'mesa bytes').hexdigest())
+
+    def test_renamed_driver_needs_its_own_manifest(self):
+        self.use_renamed_mesa()
+        (self.root / (self.drivers + '/share/vulkan/icd.d/aurora_icd.aarch64.json').lstrip('/')).unlink()
+        self.write(self.drivers + '/share/vulkan/icd.d/asahi_icd.aarch64.json',
+                   json.dumps({'ICD': {'library_path': self.mesa + '/lib/libvulkan_aurora.so'}}))
+        with self.assertRaisesRegex(ValueError, 'Vulkan manifest'):
+            self.prove()
+
     def test_rejects_an_edge_package_outside_the_system_closure(self):
         self.closure.remove(self.mesa)
         with self.assertRaisesRegex(ValueError, 'system closure'):

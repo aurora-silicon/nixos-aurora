@@ -37,7 +37,10 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
   '';
   postInstall = ''
     # Assert the installed artifact, including after Meson test regeneration.
-    strings "$out/${if guest then "usr/${if llvmPackages.stdenv.hostPlatform.is64bit then "lib64" else "lib"}" else "lib"}/libvulkan_asahi.so" | \
+    # Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; check whichever it installed.
+    vulkan="$out/${if guest then "usr/${if llvmPackages.stdenv.hostPlatform.is64bit then "lib64" else "lib"}" else "lib"}/libvulkan_aurora.so"
+    [ -e "$vulkan" ] || vulkan="''${vulkan%_aurora.so}_asahi.so"
+    strings "$vulkan" | \
       grep -F '(git-${builtins.substring 0 10 commit}), Borealis'
     echo ${commit} > "$out/.aurora-mesa-commit"
   '';
@@ -72,20 +75,22 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 expected = {
-    "libvulkan_asahi.so", "libvulkan_radeon.so", "libvulkan_intel.so",
+    "libvulkan_radeon.so", "libvulkan_intel.so",
     "libvulkan_intel_hasvk.so", "libvulkan_nouveau.so",
 }
+# Exactly one of the Aurora driver's names: the new one, or the old before Mesa renames it.
+aurora = {"libvulkan_aurora.so", "libvulkan_asahi.so"}
 seen = set()
 for path in (root / "share/vulkan/icd.d").glob("*.json"):
     data = json.loads(path.read_text())
     name = pathlib.Path(data["ICD"]["library_path"]).name
-    assert name in expected, name
+    assert name in expected | aurora, name
     library = root / "lib" / name
     assert library.is_file(), library
     data["ICD"]["library_path"] = str(library)
     path.write_text(json.dumps(data, indent=2) + "\n")
     seen.add(name)
-assert seen == expected, (seen, expected)
+assert seen - aurora == expected and len(seen & aurora) == 1, (seen, expected)
 PYFIX
     patchelf --add-rpath ${vulkan-loader}/lib "$out"/lib/libgallium*.so
   '';

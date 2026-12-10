@@ -107,12 +107,6 @@ in {
   libvaV4l2RequestAvd = final.callPackage ./libva-v4l2-request-avd.nix {
     src = source "libva-v4l2-request-avd";
     version = pins.libva-v4l2-request-avd.version;
-    portabilityPatch = stableFile ./patches/libva-v4l2-request-offline-test-portability.patch;
-    # Chrome AV1 decode on AVD; drop when omacom/libva-v4l2_request merges them.
-    extraPatches = map stableFile [
-      ./patches/libva-v4l2-request-av1-chrome.patch
-      ./patches/libva-v4l2-request-av1-multitile.patch
-    ];
   };
   plymouth = prev.plymouth.overrideAttrs (old: {
     version = "${old.version}-aurora3";
@@ -391,6 +385,7 @@ in {
   aurora-firstboot = final.callPackage ./firstboot.nix { };
   aurora-power-budget = final.callPackage ./power-budget.nix { };
   aurora-secboot = final.callPackage ./secboot.nix { };
+  aurora-cec = final.callPackage ./cec.nix { };
   # The installed macOS's Wi-Fi firmware onto the ESP (modules/wifi-firmware.nix).
   aurora-wifi-firmware = final.callPackage ./aurora-wifi-firmware.nix {
     src = source "aurora-wifi-firmware";
@@ -452,6 +447,11 @@ in {
   # 1009: display audio nodes carry the ELD product name (upstream efb5aa06).
   # 1010: a stream whose start the driver refused is prepared again on the next
   # start (it failed every later start with -EPIPE until PipeWire restarted).
+  # 1013-1014: upstream b71b90721d and 2daeb938a8, a client going idle or
+  # reactivating mid-cycle no longer stalls the graph cycle (speaker XRUN and
+  # pop on a seek or short sound). 1015: a filter-graph volume control with
+  # soft-mute = false carries the mute itself, so a mute no longer cuts the
+  # speaker graph's input and makes its filters ring.
   # 1000-1004: AirPlay (RAOP)
   # sender fixes. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
@@ -469,6 +469,9 @@ in {
       ./patches/pipewire/1010-alsa-prepare-a-stream-again-after-its-start-failed.patch
       ./patches/pipewire/1011-alsa-announce-an-HDMI-DP-node-again-when-its-monitor.patch
       ./patches/pipewire/1012-alsa-use-the-ELD-product-name-as-the-HDMI-DP-node-an.patch
+      ./patches/pipewire/1013-impl-node-don-t-update-the-driver-pending-state.patch
+      ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
+      ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
     ];
     doCheck = true;
   });
@@ -559,13 +562,12 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora21";
+    version = "${pins.aurora-audio.version}-aurora22";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/0001-install-no-speaker-graphs.patch)
-      (stableFile ./patches/0003-wireplumber-never-restore-a-stored-off-profile.patch)
     ];
     postInstall = (old.postInstall or "") + ''
       echo ${pins.aurora-audio.commit} > "$out/.aurora-audio-commit"
@@ -593,7 +595,13 @@ in {
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
       done
-      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j714; do
+      grep -qF 'node.description = "External Headphones"' "$wp"
+      grep -qF 'Apple[JK][0-9][0-9][0-9][a-z]?Mic,0' "$wp"
+      test -s "$out/share/wireplumber/scripts/device/asahi-headphone-law.lua"
+      test -s "$out/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
+      test -s "$out/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+      test -s "$out/share/asahi-audio/j714/headphones.json"
+      for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
         test -s "$out/share/asahi-audio/$board/mic.json"
       done
     '';
@@ -608,7 +616,7 @@ in {
   # modules/audio.nix adds it to WirePlumber only for that opt-out.
   aurora-audio-legacy-speakers = final.stdenvNoCC.mkDerivation {
     pname = "aurora-audio-legacy-speakers";
-    version = "${pins.aurora-audio.version}-aurora1";
+    version = "${pins.aurora-audio.version}-aurora2";
     src = source "aurora-audio";
     patches = [ (stableFile ./patches/0002-legacy-speakers-restore-plan-a-boards.patch) ];
     nativeBuildInputs = [ final.python3 ];
@@ -654,9 +662,11 @@ in {
   # crash at shutdown while outputs are in power save.
   # Each stage view keeps its GL viewport within its own framebuffer, so a
   # scaled built-in panel next to several monitors is not squashed when the
-  # stage is wider than GL's 16384 pixel viewport limit, and a PCI GPU behind
+  # stage is wider than GL's 16384 pixel viewport limit, a PCI GPU behind
   # the SoC's platform PCIe bridge (an eGPU) is not taken for the integrated
-  # GPU. The same patches are in fedora-aurora's mutter package.
+  # GPU, and unplugged secondary GPUs are removed and their DRM/GBM fds
+  # released so hot-unplugging an eGPU does not leave stale devices or leak
+  # driver references. The same patches are in fedora-aurora's mutter package.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -668,6 +678,7 @@ in {
       ./patches/mutter-ctm-night-light-fallback.patch
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
+      ./patches/mutter-remove-unplugged-secondary-gpus.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
@@ -695,9 +706,6 @@ in {
   alsa-ucm-conf-asahi = final.callPackage ./pkgs/ucm.nix {
     src = source "alsa-ucm-conf-aurora";
     pin = pins.alsa-ucm-conf-aurora;
-    extraPatches = [
-      (stableFile ./patches/0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch)
-    ];
   };
   # speakerguardd v2 is the speaker stack: speakersafetyd is not installed.
   # nixos-apple-silicon's sound module (hardware.asahi.setupAsahiSound, which
@@ -847,8 +855,9 @@ in {
     checkPhase = "sh tests/run.sh";
     installFlags = [ "PREFIX=$(out)" ];
   };
-  # Deep sleep on the MacBook Pro (M5 Pro, J714s): the files of fedora-aurora's
-  # aurora-m5-platform-config (m5-platform/provenance.json), with store paths.
+  # The logind lid policy for kernel-selected deep sleep: the files of
+  # fedora-aurora's aurora-m5-platform-config (m5-platform/provenance.json),
+  # with store paths.
   aurora-m5-platform-config = final.stdenvNoCC.mkDerivation {
     pname = "aurora-m5-platform-config";
     version = "1";
@@ -856,22 +865,20 @@ in {
     dontBuild = true;
     doCheck = true;
     checkPhase = ''
-      sh -n 50-aurora-m5-rtc-safety
-      grep -q "grep -qx 'apple,j714s' || exit 0" 50-aurora-m5-rtc-safety
-      grep -qx 'ConditionFirmware=device-tree-compatible(apple,j714s)' aurora-m5-sleep-policy.service
+      grep -Fxq 'RemainAfterExit=yes' aurora-m5-sleep-policy.service
+      grep -Fq 'grep -Fq "[deep]" /sys/power/mem_sleep' aurora-m5-sleep-policy.service
+      grep -Fxq 'HandleLidSwitchDocked=suspend' 90-aurora-m5-lid.conf
     '';
     installPhase = ''
       runHook preInstall
       share=$out/share/aurora-m5-platform-config
-      install -Dm644 -t $share 90-aurora-m5-deep.conf 90-aurora-m5-lid.conf aurora-m5-sleep.conf
+      install -Dm644 -t $share 90-aurora-m5-lid.conf
       install -Dm644 README.md $out/share/doc/aurora-m5-platform-config/README.md
-      hook=$out/lib/systemd/system-sleep/50-aurora-m5-rtc-safety
-      install -Dm755 50-aurora-m5-rtc-safety $hook
-      sed -i '1a PATH=${final.lib.makeBinPath [ final.coreutils final.gnugrep final.gnused final.util-linux ]}:$PATH' $hook
-      patchShebangs --host $hook
       unit=$out/lib/systemd/system/aurora-m5-sleep-policy.service
       install -Dm644 aurora-m5-sleep-policy.service $unit
       substituteInPlace $unit \
+        --replace-fail /usr/bin/sh ${final.bash}/bin/sh \
+        --replace-fail /usr/bin/grep ${final.gnugrep}/bin/grep \
         --replace-fail /usr/bin/install ${final.coreutils}/bin/install \
         --replace-fail /usr/share/aurora-m5-platform-config $share \
         --replace-fail /usr/share/doc $out/share/doc
