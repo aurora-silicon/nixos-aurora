@@ -197,7 +197,17 @@ class InstallStage2Tests(unittest.TestCase):
         self.profiles = root / 'profiles'
         self.profiles.mkdir()
         self.lock = root / 'lock'
-        self.stub('aurora-stage2', f'exec {sys.executable} -I {HELPER} "$@"\n')
+        # The shell needs real paths, but the Python helper resolves paths
+        # beneath its root, including /proc/device-tree. Strip the fixture
+        # prefix at this boundary so it is applied exactly once.
+        self.stub('aurora-stage2', f"""
+export AURORA_STAGE2_ROOT={shlex.quote(str(root))}
+for key in AURORA_STAGE2_DIR AURORA_STAGE2_SOURCE AURORA_TOPLEVEL AURORA_SYSTEM_PROFILES \\
+           AURORA_DEVICE_TREE_COMPATIBLE TARGET ESP_ROOT; do
+    export "$key=${{!key#"$AURORA_STAGE2_ROOT"}}"
+done
+exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
+""")
 
     def write_source(self, data):
         (self.source / 'boot.bin').write_bytes(data)
@@ -223,6 +233,7 @@ class InstallStage2Tests(unittest.TestCase):
         self.stub('findmnt', 'case " $* " in *FSTYPE*) echo ' + state['fstype'] + ';; *SOURCE*) echo /dev/fake1;; esac\n')
         self.stub('lsblk', f'echo {state["partuuid"]}\n')
         env = dict(os.environ, PATH=f'{self.stubs}:{os.environ["PATH"]}',
+                   AURORA_STAGE2_HELPER=str(self.stubs / 'aurora-stage2'),
                    AURORA_DEVICE_TREE_ESP=str(device_tree or self.device_tree),
                    AURORA_DEVICE_TREE_COMPATIBLE=str(compatible or self.compatible),
                    AURORA_SYSTEM_PROFILES=str(self.profiles), AURORA_STAGE2_LOCK=str(self.lock))
@@ -286,6 +297,7 @@ class InstallStage2Tests(unittest.TestCase):
                 self.stub('findmnt', 'case " $* " in *FSTYPE*) echo vfat;; *SOURCE*) echo /dev/fake1;; esac\n')
                 self.stub('lsblk', f'echo {uuid_str}\n')
                 env = dict(os.environ, PATH=f'{self.stubs}:{os.environ["PATH"]}',
+                           AURORA_STAGE2_HELPER=str(self.stubs / 'aurora-stage2'),
                            AURORA_DEVICE_TREE_CHOSEN=str(chosen),
                            AURORA_DEVICE_TREE_COMPATIBLE=str(self.compatible),
                            AURORA_SYSTEM_PROFILES=str(self.profiles), AURORA_STAGE2_LOCK=str(self.lock))
@@ -436,7 +448,7 @@ class InstallStage2Tests(unittest.TestCase):
         self.assert_frozen()
 
     def test_explicit_boot_bin_needs_a_stage1_that_trials(self):
-        # No aura Stage 1 version on this host: a direct replacement would drop
+        # No aura Stage 1 version in the fixture: a direct replacement would drop
         # the previous image before any boot proved the new one.
         self.compatible.write_bytes(compatible_file('j614s', 't6040'))
         self.write_ctxr_source('j614s', stage2(boards=('j614s',)))
@@ -445,6 +457,13 @@ class InstallStage2Tests(unittest.TestCase):
         self.assert_untouched(result)
         self.assertIn('needs aura Stage 1 1.0.0b4 or later', result.stderr)
         self.assertEqual(self.ctxr.read_bytes(), b'not the configured boot file')
+
+        chosen = Path(self.temp.name) / 'proc/device-tree/chosen'
+        chosen.mkdir(parents=True)
+        (chosen / 'aura,stage1-version').write_bytes(b'1.0.0b3\0')
+        result = self.run_install(options=('--boot-file', 'boot.bin'))
+        self.assert_untouched(result)
+        self.assertIn('Stage 1 1.0.0b3 would have', result.stderr)
 
     def test_explicit_boot_ctxr_without_a_ctxr_selection_is_refused(self):
         self.compatible.write_bytes(compatible_file('j614s', 't6040'))

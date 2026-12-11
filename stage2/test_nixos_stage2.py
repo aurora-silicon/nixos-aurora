@@ -422,11 +422,13 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertFalse(self.candidate.exists())
 
+    def main_env(self):
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root),
+                   AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        return patch.dict(os.environ, env, clear=True)
+
     def test_main_takes_the_boot_file_as_an_argument(self):
-        env = {key: str(self.root / value.lstrip('/')) if value.startswith('/') else value
-               for key, value in self.env.items()}
-        env.update(AURORA_STAGE2_LOCK=str(self.root / 'lock'))
-        with patch.dict(os.environ, env, clear=True), patch('sys.stderr') as stderr:
+        with self.main_env(), patch('sys.stderr') as stderr:
             with self.assertRaises(SystemExit):
                 nixos_stage2.main(['--boot-file', '../elsewhere', 'install'])
             self.assertEqual(nixos_stage2.main(['--boot-file', 'boot-ctxr.bin', 'install']), 1)
@@ -704,14 +706,20 @@ class NixosTrialTests(unittest.TestCase):
 
     def test_main_reports_a_refusal_and_keeps_the_esp(self):
         self.generation(2, 'kernel-7.1', abi=0)
-        env = {key: str(self.root / value.lstrip('/')) if value.startswith('/') else value
-               for key, value in self.env.items()}
-        env.update(AURORA_STAGE2_LOCK=str(self.root / 'lock'))
-        with patch.dict(os.environ, env, clear=True), patch('sys.stderr') as stderr:
+        with self.main_env(), patch('sys.stderr') as stderr:
             self.assertEqual(nixos_stage2.main(['check']), 1)
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('aurora-stage2 check: this Stage 2 uses DT ABI generation 1', written)
         self.assertIn('the boot menu and Stage 2 were left unchanged', written)
+
+        # If the fixture's Stage 1 loaded another image, check holds the
+        # update instead. The host's own measurements must not decide this.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.put('/esp/aura/stage2.bin', b'OTHER').read_bytes())
+        before = self.esp()
+        with self.main_env():
+            self.assertEqual(nixos_stage2.main(['check']), 0)
+        self.assertEqual(self.esp(), before)
 
     # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
 
