@@ -4,6 +4,7 @@ Every ESP, profile and device-tree file is real, under a temporary root;
 only the block-device check, the ESP flush and the boot-time mount queries
 are replaced, as in test_bootchain.py.
 """
+import fcntl
 import gzip
 import hashlib
 import importlib.util
@@ -572,6 +573,27 @@ class NixosTrialTests(unittest.TestCase):
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('aurora-stage2 check: this Stage 2 uses DT ABI generation 1', written)
         self.assertIn('the boot menu and Stage 2 were left unchanged', written)
+
+    def test_main_waits_outside_the_commit_lock(self):
+        lock = self.put('/lock', b'')
+        env = {'AURORA_STAGE2_ROOT': str(self.root), 'AURORA_STAGE2_LOCK': str(lock)}
+        events = []
+
+        def wait_probe():
+            with lock.open('a') as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            events.append('wait')
+
+        def commit():
+            with lock.open('a') as stream, self.assertRaises(BlockingIOError):
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            events.append('commit')
+
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(bootchain.Update, 'wait_probe', side_effect=wait_probe), \
+             patch.object(nixos_stage2.NixosUpdate, 'commit', side_effect=commit):
+            self.assertEqual(nixos_stage2.main(['commit']), 0)
+        self.assertEqual(events, ['wait', 'commit'])
 
     # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
 

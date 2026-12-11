@@ -353,12 +353,16 @@ def main(argv=None):
         'guard': 'the trial was left as it is',
     }[args.mode]
     try:
+        root = Path(env.get('AURORA_STAGE2_ROOT', '/'))
+        if args.mode == 'commit':
+            # Wait before locking so the guard can recover a trial that never settles.
+            bootchain.Update(root, env).wait_probe()
         # One lock for bootloader installs and the boot-time services.
         lock = Path(env.get('AURORA_STAGE2_LOCK', '/run/lock/aurora-stage2.lock'))
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open('a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
-            update = NixosUpdate(Path(env.get('AURORA_STAGE2_ROOT', '/')), env)
+            update = NixosUpdate(root, env)
             getattr(update, args.mode)()
     except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f'aurora-stage2 {args.mode}: {error}; {kept}', file=sys.stderr)
