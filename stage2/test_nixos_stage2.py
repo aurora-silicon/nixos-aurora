@@ -575,8 +575,10 @@ class NixosTrialTests(unittest.TestCase):
         self.assertIn('the boot menu and Stage 2 were left unchanged', written)
 
     def test_main_waits_outside_the_commit_lock(self):
+        self.install()
+        self.trial_boot()
         lock = self.put('/lock', b'')
-        env = {'AURORA_STAGE2_ROOT': str(self.root), 'AURORA_STAGE2_LOCK': str(lock)}
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root), AURORA_STAGE2_LOCK=str(lock))
         events = []
 
         def wait_probe():
@@ -594,6 +596,32 @@ class NixosTrialTests(unittest.TestCase):
              patch.object(nixos_stage2.NixosUpdate, 'commit', side_effect=commit):
             self.assertEqual(nixos_stage2.main(['commit']), 0)
         self.assertEqual(events, ['wait', 'commit'])
+
+    def test_main_skips_probe_wait_for_manual_trials(self):
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root), AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        for relative in ('m1n1/lab.bin', 'm1n1/boot.bin.next'):
+            with self.subTest(relative=relative):
+                self.trial_boot(relative)
+                candidate = self.put(f'/esp/{relative}', b'MANUAL-STAGE2')
+                with patch.dict(os.environ, env, clear=True), patch.object(bootchain.Update, 'wait_probe') as wait:
+                    self.assertEqual(nixos_stage2.main(['commit']), 0)
+                wait.assert_not_called()
+                self.assertEqual(candidate.read_bytes(), b'MANUAL-STAGE2')
+                self.assertEqual(self.marker.read_bytes(), f'spent\n{relative}\n'.encode())
+                self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_main_checks_invalid_candidate_without_waiting(self):
+        self.install()
+        self.trial_boot()
+        self.candidate.write_bytes(b'MANUAL-STAGE2')
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root), AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        with patch.dict(os.environ, env, clear=True), patch.object(bootchain.Update, 'wait_probe') as wait, \
+             patch('sys.stderr') as stderr:
+            self.assertEqual(nixos_stage2.main(['commit']), 1)
+        wait.assert_not_called()
+        written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn('trial candidate changed since it was armed', written)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
     # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
 
