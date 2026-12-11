@@ -113,6 +113,14 @@ builds into every tree it no longer fits aura's 16 MiB slot on Mach-O Macs, so i
   Mach-O Macs, so no Mac gets a `boot-ctxr.bin` that rebuilds don't refresh.
 - Stage 1 (`aurora/stage1.bin`, `aurora/stage1.macho` and the boot object) is never written; it belongs
   to the installer.
+- Existing Mach-O installations may still have Stage 1 configured to load `m1n1/boot.bin`.
+  After verifying that filename from the installed boot chain, set `aurora.stage2.bootFile = "boot.bin";`.
+  This selects the destination for updates, checks and trial commits while retaining the board-specific
+  image; every entry point gets it as `--boot-file`, never from the environment. It is a checked destination:
+  the file must already exist, `"boot-ctxr.bin"` is refused without a CTXR selection, Stage 1 must be aura
+  1.0.0b4 or later so the previous image stays live until the trial commits (an older Stage 1 is refused,
+  not replaced directly), and the Stage 1 check (below) must show that this boot loaded that file, else the
+  ESP is kept. It does not rewrite Stage 1. The default `null` keeps the packaged layout.
 - The Apple Silicon module's own copy (`boot.loader.grub.extraFiles`, an unchecked overwrite with no
   backup) is removed on installed systems. `aurora.stage2.enable = false` stops Stage 2 updates, the trial
   units and the pre-switch check entirely.
