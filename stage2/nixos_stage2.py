@@ -51,6 +51,23 @@ _spec.loader.exec_module(bootchain)
 Refused = bootchain.Refused
 
 
+def _bootchain_print(message, *args, **kwargs):
+    # Fedora hardcodes a retry instruction around retry_command in both
+    # commit() and stage_trial(). NixOS records attempts by image digest
+    # and has no retry mode. Only adapt those two suffixes in our private
+    # bootchain module, leaving the vendored transaction logic untouched.
+    retry = f"stopped before unlocking the disk, run {bootchain.Update.retry_command!r} to try it once more"
+    for suffix in (f" (if the trial {retry})", f"; if that trial {retry}"):
+        if isinstance(message, str) and message.endswith(suffix):
+            message = (message.removesuffix(suffix) + ". A new trial requires a different Stage 2 image. "
+                       "Check the logs with 'journalctl -u aurora-stage2-commit -u aurora-stage2-guard'.")
+            break
+    print(message, *args, **kwargs)
+
+
+bootchain.print = _bootchain_print
+
+
 def read_generation(path):
     """A declared DT ABI generation, in bootchain's format; None if undeclared."""
     try:

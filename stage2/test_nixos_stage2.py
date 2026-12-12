@@ -211,14 +211,19 @@ class NixosTrialTests(unittest.TestCase):
     def test_fallback_keeps_the_live_image_and_never_rearms_that_image(self):
         self.install()
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')  # Stage 1 fell back.
-        with patch('builtins.print') as log:
-            self.commit()
-        self.assertIn('fell back', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), self.payload)
-        self.install()  # A rebuild with the same image does not retry it.
-        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
-        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        before = self.esp()
+        for action, outcome in ((self.commit, 'fell back'), (self.install, 'not rearming')):
+            with self.subTest(action=action.__name__), patch('builtins.print') as log:
+                action()
+                message = log.call_args.args[0]
+                self.assertIn(outcome, message)
+                self.assertNotIn('update-aura', message)
+                self.assertNotIn('--retry', message)
+                self.assertIn('journalctl -u aurora-stage2-commit -u aurora-stage2-guard', message)
+                self.assertIn('different Stage 2 image', message)
+                self.assertEqual(self.esp(), before)
 
     def test_a_new_image_after_a_fallback_gets_its_own_trial_and_keeps_the_evidence(self):
         self.install()
@@ -368,6 +373,9 @@ class NixosTrialTests(unittest.TestCase):
             self.install()
         message = str(result.exception)
         self.assertIn('DT ABI generation 1', message)
+        self.assertIn('sudo nixos-rebuild boot', message)
+        self.assertNotIn('update-aura', message)
+        self.assertNotIn('dnf', message)
         self.assertIn('system-2 (generation 0)', message)
         self.assertNotIn('system-1 ', message)
         self.assertIn('sudo nix-env --profile ' + str(self.root / 'nix/var/nix/profiles/system')
