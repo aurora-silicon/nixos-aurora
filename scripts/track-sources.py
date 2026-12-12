@@ -25,7 +25,7 @@ NIX = True
 RECIPES = {'kernel-aurora': 'kernel', 'aura': 'aura', 'mesa-aurora': 'mesa',
            'fex-emu': 'fex', 'aurora-steam-native': 'steam',
            'speakerguardd-v2': 'speakerguardd-v2',
-           'aurora-speaker-upgrade': 'speaker-upgrade'}
+           'aurora-speaker-upgrade': 'speaker-upgrade', 'camera-denoise': 'camera-denoise'}
 KINDS = {'kernel-aurora': 'kernel', 'mesa-aurora': 'mesa'}
 CI_WORKFLOWS = ['checks.yml']
 PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json',
@@ -33,7 +33,7 @@ PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json',
 # Files that record a source commit outside sources.json.
 COMMIT_FILES = {'kernel-aurora': ['kernel/provenance.json'], 'aura': [], 'mesa-aurora': [],
                 'fex-emu': [], 'aurora-steam-native': [],
-                'speakerguardd-v2': [], 'aurora-speaker-upgrade': []}
+                'speakerguardd-v2': [], 'aurora-speaker-upgrade': [], 'camera-denoise': []}
 # Where each Rust source's lock comes from inside its archive.
 CARGO_LOCKS = {
     'aura': ('rust/Cargo.lock', 'locks/aura.Cargo.lock'),

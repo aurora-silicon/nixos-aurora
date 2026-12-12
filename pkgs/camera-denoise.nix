@@ -9,6 +9,8 @@ stdenv.mkDerivation {
     "-Ddaemon=enabled"
     # The optional Vulkan temporal backend stays out, as on Fedora and Arch.
     "-Dgpu=disabled"
+    # OpenCV is outside this package's dependencies.
+    "-Dframing=disabled"
     "-Dsysconfdir=/etc"
     "-Dsystemduserunitdir=${placeholder "out"}/lib/systemd/user"
   ];
@@ -18,6 +20,7 @@ stdenv.mkDerivation {
   postInstall = ''
     substituteInPlace $out/lib/systemd/user/aurora-camera-denoise.service \
       --replace-fail "ExecReload=/bin/kill" "ExecReload=${coreutils}/bin/kill"
+    test -s $out/share/wireplumber/wireplumber.conf.d/99-aurora-camera-denoise.conf
   '';
   passthru.commit = pin.commit;
   meta = {
