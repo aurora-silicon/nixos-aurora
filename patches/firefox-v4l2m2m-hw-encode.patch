@@ -1,0 +1,269 @@
+FFmpeg: enable V4L2 M2M hardware H.264/HEVC encoding on Linux
+
+On Apple Silicon systems with apple-ave (V4L2 M2M hardware H.264/HEVC
+encoder) and decode-only VA-API (libva-v4l2-request), Firefox fails to use
+hardware H.264/HEVC encoding in the RDD process for four reasons:
+
+1. FFmpegEncoderModule::Init() gates H.264/HEVC on gfxVars::UseH264HwEncode()
+   and UseHEVCHwEncode(), which only reflect VA-API encode profiles.
+2. FFmpegDataEncoder::FindHardwareEncoder() returns the first codec with
+   AV_CODEC_CAP_HARDWARE from av_codec_iterate() (h264_amf / hevc_amf in
+   Fedora's libavcodec-free), which fails to open without AMD hardware.
+3. FFmpegVideoEncoder defaults non-Android Linux encoders to YUV420P, while
+   V4L2 M2M encoders such as apple-ave accept NV12.
+4. v4l2_m2m encoders return pkt->duration == 0 (V4L2 buffers only carry
+   timestamp) and omit SPS/PPS from subsequent forced IDR keyframes.
+
+Probe /dev/video* for a V4L2 M2M H.264/HEVC encoder accepting NV12 input,
+prefer h264_v4l2m2m / hevc_v4l2m2m when such a device exists, select NV12
+and the PTS-keyed duration map for *_v4l2m2m encoders, and prepend cached
+SPS/PPS extradata on subsequent AnnexB H.264 keyframes.
+
+diff --git a/dom/media/platforms/ffmpeg/FFmpegDataEncoder.cpp b/dom/media/platforms/ffmpeg/FFmpegDataEncoder.cpp
+index ee96e4f..a4a715e 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegDataEncoder.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegDataEncoder.cpp
+@@ -6,6 +6,18 @@
+ 
+ #include <utility>
+ 
++#if defined(MOZ_WIDGET_GTK) && defined(MOZ_ENABLE_V4L2) && \
++    defined(MOZ_USE_HWDECODE) && !defined(FFVPX_VERSION) && \
++    LIBAVCODEC_VERSION_MAJOR >= 58
++#  include <cstdio>
++#  include <cstring>
++#  include <dirent.h>
++#  include <fcntl.h>
++#  include <linux/videodev2.h>
++#  include <sys/ioctl.h>
++#  include <unistd.h>
++#endif
++
+ #include "FFmpegLog.h"
+ #include "FFmpegUtils.h"
+ #include "PlatformEncoderModule.h"
+@@ -118,11 +130,125 @@ AVCodec* FFmpegDataEncoder<LIBAV_VER>::FindSoftwareEncoder(
+ }
+ 
+ #ifdef MOZ_USE_HWDECODE
++#  if defined(MOZ_WIDGET_GTK) && defined(MOZ_ENABLE_V4L2) && \
++      !defined(FFVPX_VERSION) && LIBAVCODEC_VERSION_MAJOR >= 58
++static bool V4L2QueueHasPixelFormat(int aFd, uint32_t aType,
++                                    const uint32_t* aFourccs, size_t aCount) {
++  struct v4l2_fmtdesc desc = {};
++  desc.type = aType;
++  for (uint32_t idx = 0; idx < 64; ++idx) {
++    desc.index = idx;
++    if (ioctl(aFd, VIDIOC_ENUM_FMT, &desc) < 0) {
++      break;
++    }
++    for (size_t i = 0; i < aCount; ++i) {
++      if (desc.pixelformat == aFourccs[i]) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++#  endif
++
++/* static */
++bool FFmpegDataEncoder<LIBAV_VER>::HasV4L2M2MEncoder(AVCodecID aCodecId) {
++#  if defined(MOZ_WIDGET_GTK) && defined(MOZ_ENABLE_V4L2) && \
++      !defined(FFVPX_VERSION) && LIBAVCODEC_VERSION_MAJOR >= 58
++  uint32_t targetFourcc = 0;
++  if (aCodecId == AV_CODEC_ID_H264) {
++    targetFourcc = V4L2_PIX_FMT_H264;
++#    ifdef V4L2_PIX_FMT_HEVC
++  } else if (aCodecId == AV_CODEC_ID_HEVC) {
++    targetFourcc = V4L2_PIX_FMT_HEVC;
++#    endif
++  } else {
++    return false;
++  }
++
++  static constexpr uint32_t kInputFourccs[] = {
++      V4L2_PIX_FMT_NV12,
++      V4L2_PIX_FMT_NV12M,
++  };
++
++  DIR* dir = opendir("/dev");
++  if (!dir) {
++    return false;
++  }
++
++  bool found = false;
++  struct dirent* entry = nullptr;
++  while ((entry = readdir(dir))) {
++    if (strncmp(entry->d_name, "video", 5) != 0 ||
++        entry->d_name[5] < '0' || entry->d_name[5] > '9') {
++      continue;
++    }
++    char path[64];
++    int n = snprintf(path, sizeof(path), "/dev/%s", entry->d_name);
++    if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) {
++      continue;
++    }
++    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC, 0);
++    if (fd < 0) {
++      continue;
++    }
++    struct v4l2_capability cap = {};
++    if (ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0) {
++      const uint32_t caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS)
++                                ? cap.device_caps
++                                : cap.capabilities;
++      uint32_t capType = 0;
++      uint32_t outType = 0;
++      if (caps & V4L2_CAP_VIDEO_M2M_MPLANE) {
++        capType = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
++        outType = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
++      } else if (caps & V4L2_CAP_VIDEO_M2M) {
++        capType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++        outType = V4L2_BUF_TYPE_VIDEO_OUTPUT;
++      }
++      if (capType &&
++          V4L2QueueHasPixelFormat(fd, capType, &targetFourcc, 1) &&
++          V4L2QueueHasPixelFormat(
++              fd, outType, kInputFourccs,
++              sizeof(kInputFourccs) / sizeof(kInputFourccs[0]))) {
++        found = true;
++      }
++    }
++    close(fd);
++    if (found) {
++      break;
++    }
++  }
++  closedir(dir);
++  return found;
++#  else
++  (void)aCodecId;
++  return false;
++#  endif
++}
++
+ /* static */
+ AVCodec* FFmpegDataEncoder<LIBAV_VER>::FindHardwareEncoder(
+     const FFmpegLibWrapper* aLib, AVCodecID aCodecId) {
+   MOZ_ASSERT(aLib);
+ 
++#  if defined(MOZ_WIDGET_GTK) && defined(MOZ_ENABLE_V4L2) && \
++      !defined(FFVPX_VERSION) && LIBAVCODEC_VERSION_MAJOR >= 58
++  const char* v4l2Name = nullptr;
++  if (aCodecId == AV_CODEC_ID_H264) {
++    v4l2Name = "h264_v4l2m2m";
++  } else if (aCodecId == AV_CODEC_ID_HEVC) {
++    v4l2Name = "hevc_v4l2m2m";
++  }
++  if (v4l2Name && aLib->avcodec_find_encoder_by_name &&
++      HasV4L2M2MEncoder(aCodecId)) {
++    if (AVCodec* codec = aLib->avcodec_find_encoder_by_name(v4l2Name)) {
++      FFMPEGV_LOG("Using preferred V4L2 M2M hardware codec {}", codec->name);
++      return codec;
++    }
++  }
++#  endif
++
+   AVCodec* fallbackCodec = nullptr;
+   void* opaque = nullptr;
+   while (AVCodec* codec = aLib->av_codec_iterate(&opaque)) {
+diff --git a/dom/media/platforms/ffmpeg/FFmpegDataEncoder.h b/dom/media/platforms/ffmpeg/FFmpegDataEncoder.h
+index c3dc82e..22ca245 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegDataEncoder.h
++++ b/dom/media/platforms/ffmpeg/FFmpegDataEncoder.h
+@@ -32,6 +32,7 @@ class FFmpegDataEncoder<LIBAV_VER> : public MediaDataEncoder {
+   static AVCodec* FindSoftwareEncoder(const FFmpegLibWrapper* aLib,
+                                       AVCodecID aCodecId);
+ #ifdef MOZ_USE_HWDECODE
++  static bool HasV4L2M2MEncoder(AVCodecID aCodecId);
+   static AVCodec* FindHardwareEncoder(const FFmpegLibWrapper* aLib,
+                                       AVCodecID aCodecId);
+ #endif
+diff --git a/dom/media/platforms/ffmpeg/FFmpegEncoderModule.cpp b/dom/media/platforms/ffmpeg/FFmpegEncoderModule.cpp
+index 2ddb16f..25bbc7c 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegEncoderModule.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegEncoderModule.cpp
+@@ -71,8 +71,12 @@ template <int V>
+ #  if defined(MOZ_WIDGET_GTK) && !defined(FFVPX_VERSION)
+       // These proprietary video codecs can only be encoded via hardware by
+       // using the system ffmpeg, not supported by ffvpx.
+-      {AV_CODEC_ID_HEVC, gfx::gfxVars::UseHEVCHwEncode()},
+-      {AV_CODEC_ID_H264, gfx::gfxVars::UseH264HwEncode()},
++      {AV_CODEC_ID_HEVC,
++       gfx::gfxVars::UseHEVCHwEncode() ||
++           FFmpegDataEncoder<V>::HasV4L2M2MEncoder(AV_CODEC_ID_HEVC)},
++      {AV_CODEC_ID_H264,
++       gfx::gfxVars::UseH264HwEncode() ||
++           FFmpegDataEncoder<V>::HasV4L2M2MEncoder(AV_CODEC_ID_H264)},
+ #  endif
+ #  if defined(MOZ_WIDGET_ANDROID)
+       // These proprietary codecs can only be encoded via MediaCodec encoders,
+diff --git a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
+index 6d6dd48..d509a96 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
+@@ -477,8 +477,15 @@ MediaResult FFmpegVideoEncoder<LIBAV_VER>::InitEncoderInternal(bool aHardware) {
+   }
+   mUseDurationMap = aHardware;
+ #else
++  const bool isV4L2M2M = aHardware &&
++                         (mCodecName.EqualsLiteral("h264_v4l2m2m") ||
++                          mCodecName.EqualsLiteral("hevc_v4l2m2m"));
+ #  ifdef MOZ_FFMPEG_ENCODER_USE_DURATION_MAP
++#    if LIBAVCODEC_VERSION_MAJOR < 60
+   mUseDurationMap = true;
++#    else
++  mUseDurationMap = isV4L2M2M;
++#    endif
+ #  endif
+   mIsHardwareAccelerated = aHardware;
+ #endif
+@@ -490,7 +497,8 @@ MediaResult FFmpegVideoEncoder<LIBAV_VER>::InitEncoderInternal(bool aHardware) {
+   mCodecContext->pix_fmt =
+       aHardware ? ffmpeg::FFMPEG_PIX_FMT_NV12 : ffmpeg::FFMPEG_PIX_FMT_YUV420P;
+ #else
+-  mCodecContext->pix_fmt = ffmpeg::FFMPEG_PIX_FMT_YUV420P;
++  mCodecContext->pix_fmt =
++      isV4L2M2M ? ffmpeg::FFMPEG_PIX_FMT_NV12 : ffmpeg::FFMPEG_PIX_FMT_YUV420P;
+ #endif
+ 
+   // Signal what the config knows; the codec writes it into the bitstream.
+@@ -890,14 +898,21 @@ FFmpegVideoEncoder<LIBAV_VER>::ToMediaRawData(AVPacket* aPacket) {
+   const bool isH264 =
+       mCodecID == AV_CODEC_ID_H264 && mConfig.mCodecSpecific.is<H264Specific>();
+ 
+-#ifdef MOZ_WIDGET_ANDROID
++#if defined(MOZ_WIDGET_ANDROID) || defined(MOZ_ENABLE_V4L2)
+   // If we have an AnnexB keyframe, and we failed to extract extradata from the
+   // packet, then we know that the SPS/PPS data is missing from the data. In
+   // that case we need to prepend our cached extradata to supply it in-band.
+   //
+   // When our minimum supported Android version is >= 9, then we can just use
+   // the prepend-sps-pps-to-idr-frames parameter with AMediaFormat.
+-  if (data->mKeyframe && !extradataResult.isOk() && mLastExtraData && isH264 &&
++  const bool prependExtraData =
++#  ifdef MOZ_WIDGET_ANDROID
++      true;
++#  else
++      mCodecName.EqualsLiteral("h264_v4l2m2m");
++#  endif
++  if (prependExtraData && data->mKeyframe && !extradataResult.isOk() &&
++      mLastExtraData && isH264 &&
+       mConfig.mCodecSpecific.as<H264Specific>().mFormat ==
+           H264BitStreamFormat::ANNEXB) {
+     if (!writer->Append(mLastExtraData->Elements(), mLastExtraData->Length())) {
+diff --git a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.h b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.h
+index 8be189b..84b4b24 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.h
++++ b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.h
+@@ -13,7 +13,8 @@
+ // This must be the last header included
+ #include "FFmpegLibs.h"
+ 
+-#if LIBAVCODEC_VERSION_MAJOR < 60 || defined(MOZ_WIDGET_ANDROID)
++#if LIBAVCODEC_VERSION_MAJOR < 60 || defined(MOZ_WIDGET_ANDROID) || \
++    defined(MOZ_ENABLE_V4L2)
+ #  define MOZ_FFMPEG_ENCODER_USE_DURATION_MAP
+ #endif
+ 
