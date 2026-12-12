@@ -89,8 +89,10 @@ def check(root):
     if not root.path(f'{data["alsaUtils"]}/bin/alsactl').is_file():
         raise ValueError('the patched ALSA utilities are missing')
     mic = root.text(f'{data["ucm"]}/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf') or ''
+    arraymic = root.text(f'{data["ucm"]}/share/alsa/ucm2/conf.d/aop_audio/ArrayMic.conf') or ''
     micjack = root.text(f'{data["ucm"]}/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf') or ''
-    if ('Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' not in mic
+    if ('Include.arraymic.File "/conf.d/aop_audio/ArrayMic.conf"' not in mic
+            or 'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' not in arraymic
             or 'JackControl "Internal Mic Jack"' not in micjack):
         raise ValueError('the installed UCM profiles do not carry the microphone lid jack')
     for branch in FLATPAK_BRANCHES:
