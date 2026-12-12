@@ -1,0 +1,21 @@
+From: Ryan Murray <ryan@aurorasilicon.org>
+Subject: [PATCH] APITests: pass FEX_TUNE_COMPILE_FLAGS so crc32.h compiles with TUNE_CPU=none
+
+FEXCore/Source/Utils/crc32.h (included via DiskCache.h -> Context.h in
+APITests) emits aarch64 __crc32{d,w,h,b} intrinsics. FEXCore and
+FEXCore/unittests/APITests already pass ${FEX_TUNE_COMPILE_FLAGS}
+(-march=armv8-a+crc), while top-level unittests/APITests omitted it,
+breaking clang builds when -DTUNE_CPU=none is set.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+--- a/unittests/APITests/CMakeLists.txt
++++ b/unittests/APITests/CMakeLists.txt
+@@ -20,6 +20,7 @@
+   WildcardMatcher)
+ 
+ list(APPEND LIBS Common FEXCore FEXCore_Base JemallocLibs)
++add_compile_options(${FEX_TUNE_COMPILE_FLAGS})
+ 
+ foreach(API_TEST ${TESTS})
+   add_executable(${API_TEST} ${API_TEST}.cpp)
