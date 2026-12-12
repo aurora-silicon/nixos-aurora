@@ -698,7 +698,10 @@ in {
       enablePGO = false;
       enableLTO = false;
     }).overrideAttrs (old: {
-      patches = (old.patches or [ ]) ++ [ (stableFile ./patches/firefox-rdd-v4l2-request.patch) ];
+      patches = (old.patches or [ ]) ++ [
+        (stableFile ./patches/firefox-rdd-v4l2-request.patch)
+        (stableFile ./patches/firefox-v4l2m2m-hw-encode.patch)
+      ];
     });
   # nixpkgs exposes a symlink join here: overriding its src does not replace
   # the inner model derivation. Build the pinned models explicitly, then merge
