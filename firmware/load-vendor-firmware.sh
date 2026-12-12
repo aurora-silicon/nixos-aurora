@@ -34,7 +34,9 @@ if [[ "${1:-initrd}" == runtime ]]; then
     export AURORA_RUNTIME_FIRMWARE_READY=1
   fi
 elif [[ -e "$parameter" ]]; then
-  printf '%s' "$destination/vendorfw" > "$parameter"
+  # The disk prompt still needs the keyboard if the kernel rejects the path.
+  printf '%s' "$destination/vendorfw" > "$parameter" ||
+    echo '<4>Aurora: could not set the firmware search path in the initrd' >&2
 fi
 aurora-peripheral-admission
 exit "$status"
