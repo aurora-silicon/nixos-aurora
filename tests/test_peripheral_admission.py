@@ -210,7 +210,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len(calls), 2)
 
-    def load(self, root, mode, extract_status):
+    def load(self, root, mode, extract_status, *, reject_write=False):
         tools = root / "bin"
         tools.mkdir()
         calls = root / "calls"
@@ -229,7 +229,10 @@ class PeripheralAdmissionTests(unittest.TestCase):
             path.chmod(0o755)
         (root / "system-firmware").mkdir()
         parameter = root / "parameter"
-        parameter.write_text("old-search-path")
+        if reject_write:
+            parameter.mkdir()  # Exists, but even root cannot write it as a file.
+        else:
+            parameter.write_text("old-search-path")
         env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}',
                    AURORA_TEST_CALLS=str(calls), AURORA_DT_COMPATIBLE=str(compatible),
                    AURORA_FIRMWARE_DESTINATION=str(root / "destination"),
@@ -248,8 +251,22 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertIn(b"the installed system will retry", result.stderr)
             self.assertEqual(calls, ["extract", f"admit:0:{root}/destination/vendorfw",
                                      "module:dockchannel-hid", "module:aop"])
-            self.assertEqual((root / "parameter").read_text(), "old-search-path")
+            # The initrd sets the search path itself: there is no kernel parameter.
+            self.assertEqual((root / "parameter").read_text(), f"{root}/destination/vendorfw")
             self.assertFalse((root / "fallback").exists())
+
+    def test_initrd_admits_keyboard_when_search_path_write_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, calls = self.load(Path(temporary), "initrd", 0, reject_write=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b"could not set the firmware search path", result.stderr)
+            self.assertIn("module:dockchannel-hid", calls)
+
+    def test_runtime_still_requires_a_writable_search_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, calls = self.load(Path(temporary), "runtime", 0, reject_write=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, ["extract"])
 
     def test_runtime_reports_extraction_failure_after_admitting_keyboard(self):
         with tempfile.TemporaryDirectory() as temporary:
