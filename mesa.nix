@@ -30,6 +30,7 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
     meson setup build --prefix=${if guest then "/usr" else "\"$out\""} \
       --libdir=${if guest && llvmPackages.stdenv.hostPlatform.is64bit then "lib64" else "lib"} \
       --buildtype=release "''${mesonFlags[@]}" \
+      ${lib.optionalString (!guest) "-Dvulkan-layers=device-select"} \
       --native-file tools.ini -Dllvm=disabled -Dspirv-tools=disabled \
       -Dmesa-clc=system -Dprecomp-compiler=system -Dbuild-tests=true
     runHook postConfigure
@@ -91,6 +92,15 @@ for path in (root / "share/vulkan/icd.d").glob("*.json"):
     path.write_text(json.dumps(data, indent=2) + "\n")
     seen.add(name)
 assert seen - aurora == expected and len(seen & aurora) == 1, (seen, expected)
+layer_json = root / "share/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json"
+assert layer_json.is_file(), layer_json
+layer_data = json.loads(layer_json.read_text())
+layer_name = pathlib.Path(layer_data["layer"]["library_path"]).name
+assert layer_name == "libVkLayer_MESA_device_select.so", layer_name
+layer_lib = root / "lib" / layer_name
+assert layer_lib.is_file(), layer_lib
+layer_data["layer"]["library_path"] = str(layer_lib)
+layer_json.write_text(json.dumps(layer_data, indent=2) + "\n")
 PYFIX
     patchelf --add-rpath ${vulkan-loader}/lib "$out"/lib/libgallium*.so
   '';
