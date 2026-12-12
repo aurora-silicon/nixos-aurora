@@ -144,21 +144,21 @@
   },
   "alsa-ucm-conf-aurora": {
     "repository": "https://github.com/aurora-silicon/alsa-ucm-conf-asahi",
-    "commit": "efcf20d5e72af5d7f65b422483c5aef251f0b975",
+    "commit": "a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
     "version": "10",
-    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/efcf20d5e72af5d7f65b422483c5aef251f0b975",
-    "archive_root": "alsa-ucm-conf-asahi-efcf20d5e72af5d7f65b422483c5aef251f0b975",
-    "sha256": "4006abc1560fbcabcaf6182098a41f371c379439794d65f02215135d591dae2b",
-    "nix_hash": "sha256-QAarwVYPvKvK9hggmKQfNxw3lDl5TWXwIhUTXVkdris="
+    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
+    "archive_root": "alsa-ucm-conf-asahi-a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
+    "sha256": "880707a94b21bbde03385937e501b9cf6b22747c410991b82cef1db1c3812c0e",
+    "nix_hash": "sha256-iAcHqUshu94DOFk35QG5z2sidHxBCZG4LO8dscOBLA4="
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "a7e71f78d45f919e3e75f720f13320fa1989ff62",
+    "commit": "868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/a7e71f78d45f919e3e75f720f13320fa1989ff62",
-    "archive_root": "asahi-audio-a7e71f78d45f919e3e75f720f13320fa1989ff62",
-    "sha256": "34367135f73e873f0277a8322d0d05b7b7d3db7a054960997dbb829cec606485",
-    "nix_hash": "sha256-NDZxNfc+hz8Cd6gyLQ0Ft7fT23oFSWCZfbuCnOxgZIU="
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
+    "archive_root": "asahi-audio-868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
+    "sha256": "3744bf64358846c6b35ec3827727973bdf2decc2436fca4c704c07524ae5e6d3",
+    "nix_hash": "sha256-N0S/ZDWIRsazXsOCdyeXO98t7MJDb8pMcEwHUkrl5tM="
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
@@ -205,14 +205,23 @@
     "sha256": "b2b54bf53d87cbeda1c13e14ae6bc14b79238c7cdcbf8548bdf107969bd0f15d",
     "nix_hash": "sha256-srVL9T2Hy+2hwT4UrmvBS3kjjHzcv4VIvfEHlpvQ8V0="
   },
+  "aurora-cec": {
+    "repository": "https://github.com/aurora-silicon/aurora-platform",
+    "commit": "7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
+    "version": "0.1.13",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
+    "archive_root": "aurora-platform-7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
+    "sha256": "ad8a32c25a3f54f1b5d6c09b686dc19bb692fbe99ebb2bc7f7497594cf38d6e8",
+    "nix_hash": "sha256-rYoywlo/VPG11sCbaG3Bm7aS++meuyvH90l1lM841ug="
+  },
   "libva-v4l2-request-avd": {
-    "repository": "https://github.com/omacom/libva-v4l2_request",
-    "commit": "4f60c51f7841dd74bb61c94a4ad31e630bbdab01",
+    "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
+    "commit": "bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
     "version": "1.3.r11",
-    "source_url": "https://codeload.github.com/omacom/libva-v4l2_request/tar.gz/4f60c51f7841dd74bb61c94a4ad31e630bbdab01",
-    "archive_root": "libva-v4l2_request-4f60c51f7841dd74bb61c94a4ad31e630bbdab01",
-    "sha256": "826fda7396374daea1c39c08e2057dd2b4775cf0205c59bce2d30ce2bfd212a4",
-    "nix_hash": "sha256-gm/ac5Y3Ta6hw5wI4gV90rR3XPAgXFm84tMM4r/SEqQ="
+    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
+    "archive_root": "libva-v4l2_request-bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
+    "sha256": "494c2c108d4bdf3268298c07d5d86280a40d0f95db5562312b47b1f46017e5c5",
+    "nix_hash": "sha256-SUwsEI1L3zJoKYwH1dhigKQND5XbVWIxK0ex9GAX5cU="
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",

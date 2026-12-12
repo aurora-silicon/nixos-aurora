@@ -99,6 +99,11 @@ let
         "the Bluetooth pairings made in macOS reach BlueZ, as with aurora-btsync on Fedora and ALARM" = config.aurora.btsync.enable
           && lib.elem value.pkgs.aurora-btsync config.systemd.packages
           && lib.elem value.pkgs.aurora-btsync config.services.udev.packages;
+        "HDMI-CEC TV power, input switch, and volume control run on built-in HDMI ports" = config.aurora.cec.enable
+          && lib.elem value.pkgs.aurora-cec config.environment.systemPackages
+          && lib.elem value.pkgs.aurora-cec config.services.udev.packages
+          && config.systemd.services.aurora-cec-sleep.enable
+          && config.systemd.services.aurora-cec-sleep.wantedBy == [ "sleep.target" ];
         "aurora-nvram (and its asahi-nvram name) is on the PATH, as on Fedora and ALARM" =
           lib.elem value.pkgs.aurora-nvram config.environment.systemPackages;
         "aurora-sep status is on the PATH, as on Fedora and ALARM" =

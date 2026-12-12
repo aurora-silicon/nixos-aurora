@@ -4,10 +4,31 @@ and the J700 FIR again. Applied only to the copy of the tree that
 aurora-audio-legacy-speakers is cut from (gen-legacy-speakers.py); the
 aurora-audio package itself installs no speaker graph.
 
-diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
---- a/conf/wireplumber.conf	2026-12-03 02:49:05.000000000 +1100
-+++ b/conf/wireplumber.conf	2026-12-03 07:30:49.340446179 +1100
-@@ -292,8 +292,17 @@
+diff --git a/Makefile b/Makefile
+index a2cf38a..37f8358 100644
+--- a/Makefile
++++ b/Makefile
+@@ -74,15 +74,7 @@ j%: core
+ 	install -pm0644 -t $(DESTDIR)/$(DATA_DIR)/asahi-audio/$@/ $(wildcard firs/$@/*)
+ 
+ 
+-# Boards whose speakers speakerguardd v2 drives from the Mac's own Apple tuning
+-# (Plan A, voicing_pre): no asahi-audio speaker graph is installed for them.
+-# Their FIRs stay where an alias graph of another board still uses them
+-# (j316 for j416/j516/j616, j413 for j613); the microphone graphs stay.
+-V2_SPEAKER_BOARDS = j316 j413 j616 j700
+-
+ install: aliases core j274 j293 j313 j314 j316 j413 j415 j375 j604 j614 j616 j700 j704 j714
+-	for b in $(V2_SPEAKER_BOARDS); do rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/$$b/graph.json; done
+-	rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/j700/48.wav
+ 
+ uninstall:
+ 	rm -rf $(DESTDIR)/$(DATA_DIR)/asahi-audio/
+diff --git a/conf/wireplumber.conf b/conf/wireplumber.conf
+index a20dd79..18e5d5f 100644
+--- a/conf/wireplumber.conf
++++ b/conf/wireplumber.conf
+@@ -347,8 +347,17 @@ node.software-dsp.rules = [
      }
  
      # J413 (MacBook Air 15", M2, 2023)
@@ -27,7 +48,7 @@ diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
      {
          matches = [
              { api.alsa.path = "hw:AppleJ413HPAI,0" }
-@@ -379,8 +388,17 @@
+@@ -438,8 +447,17 @@ node.software-dsp.rules = [
      }
  
      # J316 (MacBook Pro 16", M1 Pro/Max, 2021)
@@ -47,7 +68,7 @@ diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
      {
          matches = [
              { api.alsa.path = "hw:AppleJ316HPAI,0" }
-@@ -680,8 +698,17 @@
+@@ -766,8 +784,17 @@ node.software-dsp.rules = [
              }
          }
      }
@@ -65,9 +86,9 @@ diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
 +        }
 +    }
  
-     # J714 (MacBook Pro 14", M5 Pro/Max)
-     {
-@@ -711,8 +738,17 @@
+     # J704 (MacBook Pro 14", M5, 2025)
+     # J704 speakers: speakerguardd v2 builds the speaker graph from this Mac's
+@@ -815,8 +842,17 @@ node.software-dsp.rules = [
      }
  
      # J700 (MacBook Neo, A18 Pro, 2026)
@@ -87,22 +108,3 @@ diff --color -ruN a/conf/wireplumber.conf b/conf/wireplumber.conf
      {
          matches = [
              { api.alsa.path = "hw:AppleJ700AOP,1" }
-diff --color -ruN a/Makefile b/Makefile
---- a/Makefile	2026-12-03 02:49:05.000000000 +1100
-+++ b/Makefile	2026-12-03 07:30:49.340808849 +1100
-@@ -69,15 +69,7 @@
- 	install -pm0644 -t $(DESTDIR)/$(DATA_DIR)/asahi-audio/$@/ $(wildcard firs/$@/*)
- 
- 
--# Boards whose speakers speakerguardd v2 drives from the Mac's own Apple tuning
--# (Plan A, voicing_pre): no asahi-audio speaker graph is installed for them.
--# Their FIRs stay where an alias graph of another board still uses them
--# (j316 for j416/j516/j616, j413 for j613); the microphone graphs stay.
--V2_SPEAKER_BOARDS = j316 j413 j616 j700
--
- install: aliases core j274 j293 j313 j314 j316 j413 j415 j375 j604 j614 j616 j700 j714
--	for b in $(V2_SPEAKER_BOARDS); do rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/$$b/graph.json; done
--	rm -f $(DESTDIR)/$(DATA_DIR)/asahi-audio/j700/48.wav
- 
- uninstall:
- 	rm -rf $(DESTDIR)/$(DATA_DIR)/asahi-audio/
