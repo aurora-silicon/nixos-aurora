@@ -1,0 +1,305 @@
+Subject: [PATCH] platform-profile: accept two native class device profiles
+
+A class device with balanced and low-power is usable even when the
+hardware has no performance mode. Narrow the platform driver's profile
+mask during probe so D-Bus advertises only modes the device can select.
+Keep legacy ACPI detection and independent CPU driver choices unchanged.
+
+--- a/src/ppd-driver.h
++++ b/src/ppd-driver.h
+@@ -81,6 +81,7 @@
+ gboolean ppd_driver_battery_changed (PpdDriver *driver, gdouble val, GError **error);
+ const char *ppd_driver_get_driver_name (PpdDriver *driver);
+ PpdProfile ppd_driver_get_profiles (PpdDriver *driver);
++void ppd_driver_restrict_profiles (PpdDriver *driver, PpdProfile supported);
+ const char *ppd_driver_get_performance_degraded (PpdDriver *driver);
+ gboolean ppd_driver_is_performance_degraded (PpdDriver *driver);
+ void ppd_driver_emit_profile_changed (PpdDriver *driver, PpdProfile profile);
+--- a/src/ppd-driver.c
++++ b/src/ppd-driver.c
+@@ -296,6 +296,15 @@
+ 
+   priv = PPD_DRIVER_GET_PRIVATE (driver);
+   return priv->profiles;
++}
++
++/* A probe can narrow the constructor's mask before the driver is selected. */
++void
++ppd_driver_restrict_profiles (PpdDriver *driver, PpdProfile supported)
++{
++  PpdDriverPrivate *priv = PPD_DRIVER_GET_PRIVATE (driver);
++
++  priv->profiles &= supported;
+ }
+ 
+ gboolean
+--- a/src/ppd-driver-platform-profile.c
++++ b/src/ppd-driver-platform-profile.c
+@@ -147,9 +147,20 @@
+ }
+ 
+ static PpdProbeResult
+-verify_acpi_platform_profile_choices (PpdDriverPlatformProfile *self)
++verify_acpi_platform_profile_choices (PpdDriverPlatformProfile *self,
++                                      gboolean                  class_device)
+ {
+   const char * const *choices = (const char * const*) self->profile_choices;
++
++  /* A class device can offer native power saving without a boost mode. */
++  if (class_device && g_strv_contains (choices, "balanced") &&
++      g_strv_contains (choices, "low-power") &&
++      !g_strv_contains (choices, "performance")) {
++    self->has_low_power = TRUE;
++    ppd_driver_restrict_profiles (PPD_DRIVER (self),
++                                  PPD_PROFILE_BALANCED | PPD_PROFILE_POWER_SAVER);
++    return PPD_PROBE_RESULT_SUCCESS;
++  }
+ 
+   if (g_strv_contains (choices, "balanced") &&
+       g_strv_contains (choices, "performance")) {
+@@ -322,6 +333,7 @@
+   PpdDriverPlatformProfile *self = PPD_DRIVER_PLATFORM_PROFILE (driver);
+   g_autoptr(GFile) acpi_platform_profile = NULL;
+   g_autofree char *platform_profile_path = NULL;
++  gboolean class_device;
+ 
+   g_return_val_if_fail (self->probe_result == PPD_PROBE_RESULT_UNSET, PPD_PROBE_RESULT_FAIL);
+ 
+@@ -329,7 +341,8 @@
+   g_clear_pointer (&self->profile_path, g_free);
+   g_clear_pointer (&self->choices_path, g_free);
+   platform_profile_path = ppd_utils_get_sysfs_path (ACPI_PLATFORM_PROFILE_PATH);
+-  if (g_file_test (platform_profile_path, G_FILE_TEST_EXISTS)) {
++  class_device = !g_file_test (platform_profile_path, G_FILE_TEST_EXISTS);
++  if (!class_device) {
+     self->profile_path = g_steal_pointer (&platform_profile_path);
+     self->choices_path = ppd_utils_get_sysfs_path (ACPI_PLATFORM_PROFILE_CHOICES_PATH);
+   } else if (!find_platform_profile_class (self)) {
+@@ -340,7 +353,7 @@
+   platform_profile_path = g_strdup (self->profile_path);
+   if (!save_platform_profile_choices (self))
+     return PPD_PROBE_RESULT_FAIL;
+-  self->probe_result = verify_acpi_platform_profile_choices (self);
++  self->probe_result = verify_acpi_platform_profile_choices (self, class_device);
+   if (self->probe_result == PPD_PROBE_RESULT_FAIL) {
+     g_debug ("No supported platform_profile choices");
+     return self->probe_result;
+--- a/src/power-profiles-daemon.c
++++ b/src/power-profiles-daemon.c
+@@ -556,6 +556,7 @@
+                          GError                     **error)
+ {
+   PpdProfile current_profile = data->active_profile;
++  PpdProfile platform_profile = target_profile;
+ 
+   g_info ("Setting active profile '%s' for reason '%s' (current: '%s')",
+            ppd_profile_to_str (target_profile),
+@@ -571,10 +572,15 @@
+     return FALSE;
+   }
+ 
+-  /* Then try platform */
+-  if (driver_profile_support (PPD_DRIVER (data->platform_driver), target_profile) &&
++  /* A CPU-only Performance request must also release platform power saving. */
++  if (target_profile == PPD_PROFILE_PERFORMANCE &&
++      PPD_IS_DRIVER_PLATFORM_PROFILE (data->platform_driver) &&
++      !driver_profile_support (PPD_DRIVER (data->platform_driver), target_profile))
++    platform_profile = PPD_PROFILE_BALANCED;
++
++  if (driver_profile_support (PPD_DRIVER (data->platform_driver), platform_profile) &&
+       !ppd_driver_activate_profile (PPD_DRIVER (data->platform_driver),
+-                                                target_profile, reason, error)) {
++                                    platform_profile, reason, error)) {
+     g_autoptr(GError) recovery_error = NULL;
+ 
+     g_prefix_error (error, "Failed to activate platform driver '%s': ",
+@@ -1718,6 +1724,17 @@
+ 
+   /* Set initial state either from configuration, or using the currently selected profile */
+   apply_configuration (data);
++
++  /* A kernel update can remove Performance without changing driver names.
++   * Keep the saved preference for hardware that still supports it. */
++  if (!get_profile_available (data, PPD_PROFILE_PERFORMANCE) &&
++      get_profile_available (data, PPD_PROFILE_BALANCED)) {
++    if (data->active_profile == PPD_PROFILE_PERFORMANCE)
++      data->active_profile = PPD_PROFILE_BALANCED;
++    if (data->selected_profile == PPD_PROFILE_PERFORMANCE)
++      data->selected_profile = PPD_PROFILE_BALANCED;
++  }
++
+   if (!activate_target_profile (data, data->active_profile, PPD_PROFILE_ACTIVATION_REASON_RESET, &initial_error))
+     g_warning ("Failed to activate initial profile: %s", initial_error->message);
+ 
+--- a/tests/integration_test.py
++++ b/tests/integration_test.py
+@@ -366,6 +366,17 @@
+             os.path.join(acpi_dir, "platform_profile_choices"), "\n"
+         )
+ 
++    def load_platform_profile(self):
++        acpi_dir = os.path.join(self.testbed.get_root_dir(), "sys/firmware/acpi/")
++        self.write_file_contents(
++            os.path.join(acpi_dir, "platform_profile_choices"),
++            "low-power\nbalanced\nperformance\n",
++        )
++        # Opening with "wb" can trigger a probe before the write.
++        # Overwrite the initial newline without truncating the watched file.
++        with open(os.path.join(acpi_dir, "platform_profile"), "r+b") as profile:
++            profile.write(b"performance\n")
++
+     def create_platform_profile(self):
+         acpi_dir = os.path.join(self.testbed.get_root_dir(), "sys/firmware/acpi/")
+         os.makedirs(acpi_dir, exist_ok=True)
+@@ -675,9 +686,7 @@
+         self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("power-saver"))
+         self.assertEqual(self.get_dbus_property("ActiveProfile"), "power-saver")
+ 
+-    def test_intel_pstate(self):
+-        """Intel P-State driver (no UPower)"""
+-
++    def create_intel_pstate(self):
+         # Create 2 CPUs with preferences
+         dir1 = os.path.join(
+             self.testbed.get_root_dir(), "sys/devices/system/cpu/cpufreq/policy0/"
+@@ -705,6 +714,11 @@
+         self.write_file_contents(os.path.join(pstate_dir, "turbo_pct"), "1\n")
+         self.write_file_contents(os.path.join(pstate_dir, "status"), "active\n")
+ 
++        return dir2, pstate_dir
++
++    def test_intel_pstate(self):
++        """Intel P-State driver (no UPower)"""
++        dir2, pstate_dir = self.create_intel_pstate()
+         self.start_daemon()
+ 
+         profiles = self.get_dbus_property("Profiles")
+@@ -1918,14 +1932,7 @@
+         profiles = self.get_dbus_property("Profiles")
+         self.assertEqual(len(profiles), 2)
+ 
+-        acpi_dir = os.path.join(self.testbed.get_root_dir(), "sys/firmware/acpi/")
+-        self.write_file_contents(
+-            os.path.join(acpi_dir, "platform_profile_choices"),
+-            "low-power\nbalanced\nperformance\n",
+-        )
+-        self.write_file_contents(
+-            os.path.join(acpi_dir, "platform_profile"), "performance\n"
+-        )
++        self.load_platform_profile()
+ 
+         # Wait for profiles to get reloaded
+         self.assert_eventually(lambda: len(self.get_dbus_property("Profiles")) == 3)
+@@ -1935,8 +1942,7 @@
+         self.assertEqual(self.get_dbus_property("ActiveProfile"), "balanced")
+         self.assertEqual(self.get_dbus_property("PerformanceDegraded"), "")
+ 
+-    def test_platform_profile_class_device(self):
+-        """Without the ACPI file, the first platform-profile class device is used"""
++    def create_platform_profile_class_device(self, choices):
+         class_dir = os.path.join(
+             self.testbed.get_root_dir(), "sys/class/platform-profile/platform-profile-0/"
+         )
+@@ -1944,9 +1950,12 @@
+         self.write_file_contents(os.path.join(class_dir, "name"), "apple-clpc\n")
+         self.write_file_contents(os.path.join(class_dir, "profile"), "balanced\n")
+         self.write_file_contents(
+-            os.path.join(class_dir, "choices"), "low-power balanced performance\n"
+-        )
+-
++            os.path.join(class_dir, "choices"), choices + "\n"
++        )
++
++    def test_platform_profile_class_device(self):
++        """Without the ACPI file, the first platform-profile class device is used"""
++        self.create_platform_profile_class_device("low-power balanced performance")
+         self.start_daemon()
+         profiles = self.get_dbus_property("Profiles")
+         self.assertEqual(len(profiles), 3)
+@@ -1957,6 +1966,70 @@
+         self.assertEqual(self.read_sysfs_file(profile), b"low-power")
+         self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("performance"))
+         self.assertEqual(self.read_sysfs_file(profile), b"performance")
++
++    def test_platform_profile_class_without_performance(self):
++        """Two native profiles must write to sysfs even without a boost mode."""
++        self.create_platform_profile_class_device("low-power balanced")
++        self.start_daemon()
++        profiles = self.get_dbus_property("Profiles")
++        self.assertEqual([p["Profile"] for p in profiles], ["power-saver", "balanced"])
++        for profile in profiles:
++            self.assertEqual(profile["PlatformDriver"], "platform_profile")
++
++        path = "sys/class/platform-profile/platform-profile-0/profile"
++        self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("power-saver"))
++        self.assertEqual(self.read_sysfs_file(path), b"low-power")
++        self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("balanced"))
++        self.assertEqual(self.read_sysfs_file(path), b"balanced")
++        with self.assertRaises(gi.repository.GLib.GError):
++            self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("performance"))
++        self.assertEqual(self.read_sysfs_file(path), b"balanced")
++
++    def test_platform_profile_class_cpu_performance(self):
++        """CPU-only Performance must release the platform's low-power mode."""
++        policy, _ = self.create_intel_pstate()
++        self.create_platform_profile_class_device("low-power balanced")
++        self.start_daemon()
++        profiles = self.get_dbus_property("Profiles")
++        self.assertEqual(len(profiles), 3)
++        self.assertEqual(profiles[2]["Profile"], "performance")
++        self.assertEqual(profiles[2]["CpuDriver"], "intel_pstate")
++        self.assertNotIn("PlatformDriver", profiles[2])
++
++        path = "sys/class/platform-profile/platform-profile-0/profile"
++        self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("power-saver"))
++        self.assertEqual(self.read_sysfs_file(path), b"low-power")
++        self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("performance"))
++        self.assertEqual(self.read_sysfs_file(path), b"balanced")
++        energy_prefs = os.path.join(policy, "energy_performance_preference")
++        self.assert_file_eventually_contains(energy_prefs, "performance")
++        self.assertEqual(self.get_dbus_property("ActiveProfile"), "performance")
++
++    def test_platform_profile_class_loses_performance(self):
++        """An old Performance preference must not select an unavailable profile."""
++        self.create_platform_profile_class_device("low-power balanced performance")
++        self.start_daemon()
++        self.set_dbus_property("ActiveProfile", GLib.Variant.new_string("performance"))
++        self.stop_daemon()
++
++        path = "sys/class/platform-profile/platform-profile-0/"
++        self.write_sysfs_file(path + "choices", "low-power balanced\n")
++        self.write_sysfs_file(path + "profile", "balanced\n")
++        self.start_daemon()
++        self.assertEqual(self.get_dbus_property("ActiveProfile"), "balanced")
++        self.assertEqual(len(self.get_dbus_property("Profiles")), 2)
++        self.stop_daemon()
++
++        self.write_sysfs_file(path + "choices", "low-power balanced performance\n")
++        self.start_daemon()
++        self.assertEqual(self.get_dbus_property("ActiveProfile"), "performance")
++
++    def test_platform_profile_class_incomplete(self):
++        """A class device without a power-saving mode still defers."""
++        self.create_platform_profile_class_device("balanced")
++        self.start_daemon()
++        profiles = self.get_dbus_property("Profiles")
++        self.assertEqual(profiles[0]["PlatformDriver"], "placeholder")
+ 
+     def test_hp_wmi(self):
+         # Uses cool instead of low-power
+@@ -2380,14 +2453,7 @@
+         self.start_daemon()
+         self.assertEqual(self.get_dbus_property("ActiveProfile"), "balanced")
+ 
+-        acpi_dir = os.path.join(self.testbed.get_root_dir(), "sys/firmware/acpi/")
+-        self.write_file_contents(
+-            os.path.join(acpi_dir, "platform_profile_choices"),
+-            "low-power\nbalanced\nperformance\n",
+-        )
+-        self.write_file_contents(
+-            os.path.join(acpi_dir, "platform_profile"), "performance\n"
+-        )
++        self.load_platform_profile()
+ 
+         self.assert_dbus_property_eventually_is("ActiveProfile", "power-saver")
+ 

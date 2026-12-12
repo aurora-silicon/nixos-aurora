@@ -57,6 +57,7 @@ NEEDS = {
     'ucm': ['alsa-ucm-conf-aurora'],
     'firstboot': ['aurora-firstboot'],
     'power-budget': ['aurora-firstboot'],  # same aurora-platform archive
+    'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
     'cec': ['aurora-cec'],
     'libfprint': ['libfprint'],

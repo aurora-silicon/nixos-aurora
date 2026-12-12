@@ -421,10 +421,12 @@ in {
   # /sys/firmware/acpi/platform_profile. A device tree boot (Apple silicon)
   # has a platform profile only as a class device, such as the M5 Pro/Max
   # CLPC's apple-clpc: fall back to the first /sys/class/platform-profile
-  # device when the ACPI file is missing. ACPI machines are unchanged.
+  # device when the ACPI file is missing. Use low-power and balanced
+  # even when the class device has no performance mode.
   power-profiles-daemon = prev.power-profiles-daemon.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/power-profiles-daemon-platform-profile-class.patch)
+      (stableFile ./patches/power-profiles-daemon-two-class-profiles.patch)
     ];
   });
   # Drive.Size for NVMe controllers that leave TNVMCAP at zero, such as the
