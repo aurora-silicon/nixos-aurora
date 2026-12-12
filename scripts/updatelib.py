@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UPDATELIB_VERSION = 1
+UPDATELIB_VERSION = 2
 HEX40 = re.compile(r'[0-9a-f]{40}')
 GITHUB_HOSTS = {'github.com', 'api.github.com', 'codeload.github.com', 'objects.githubusercontent.com'}
 TRANSIENT_HTTP = {408, 425, 429, 500, 502, 503, 504}
@@ -690,7 +690,9 @@ def _record_layouts(directory, header, structs, cc, extra=None):
         if not lines:
             continue
         match = re.fullmatch(r'\s*0 \| struct (\S+)', _UNNAMED.sub('(unnamed)', lines[0]))
-        if not match or match[1] not in structs:
+        # Keep nested records emitted for a shared probe, including
+        # wrappers declared by only one of the two headers.
+        if not match:
             continue
         fields = []
         size = None
@@ -707,6 +709,60 @@ def _record_layouts(directory, header, structs, cc, extra=None):
                            'name': words[-1]})
         layouts[match[1]] = {'size': size, 'fields': fields}
     return layouts
+
+
+def _wrapped_prefix(flat, wrapped, flat_layouts, wrapped_layouts):
+    """Prove that one leading record is the other split into prefix structs.
+
+    Require identical enclosing records, including the suffix. Only inline
+    first members at byte zero, stopping at the original record type. Keep
+    nested arrays, unions and all other members in the comparison.
+    """
+    if not flat['size'] or flat['size'] != wrapped['size']:
+        return False
+
+    def leading(record):
+        fields = record['fields']
+        if not fields or fields[0]['offset'] != '0':
+            return None
+        match = re.fullmatch(r'struct (\w+)', fields[0]['type'])
+        return match[1] if match else None
+
+    def tail(record):
+        fields = record['fields']
+        start = next((i for i, f in enumerate(fields[1:], 1) if f['depth'] == 1), len(fields))
+        return fields[start:]
+
+    base, wrapper = leading(flat), leading(wrapped)
+    if not base or base == wrapper or base not in flat_layouts or wrapper not in wrapped_layouts:
+        return False
+    if tail(flat) != tail(wrapped) or flat['fields'][0]['name'] != wrapped['fields'][0]['name']:
+        return False
+    direct = flat_layouts[base]
+    if not direct['size'] or direct['size'] != wrapped_layouts[wrapper]['size']:
+        return False
+    # A full-size base on one side can be a shorter base plus appended
+    # fields on the other. Every intermediate boundary must be aligned
+    # and outside the embedded prefix, including its tail padding.
+    suffix = []
+    seen = set()
+    while wrapper != base:
+        if wrapper in seen:
+            return False
+        seen.add(wrapper)
+        record = wrapped_layouts[wrapper]
+        prefix = leading(record)
+        if prefix not in wrapped_layouts:
+            return False
+        inner = wrapped_layouts[prefix]
+        rest = tail(record)
+        if (not inner['size'] or inner['size'][1] > record['size'][1]
+                or not rest or not rest[0]['offset'].isdigit()
+                or int(rest[0]['offset']) < inner['size'][0]):
+            return False
+        suffix = rest + suffix
+        wrapper = prefix
+    return direct['fields'] == wrapped_layouts[base]['fields'] + suffix
 
 
 def uapi_report(kernel_dir, mesa_dir, header='asahi_drm.h', cc=None, extra_includes=None):
@@ -745,6 +801,10 @@ def uapi_report(kernel_dir, mesa_dir, header='asahi_drm.h', cc=None, extra_inclu
         m_fields = [(f['offset'], f['depth'], f['type']) for f in right['fields']]
         common = min(len(k_fields), len(m_fields))
         if k_fields[:common] != m_fields[:common]:
+            if (_wrapped_prefix(left, right, k_layout, m_layout)
+                    or _wrapped_prefix(right, left, m_layout, k_layout)):
+                notes.append(f'struct {name}: identical layout with nested prefix records')
+                continue
             index = next(i for i in range(common) if k_fields[i] != m_fields[i])
             conflicts.append(f'struct {name}: kernel field {left["fields"][index]} != Mesa {right["fields"][index]}')
             continue
