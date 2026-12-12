@@ -211,14 +211,19 @@ class NixosTrialTests(unittest.TestCase):
     def test_fallback_keeps_the_live_image_and_never_rearms_that_image(self):
         self.install()
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')  # Stage 1 fell back.
-        with patch('builtins.print') as log:
-            self.commit()
-        self.assertIn('fell back', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), self.payload)
-        self.install()  # A rebuild with the same image does not retry it.
-        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
-        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        before = self.esp()
+        for action, outcome in ((self.commit, 'fell back'), (self.install, 'not rearming')):
+            with self.subTest(action=action.__name__), patch('builtins.print') as log:
+                action()
+                message = log.call_args.args[0]
+                self.assertIn(outcome, message)
+                self.assertNotIn('update-aura', message)
+                self.assertNotIn('--retry', message)
+                self.assertIn('journalctl -u aurora-stage2-commit -u aurora-stage2-guard', message)
+                self.assertIn('different Stage 2 image', message)
+                self.assertEqual(self.esp(), before)
 
     def test_a_new_image_after_a_fallback_gets_its_own_trial_and_keeps_the_evidence(self):
         self.install()
@@ -368,6 +373,9 @@ class NixosTrialTests(unittest.TestCase):
             self.install()
         message = str(result.exception)
         self.assertIn('DT ABI generation 1', message)
+        self.assertIn('sudo nixos-rebuild boot', message)
+        self.assertNotIn('update-aura', message)
+        self.assertNotIn('dnf', message)
         self.assertIn('system-2 (generation 0)', message)
         self.assertNotIn('system-1 ', message)
         self.assertIn('sudo nix-env --profile ' + str(self.root / 'nix/var/nix/profiles/system')
@@ -562,16 +570,27 @@ class NixosTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, r'system-2 \(generation 0\)'):
             self.update().check()
 
+    def main_env(self):
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root),
+                   AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        return patch.dict(os.environ, env, clear=True)
+
     def test_main_reports_a_refusal_and_keeps_the_esp(self):
         self.generation(2, 'kernel-7.1', abi=0)
-        env = {key: str(self.root / value.lstrip('/')) if value.startswith('/') else value
-               for key, value in self.env.items()}
-        env.update(AURORA_STAGE2_LOCK=str(self.root / 'lock'))
-        with patch.dict(os.environ, env, clear=True), patch('sys.stderr') as stderr:
+        with self.main_env(), patch('sys.stderr') as stderr:
             self.assertEqual(nixos_stage2.main(['check']), 1)
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('aurora-stage2 check: this Stage 2 uses DT ABI generation 1', written)
         self.assertIn('the boot menu and Stage 2 were left unchanged', written)
+
+        # If the fixture's Stage 1 loaded another image, check holds the
+        # update instead. The host's own measurements must not decide this.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.put('/esp/aura/stage2.bin', b'OTHER').read_bytes())
+        before = self.esp()
+        with self.main_env():
+            self.assertEqual(nixos_stage2.main(['check']), 0)
+        self.assertEqual(self.esp(), before)
 
     # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
 
