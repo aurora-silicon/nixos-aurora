@@ -33,6 +33,9 @@ let
   awdl = installed.extendModules {
     modules = [ { aurora.awdl.enable = true; } ];
   };
+  smeEnabled = installed.extendModules {
+    modules = [ { aurora.sme.enable = true; } ];
+  };
   systemdBoot = (makeSystem "minimal").extendModules {
     modules = [ {
       system.stateVersion = "25.11";
@@ -111,6 +114,10 @@ assert lib.assertMsg
       == "${awdl.pkgs.omdrop-awdl}/lib/systemd/system-sleep/omdrop-awdl"
     && !(installed.config.environment.etc ? ${awdlSleepHook}))
   "AirDrop over AWDL must install its system-sleep hook where systemd-sleep runs it, and only when enabled";
+assert lib.assertMsg
+  (lib.elem "arm64.nosme" installed.config.boot.kernelParams
+    && !(lib.elem "arm64.nosme" smeEnabled.config.boot.kernelParams))
+  "Aurora must pass arm64.nosme by default and omit it when aurora.sme.enable = true";
 assert lib.assertMsg
   (systemdBoot.config.boot.loader.systemd-boot.enable
     && !systemdBoot.config.boot.loader.grub.enable

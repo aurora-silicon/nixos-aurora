@@ -24,6 +24,18 @@
       22; configure `services.openssh.openFirewall` separately.
     '';
   };
+  options.aurora.sme.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      Keep ARMv9 SME enabled on Apple Silicon CPUs with SME-without-SVE (M4,
+      M5, Neo). When false (default), Aurora passes `arm64.nosme` on the
+      kernel command line to avoid SIGILL in userspace that assumes SME
+      implies SVE (Widevine, Chromium/Electron libyuv, .NET; tracked in
+      aurora-silicon/linux#5960). Safe no-op on M1-M3. Kernel-command-line
+      changes need a reboot.
+    '';
+  };
   config = {
     hardware.asahi.enable = true;
     nixpkgs.hostPlatform = "aarch64-linux";
@@ -91,7 +103,8 @@
     # Quiet by default: failures still reach the console, and systemd shows
     # status only when a unit fails or stalls.
     boot.consoleLogLevel = lib.mkDefault 3;
-    boot.kernelParams = [ "quiet" "rd.udev.log_level=3" "udev.log_level=3" "systemd.show_status=auto" ];
+    boot.kernelParams = [ "quiet" "rd.udev.log_level=3" "udev.log_level=3" "systemd.show_status=auto" ]
+      ++ lib.optionals (!config.aurora.sme.enable) [ "arm64.nosme" ];
     hardware.graphics.enable = true;
     hardware.graphics.extraPackages = [
       pkgs.aurora-rusticl

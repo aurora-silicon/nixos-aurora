@@ -963,6 +963,21 @@ follow a change of an expired password at login.
 
 **Declared in:** [sep-luks.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/sep-luks.nix)
 
+## `aurora.sme.enable`
+
+Keep ARMv9 SME enabled on Apple Silicon CPUs with SME-without-SVE (M4,
+M5, Neo). When false (default), Aurora passes `arm64.nosme` on the
+kernel command line to avoid SIGILL in userspace that assumes SME
+implies SVE (Widevine, Chromium/Electron libyuv, .NET; tracked in
+aurora-silicon/linux#5960). Safe no-op on M1-M3. Kernel-command-line
+changes need a reboot.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Declared in:** [aurora.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/aurora.nix)
+
 ## `aurora.speakerguardd.upgrade.enable`
 
 Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). A refused Mac keeps its speakers at the kernel's floor (speakersafetyd and speakerguardd 0.1 are no longer shipped). The Aurora platform turns it on.
