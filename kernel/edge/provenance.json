@@ -1,0 +1,12 @@
+{
+  "kernel_commit": "9177b2d474f8796f237c7429a0770ff55ca6e1cd",
+  "config_source": "kernel/edge/config is the canonical resolved ALARM configuration recorded in config_upstream. NixOS merges only kernel/nixos.config, resolves olddefconfig, then validates the matching kernel asahi.config and NixOS policy.",
+  "shared_fragment_source": "arch/arm64/configs/asahi.config at kernel_commit",
+  "config_upstream": {
+    "repository": "https://github.com/aurora-silicon/alarm-aurora",
+    "commit": "6a3aecc85470d278b379125871f4d065025e4db1",
+    "config_path": "packages/linux-aurora/config",
+    "config_sha256": "ec5ab091ba31beaa1564ca0c40c70984962836b7aebf7fd8f9fd85aca471fd06",
+    "kernel_commit": "9177b2d474f8796f237c7429a0770ff55ca6e1cd"
+  }
+}

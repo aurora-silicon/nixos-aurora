@@ -10,7 +10,7 @@ T=/usr/share/plymouth/themes/aurora
 confdir=$P/etc/plymouth
 if [[ $P == /usr ]]; then confdir=/etc/plymouth; fi
 mkdir -p "$T" "$P/share/plymouth/themes" "$confdir"
-cp "$THEME"/aurora.plymouth "$THEME"/aurora.script "$THEME"/aurora-logo-*.png "$T/"
+cp "$THEME"/aurora.plymouth "$THEME"/aurora.script "$THEME"/aurora-*.png "$T/"
 if [[ $P != /usr ]]; then
   export LD_LIBRARY_PATH="$P/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   ln -sfn "$T" "$P/share/plymouth/themes/aurora"

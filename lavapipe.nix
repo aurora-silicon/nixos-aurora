@@ -3,8 +3,9 @@
 (callPackage ./pkgs/mesa-common.nix { inherit mesa src version commit; }).overrideAttrs (old: {
   pname = "mesa-aurora-lavapipe";
   mesonFlags = (lib.filter (flag:
-    !(lib.hasPrefix "-Dvulkan-drivers=" flag || lib.hasPrefix "-Dgallium-drivers=" flag)) old.mesonFlags)
-    ++ [ "-Dvulkan-drivers=swrast" "-Dgallium-drivers=softpipe" ];
+    !(lib.hasPrefix "-Dvulkan-drivers=" flag || lib.hasPrefix "-Dgallium-drivers=" flag
+      || lib.hasPrefix "-Dgallium-va=" flag || lib.hasPrefix "-Ddraw-use-llvm=" flag)) old.mesonFlags)
+    ++ [ "-Dvulkan-drivers=swrast" "-Dgallium-drivers=softpipe" "-Dgallium-va=disabled" "-Ddraw-use-llvm=true" ];
   configurePhase = ''
     runHook preConfigure
     meson setup tools --prefix="$out" --libdir=lib --buildtype=release "''${mesonFlags[@]}" \

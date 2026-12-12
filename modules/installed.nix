@@ -4,7 +4,7 @@
 # - Every bootloader install (nixos-rebuild switch or boot) refreshes the ESP
 #   Stage 2 as update-m1n1 does on ALARM and Fedora: aura, the new kernel's
 #   Apple device trees and U-Boot, written only when it changes. Every Mac gets
-#   m1n1/boot.bin with every tree until aura has no monitor. Then a Mac that
+#   m1n1/boot.bin with every Mac tree until aura has no monitor. Then a Mac that
 #   boots a Mach-O Stage 1 gets m1n1/boot-ctxr.bin with its own board's trees,
 #   and its m1n1/boot.bin stays as it is. Stage 1 is never written.
 # - With aura Stage 1 1.0.0b4 or later the new file is a trial: it is staged as
@@ -16,7 +16,9 @@
 # - Device trees whose DT ABI generation a configuration GRUB lists cannot boot
 #   are refused before the switch, and again at install and commit time.
 # - aurora-update updates the declared consumer flake's Aurora input, in one
-#   command. Nothing upgrades unattended.
+#   command. A channel update is taken only from nixos-aurora's reviewed main
+#   history, and never backwards without --allow-downgrade. Nothing upgrades
+#   unattended.
 let
   cfg = config.aurora.stage2;
   esp = config.boot.loader.efi.efiSysMountPoint;
@@ -27,18 +29,37 @@ let
   # The DT ABI generation of this system's kernel (kernel/dtb-abi). A kernel
   # that does not declare one is generation 0, as on Fedora.
   dtbAbi = config.boot.kernelPackages.kernel.auroraDtbAbi or 0;
-  configurationLimit = toString config.boot.loader.grub.configurationLimit;
+  bootloader = if config.boot.loader.systemd-boot.enable then "systemd-boot" else "grub";
+  configurationLimit = toString (
+    if config.boot.loader.systemd-boot.enable
+    then (if config.boot.loader.systemd-boot.configurationLimit == null then 0 else config.boot.loader.systemd-boot.configurationLimit)
+    else config.boot.loader.grub.configurationLimit
+  );
   # aurora-secboot from secure-boot.nix while aurora.secureBoot is on: each
   # Stage 2 goes through its stage2 hook before it is compared or written.
   signer = config.system.build.auroraStage2Signer or null;
   signerEnv = lib.optionalString (signer != null) "AURORA_STAGE2_SIGNER=${signer} ";
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
-  # The Apple Silicon module's combined Stage 2: the same bytes the image ships
-  # in m1n1/boot.bin, so an unchanged system never rewrites the ESP.
+  # The combined Stage 2, built as the Apple Silicon module builds
+  # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
+  # the ones update-m1n1 takes on Fedora and ALARM. The module's own copy also
+  # carries every iPhone, iPad and T2 tree the kernel builds, which no Mac
+  # boots; with the -@ symbols Nixpkgs adds to every tree, that no longer fits
+  # the 16 MiB slot aura has on a Mac that boots a Mach-O Stage 1.
+  uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
+  dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
+  combined = pkgs.runCommand "boot.bin" { } ''
+    cat ${aura}/lib/m1n1/m1n1.bin ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb \
+      ${uboot}/u-boot-nodtb.bin.gz > $out
+    ${lib.optionalString (config.boot.m1n1ExtraOptions != "")
+      "echo ${lib.escapeShellArg config.boot.m1n1ExtraOptions} >> $out"}
+  '';
+  # The same bytes the image ships in m1n1/boot.bin, so an unchanged system
+  # never rewrites the ESP.
   stage2 = pkgs.runCommand "aurora-stage2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     export PYTHONPATH=${stage2Parser}
     mkdir $out
-    cp ${config.system.build.m1n1} $out/boot.bin
+    cp ${combined} $out/boot.bin
     # The trial checks the device trees that follow aura.
     ln -s ${aura}/lib/m1n1/m1n1.bin $out/aura.bin
     echo ${toString dtbAbi} > $out/dtb-abi
@@ -76,14 +97,16 @@ let
       # bootchain.py takes m1n1/boot-ctxr.bin instead on a Mac that boots it.
       TARGET=$esp/m1n1/boot.bin
       AURORA_MONITOR_FREE_MARKER=${aura}/share/aura/monitor-free
+      AURORA_BOOTLOADER=${bootloader}
       AURORA_CONFIGURATION_LIMIT=${configurationLimit}
-      export ESP_ROOT ESP_DEVICE ESP_FSTYPE TARGET AURORA_MONITOR_FREE_MARKER AURORA_CONFIGURATION_LIMIT
+      export ESP_ROOT ESP_DEVICE ESP_FSTYPE TARGET AURORA_MONITOR_FREE_MARKER AURORA_BOOTLOADER AURORA_CONFIGURATION_LIMIT
       exec aurora-stage2 "$mode"
     '';
   };
   update = pkgs.writeShellApplication {
     name = "aurora-update";
-    runtimeInputs = [ config.nix.package pkgs.nixos-rebuild ];
+    # git reads nixos-aurora's main history to check channel updates.
+    runtimeInputs = [ config.nix.package pkgs.nixos-rebuild pkgs.git ];
     text = ''
       exec ${pkgs.python3}/bin/python3 ${../scripts/aurora-update.py} \
         --configured-input ${lib.escapeShellArg config.aurora.update.inputName} \
@@ -95,9 +118,12 @@ let
   };
 in {
   # Remove only the upstream unchecked Stage 2 copy after merging all file
-  # declarations. Other GRUB files remain available to the host. Keep this
+  # declarations. Other bootloader files remain available to the host. Keep this
   # exclusion when stage2.enable is false, so opting out leaves the ESP alone.
   options.boot.loader.grub.extraFiles = lib.mkOption {
+    apply = files: builtins.removeAttrs files [ "m1n1/boot.bin" ];
+  };
+  options.boot.loader.systemd-boot.extraFiles = lib.mkOption {
     apply = files: builtins.removeAttrs files [ "m1n1/boot.bin" ];
   };
   options.aurora.stage2 = {
@@ -157,18 +183,22 @@ in {
       message = "This aura has no monitor, so the kernel needs CONFIG_ARM64_CTXR_EXECMEM=y "
         + "(kernelCtxrExecmem in overlay.nix, with a kernel pin that has it).";
     }];
-    # install-grub.sh passes the configuration it makes the default as $1.
+    # Both install-grub.sh and install-systemd-boot.sh pass the default configuration as $1.
     boot.loader.grub.extraInstallCommands = lib.mkIf cfg.enable ''
-      ${signerEnv}AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
+      ${signerEnv}AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
         ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
     '';
-    # Refuse device trees a listed configuration cannot boot before GRUB's menu
-    # changes; the install step checks again.
+    boot.loader.systemd-boot.extraInstallCommands = lib.mkIf cfg.enable ''
+      ${signerEnv}AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
+        ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
+    '';
+    # Refuse device trees a listed configuration cannot boot before the boot
+    # menu changes; the install step checks again.
     system.preSwitchChecks.aurora-stage2-dt-abi = lib.mkIf cfg.enable ''
       case "$2" in
         switch|boot)
           ${signerEnv}AURORA_STAGE2_DIR=${stage2} ESP_ROOT=${lib.escapeShellArg esp} AURORA_TOPLEVEL="$1" \
-            AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 check
+            AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 check
           ;;
       esac
     '';

@@ -21,7 +21,10 @@ only what differs on NixOS:
   trials name the signed bytes.
 
 Attempts per candidate image and staging on a trial boot after its commit
-come from bootchain.py itself (fedora-aurora#207).
+come from bootchain.py itself (fedora-aurora#207), as do the checks that a
+Stage 2 goes only to the file this boot's Stage 1 loads and never takes the
+running Stage 2 back to an older aura (fedora-aurora#452). install applies
+them to the direct replacement too.
 
   nixos_stage2.py install|check|commit|guard
 
@@ -67,28 +70,77 @@ class Entry:
     number: int = None
 
 
-class NixosUpdate(bootchain.Update):
-    def __init__(self, root=Path('/'), env=None):
-        super().__init__(root, env)
-        self._generations = None
+ALLOW_DOWNGRADE_FLAG = '/var/lib/aurora-stage2/allow-downgrade'
 
-    # Generations GRUB lists, the way install-grub.pl walks them.
+
+class NixosUpdate(bootchain.Update):
+    def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
+        super().__init__(root, env, allow_downgrade)
+        self._generations = None
+        # nixos-rebuild runs the bootloader install under systemd-run, which drops
+        # the caller's environment, so a one-run downgrade is a flag file that
+        # install consumes: `sudo touch /var/lib/aurora-stage2/allow-downgrade`.
+        self.downgrade_flag = self.path(ALLOW_DOWNGRADE_FLAG)
+        if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1' or self.downgrade_flag.is_file():
+            self.allow_downgrade = True
+
+    def downgrade_hold(self, payload):
+        reason = super().downgrade_hold(payload)
+        return reason and reason.replace(
+            "run 'sudo update-aura --allow-downgrade' once to allow it",
+            f"run 'sudo touch {ALLOW_DOWNGRADE_FLAG}' and rebuild once to allow it")
+
+    def consume_downgrade_flag(self):
+        if self.downgrade_flag.is_file():
+            self.downgrade_flag.unlink()
+
+    # Generations the active bootloader lists, matching install-grub.pl or
+    # systemd-boot-builder.py.
+
+    def bootloader(self):
+        return self.env.get('AURORA_BOOTLOADER', 'grub')
 
     def profiles(self):
         base = self.path(self.env.get('AURORA_SYSTEM_PROFILES', '/nix/var/nix/profiles'))
         yield base / 'system'
         named = base / 'system-profiles'
         if named.is_dir():
-            yield from sorted(p for p in named.iterdir() if re.fullmatch(r'[A-Za-z0-9_]+', p.name))
+            if self.bootloader() == 'systemd-boot':
+                yield from sorted(p for p in named.iterdir() if not p.name.endswith('-link'))
+            else:
+                yield from sorted(p for p in named.iterdir() if re.fullmatch(r'[A-Za-z0-9_]+', p.name))
+
+    def eligible(self, link):
+        if self.bootloader() == 'systemd-boot':
+            return (link / 'boot.json').is_file()
+        return (link / 'nixos-version').exists()
 
     def retained(self):
         limit = int(self.env.get('AURORA_CONFIGURATION_LIMIT', '100'))
+        is_systemd_boot = self.bootloader() == 'systemd-boot'
         entries = {}
 
         def add(name, entry):
             entries[name] = entry
             for special in sorted((entry.toplevel / 'specialisation').glob('*')):
                 entries[f'{name}/{special.name}'] = Entry(special, entry.profile, entry.number)
+            if is_systemd_boot:
+                boot_json = entry.toplevel / 'boot.json'
+                if boot_json.is_file():
+                    try:
+                        doc = json.loads(boot_json.read_text(encoding='utf-8'))
+                    except (OSError, ValueError):
+                        doc = None
+                    specs = doc.get('org.nixos.specialisation.v1') if isinstance(doc, dict) else None
+                    if isinstance(specs, dict):
+                        for spec_name, child in sorted(specs.items()):
+                            key = f'{name}/{spec_name}'
+                            if key in entries or not isinstance(child, dict):
+                                continue
+                            main = child.get('org.nixos.bootspec.v1')
+                            toplevel = main.get('toplevel') if isinstance(main, dict) else None
+                            if isinstance(toplevel, str) and toplevel:
+                                entries[key] = Entry(self.path(toplevel), entry.profile, entry.number)
 
         for profile in self.profiles():
             links = []
@@ -97,10 +149,15 @@ class NixosUpdate(bootchain.Update):
                 if match:
                     links.append((int(match[1]), link))
             for count, (number, link) in enumerate(sorted(links, reverse=True)):
-                # install-grub.pl counts corrupt entries toward the limit too.
-                if count >= limit:
+                # Both loaders count skipped entries toward the limit. GRUB's
+                # configurationLimit = 0 emits zero historical entries, whereas
+                # systemd-boot maps null (unlimited) to 0.
+                if is_systemd_boot:
+                    if limit > 0 and count >= limit:
+                        break
+                elif count >= limit:
                     break
-                if (link / 'nixos-version').exists():
+                if self.eligible(link):
                     add(f'{profile.name}-{number}', Entry(link, profile, number))
         toplevel = self.env.get('AURORA_TOPLEVEL', '')
         if toplevel:
@@ -154,7 +211,8 @@ class NixosUpdate(bootchain.Update):
                             + ' '.join(map(str, numbers)))
         removal = (f'remove them with `{"; ".join(commands)}`' if commands
                    else 'install a configuration whose kernel declares it')
-        raise Refused(f'this Stage 2 uses DT ABI generation {selected}, but GRUB still lists {listing}, '
+        loader = 'systemd-boot' if self.bootloader() == 'systemd-boot' else 'GRUB'
+        raise Refused(f'this Stage 2 uses DT ABI generation {selected}, but {loader} still lists {listing}, '
                       'whose kernels need an older generation. Stage 2 and the boot menu are kept. '
                       f'After checking that a configuration you keep boots, {removal} '
                       'and run `sudo nixos-rebuild boot` again. No generation is removed automatically.')
@@ -189,7 +247,8 @@ class NixosUpdate(bootchain.Update):
         return False
 
     def stage_trial(self, selected, payload):
-        if self.withdraw(selected):
+        # bootchain.py withdraws an armed candidate that fails its Stage 1 or downgrade check.
+        if self.withdraw(selected) and self.stage2_hold(self.target(), payload) is None:
             print(f'Stage 2 trial {selected} is already armed')
             return
         super().stage_trial(selected, payload)
@@ -241,6 +300,8 @@ class NixosUpdate(bootchain.Update):
                 return
         except OSError:
             pass
+        if target.is_file() and self.stage2_hold(target, payload):
+            return  # install leaves the ESP Stage 2 as it is, so no generation loses its trees.
         self.check_generations()
 
     def install(self):
@@ -260,11 +321,21 @@ class NixosUpdate(bootchain.Update):
             # Back to the live image: a newer candidate must not boot instead.
             self.withdraw(digest)
             return
+        if previous is not None and (hold := self.stage2_hold(target, payload)):
+            # The ESP stays as it is, so the DT ABI check of the listed generations
+            # does not apply; keep() still refuses a kernel the held image can't boot.
+            self.selected_generation = self.stage2_generation()
+            if self.supports_trial():
+                self.stage_trial(digest, payload)  # Withdraws a stale armed candidate, then keeps.
+            else:
+                self.keep(digest, target, hold)
+            return
         self.check_generations()
         if previous is not None and self.supports_trial():
             self.stage_trial(digest, payload)
         else:
             self.replace(target, previous, payload)
+        self.consume_downgrade_flag()
 
 
 def main(argv=None):

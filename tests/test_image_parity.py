@@ -40,7 +40,9 @@ class ImageParityTests(unittest.TestCase):
             self.write(f'/nix/store/fexMesa/usr/{arch}/libvulkan_asahi.so', b'ELF')
         self.write('/nix/store/alsaUtils/bin/alsactl', b'ELF')
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf',
-                   'JackControl "Internal Mic Jack"\n')
+                   'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"\n')
+        self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf',
+                   'True.SectionDevice."Mic".Value.JackControl "Internal Mic Jack"\n')
         for branch in ('25.08', '26.08'):
             self.write('/nix/store/flatpakGL/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64/' + branch, 'ostree-commit')
         for variant in ('v2-t0', 'v3-t0', 'v3-t1', 'v3-t2', 'v4-t0', 'v5-t0', 'v5-t1', 'v5-t2'):
@@ -65,6 +67,15 @@ class ImageParityTests(unittest.TestCase):
         data = (self.root / self.system.lstrip('/') / 'initrd').read_bytes()
         self.write(self.system + '/initrd', gzip.compress(data, mtime=0))
         self.check()
+
+    def test_fex_mesa_driver_under_either_name(self):
+        for arch in ('lib64', 'lib'):
+            (self.root / f'nix/store/fexMesa/usr/{arch}/libvulkan_asahi.so').rename(
+                self.root / f'nix/store/fexMesa/usr/{arch}/libvulkan_aurora.so')
+        self.check()
+        (self.root / 'nix/store/fexMesa/usr/lib/libvulkan_aurora.so').unlink()
+        with self.assertRaisesRegex(ValueError, 'FEX Mesa lib is missing'):
+            self.check()
 
     def test_t6040_firmware_must_be_installed(self):
         (self.root / 'nix/store/avdFirmware/lib/firmware/apple/avd-fw-v5-t2.bin').unlink()

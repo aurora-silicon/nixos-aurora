@@ -12,6 +12,11 @@ plan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plan)
 
 
+def matrices(output):
+    return {key: json.loads(value) for key, value in
+            (line.split('=', 1) for line in output.getvalue().splitlines())}
+
+
 class PlanTests(unittest.TestCase):
     def test_fingerprint_update_does_not_rebuild_unchanged_kernel(self):
         self.assertEqual(plan.select({'kernel': '/nix/store/same-kernel.drv', 'libfprint': '/nix/store/new-reader.drv'},
@@ -42,11 +47,12 @@ class PlanTests(unittest.TestCase):
                    'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/main'}
             output = io.StringIO()
             with patch.dict(os.environ, env), \
-                 patch.object(plan, 'derivations', return_value={'kernel': 'same', 'mesa': 'same'}) as evaluate, \
+                 patch.object(plan, 'derivations', return_value={'kernel': 'k', 'kernel-edge': 'e', 'mesa': 'm', 'fex-mesa-edge': 'f'}) as evaluate, \
                  patch.object(plan.subprocess, 'check_output') as git, \
                  patch('sys.stdout', output):
                 plan.main()
-            self.assertEqual(json.loads(output.getvalue().removeprefix('packages=')), ['kernel', 'mesa'])
+            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge', 'mesa'],
+                                                'packages': ['fex-mesa-edge']})
             evaluate.assert_called_once_with('a' * 40)
             git.assert_not_called()
 
@@ -86,7 +92,7 @@ class GitEventPlanTests(unittest.TestCase):
              patch.object(plan, 'derivations', side_effect=lambda commit: outputs[commit]) as evaluate, \
              patch('sys.stdout', output):
             plan.main()
-        return json.loads(output.getvalue().removeprefix('packages=')), [call.args[0] for call in evaluate.call_args_list]
+        return matrices(output), [call.args[0] for call in evaluate.call_args_list]
 
     def test_push_compares_event_before_even_when_origin_main_already_points_at_head(self):
         (self.repo / 'kernel.txt').write_text('new kernel\n')
@@ -96,7 +102,7 @@ class GitEventPlanTests(unittest.TestCase):
             self.base: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'new-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, ['kernel'])
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, self.base])
 
     def test_pr_merge_compares_with_current_main_and_ignores_the_event_before_field(self):
@@ -113,5 +119,5 @@ class GitEventPlanTests(unittest.TestCase):
             main: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'proposed-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, ['kernel'])
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, main])

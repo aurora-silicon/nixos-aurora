@@ -9,6 +9,7 @@ honours Retry-After) instead of fetchurl's three quick retries, which fail on
 codeload rate limits. Every archive is checked against sources.json first.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -29,8 +30,10 @@ NEEDS = {
     'plymouth-theme-aurora': [],  # theme and artwork are vendored in this Git source
     'logos': [],  # licensed artwork is vendored in this Git source
     'kernel': ['kernel-aurora', 'bindgen'],
+    'kernel-edge': ['kernel-aurora-edge', 'bindgen'],
     'bindgen': ['bindgen'],
     'userpages': ['kernel-aurora'],
+    'userpages-edge': ['kernel-aurora-edge'],
     'fex': ['fex-emu'],
     'steam': ['aurora-steam-native'],
     'proton': ['proton'],
@@ -42,6 +45,11 @@ NEEDS = {
     'graphics': ['mesa-aurora'],
     'fex-mesa': ['mesa-aurora'],
     'flatpak-gl': ['mesa-aurora'],
+    'mesa-edge': ['mesa-aurora-edge'],
+    'rusticl-edge': ['mesa-aurora-edge'],
+    'lavapipe-edge': ['mesa-aurora-edge'],
+    'fex-mesa-edge': ['mesa-aurora-edge'],
+    'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
     'ffmpeg': [],  # nixpkgs' pinned release, with the V4L2 ProRes patches
@@ -52,6 +60,7 @@ NEEDS = {
     'firstboot': ['aurora-firstboot'],
     'power-budget': ['aurora-firstboot'],  # same aurora-platform archive
     'secboot': ['aurora-secboot'],
+    'cec': ['aurora-cec'],
     'libfprint': ['libfprint'],
     'fprintd': [],  # nixpkgs' pinned release, with the local companion patch
     'avd-fw': ['avd-fw'],
@@ -59,16 +68,16 @@ NEEDS = {
     'omarchy-ane-tools': ['omarchy-ane-tools'],
     'mil-hwx-compiler': ['mil-hwx-compiler'],
     'upower': ['upower-aurora'],
-    'speakerguardd': ['speakerguardd'],
     'speakerguardd-v2': ['speakerguardd-v2'],
     'speaker-upgrade': ['aurora-speaker-upgrade', 'speakerguardd-v2'],
+    'speaker-stack': [],  # vendored in this Git source
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
+    'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch
     'kwin': [],  # nixpkgs' pinned release, with the local patch
     'docker': [],  # nixpkgs' pinned release, with the local engine patch
-    'speakersafetyd': [],
     'bankstown': ['bankstown'],
     'neo-platform': ['aurora-neo-platform-config'],
     'aurora-bless': ['aurora-bless'],
@@ -77,10 +86,12 @@ NEEDS = {
     'panel-nits': ['aurora-bless'],
     'nvram': ['aurora-bless'],
     'btsync': ['aurora-bless'],
+    'wifisync': ['aurora-bless'],
     'diag': ['aurora-diag'],
     'fido': ['aurora-fido'],
     'sep-sk': ['aurora-sep-sk'],
     'sep-luks': ['aurora-sep-luks'],
+    'sep-host-state': ['aurora-sep-host-state'],
     'omdrop-awdl': ['omdrop-awdl', 'omdrop-awdl/omdrop-plugin'],
     'xart': ['aurora-xart'],
 }
@@ -94,12 +105,13 @@ def archives():
     for key, pin in pins.items():
         # FEX's recipe calls its main fetchurl archive fex, while the shared
         # mirror tracks the source key fex-emu. Both names must stay exact.
-        name = f'{"fex" if key == "fex-emu" else key}-{pin["commit"]}.tar.gz'
+        prefix = "fex" if key == "fex-emu" else key.removesuffix('-edge')
+        name = f'{prefix}-{pin["commit"]}.tar.gz'
         mirror_name = pin.get('archive_file', f'{key}-{pin["commit"]}.tar.gz')
         result[key] = (name, ([f'{mirror}/{mirror_name}'] if mirror and pin.get('redistribute_source', True) else []) + [pin['source_url']], pin['sha256'])
     for key, record in pins.items():
         for dependency, pin in record.get('extra_sources', {}).items():
-            name = f'{dependency}-{pin["commit"]}.tar.gz'
+            name = pin["archive_file"] if "archive_file" in pin else f'{dependency}-{pin["commit"]}.tar.gz'
             result[f'{key}/{dependency}'] = (name, [pin['source_url']], pin['sha256'])
     bindgen = json.loads((ROOT / 'bindgen/sources.json').read_text())
     name = f'rust-bindgen-{bindgen["version"]}.tar.gz'
@@ -123,23 +135,52 @@ def select_sources(packages, known):
     return sorted(key for key in selected if key in known)
 
 
+def prefetch(key, archive, temporary, token):
+    name, urls, digest = archive
+    store = subprocess.check_output(
+        ['nix-store', '--print-fixed-path', 'sha256', digest, name], text=True,
+    ).strip()
+    if subprocess.run(
+        ['nix-store', '--check-validity', store],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0:
+        return f'{key}: {store} (already in the Nix store)'
+
+    # Separate working directories preserve the archive basename even when two
+    # pins use the same name. Only the verified file enters the store.
+    with tempfile.TemporaryDirectory(dir=temporary) as directory:
+        path = Path(directory) / name
+        used = lib.download(urls, path, sha256=digest, token=token)
+        imported = subprocess.check_output(
+            ['nix-store', '--add-fixed', 'sha256', str(path)], text=True,
+        ).strip()
+    if imported != store:
+        raise ValueError(f'{key}: expected {store}, imported {imported}')
+    return f'{key}: {store} (from {used})'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('packages', nargs='*', help='flake packages about to be built (default: every source)')
+    parser.add_argument('--jobs', type=int, choices=range(1, 9), default=1,
+                        help='maximum concurrent archive imports (default: 1)')
     args = parser.parse_args()
     known = archives()
     try:
         wanted = select_sources(args.packages, known)
     except ValueError as error:
         parser.error(str(error))
-    with tempfile.TemporaryDirectory(prefix='aurora-prefetch-') as temporary:
-        for key in wanted:
-            name, urls, digest = known[key]
-            path = Path(temporary) / name
-            used = lib.download(urls, path, sha256=digest, token=os.environ.get('GH_TOKEN'))
-            store = subprocess.check_output(['nix-store', '--add-fixed', 'sha256', str(path)], text=True).strip()
-            path.unlink()
-            print(f'{key}: {store} (from {used})')
+    token = os.environ.get('GH_TOKEN')
+    # Edge and Testing can share a fixed-output archive and fetch it once.
+    archives_by_identity = {}
+    for key in wanted:
+        name, _, digest = known[key]
+        archives_by_identity.setdefault((name, digest), key)
+    with tempfile.TemporaryDirectory(prefix='aurora-prefetch-') as temporary, \
+            ThreadPoolExecutor(max_workers=args.jobs) as workers:
+        for result in workers.map(lambda key: prefetch(key, known[key], temporary, token),
+                                  archives_by_identity.values()):
+            print(result, flush=True)
 
 
 if __name__ == '__main__':

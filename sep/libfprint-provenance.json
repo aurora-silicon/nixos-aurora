@@ -2,19 +2,19 @@
   "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
   "commit": "12f26f61b562d40048a9e7e47129d8341175b5c8",
   "files": {
-    "0004-aurora-refuse-unbound-enrollment.patch": "55793f885982b140beb5fc1b2ade65190a5bc73762369935327155eb7190c6b8",
-    "0005-aurora-support-v4-and-v5.patch": "8024015e227ad9172dd5eec2fbe128e6c32f7621571c49f869386123cc08585d",
+    "0004-aurora-refuse-unbound-enrollment.patch": "0689363f94305387250878c0d89b06b0b7977f9d0abdc9a1424a28a05bb3611f",
+    "0005-aurora-support-v4-and-v5.patch": "61a1b56569bc954df0ffd0aa24a690f906b00bc41c01ba2bcc4a5f1730101589",
     "apple-sep.h": "ce2ac6209e5034f402536b72f59d1048b6bb77ca98490d8c7d509bb187ee7a21",
     "test_interface.py": "73b95e4c39a2fe8c5496cd38545cc67df20c89cc1a88fc3aedf216e997b41da4",
     "libfprint-1.94.100-apple-sep.patch": "55aef4a2019568a13aea48064ed83858a7ce4902636f8e85e46877ce9d8ef172",
-    "0002-aurora-report-unusable-captures-as-retries.patch": "6a594471084ce5d6e65e3edaccc7f10a62dd3bb1cfc2bcdfa6b3f2357906620a",
-    "0003-hide-lid-covered-readers-while-the-lid-is-closed.patch": "58b3ec841207942bd48819a8e91a8cc7992e5ffae34285b7e9d3617c2750043f",
-    "0006-aurora-report-finger-lift-and-lockout.patch": "ab7883751d087e11f192a18f8744500eb271de6b7737837c7da398ddb11da246",
-    "0007-aurora-name-retry-causes-and-keep-waiting.patch": "e14bc4fb3a63ee28d3418d7c7e4823d3bd86e9da784f6e34fd2bef8b11a5f510",
-    "0008-aurora-report-the-touch-id-lockout-as-locked-out.patch": "0c75bf129d7416ac534caec4a780dc25a50c478180747213f71c1148e279796b",
-    "0009-aurora-say-why-touch-id-needs-the-password.patch": "d3f31fb55bf9c55173123c48192f85b9dd1e8f0db1157d7bb77a785d90490253",
+    "0002-aurora-report-unusable-captures-as-retries.patch": "a443f40186cdcbd4131986d611a4f3dd78fc706c5567693645a6235a391c4702",
+    "0003-hide-lid-covered-readers-while-the-lid-is-closed.patch": "255c8ba4e1ba315dac806f8106ddc292d5550d3af691afcae6ecd1ca0ef5d612",
+    "0006-aurora-report-finger-lift-and-lockout.patch": "a96e411a13ccf53e8d0dcf67d839ad7e3f9c5bfe3fb22c481b97253a8bd7f078",
+    "0007-aurora-name-retry-causes-and-keep-waiting.patch": "a8fdee53f5b77c3c17cb9630e31d41aa9cd91c3a8701e8390a2dc1941a7ac1b1",
+    "0008-aurora-report-the-touch-id-lockout-as-locked-out.patch": "1216d695e63ca2b78a3eae6626effee52a17b232da47f858ca8268d6c50d462c",
+    "0009-aurora-say-why-touch-id-needs-the-password.patch": "e2e3769f18aa23baa1231f6e8ab81494e1e31fc555abf4088e379d47563737d2",
     "test_lockout_reason.py": "3f56ce86f1c39027cd39f5d3aff6a760d751c2ffcf5e81e78819cb9ba898bb1e",
-    "0010-let-a-front-end-ask-whether-the-reader-needs-the-password.patch": "9aa370942c571cfe1e3ea7cd851b7056477c0b9d29c6a72f02c6ca28431b0ffb"
+    "0010-let-a-front-end-ask-whether-the-reader-needs-the-password.patch": "0833768f3037df3beece83fd0814aed1caf7656b6ad16a662ed9f7fc00752cd5"
   },
   "distribution_files": {
     "repository": "https://github.com/aurora-silicon/alarm-aurora",
@@ -23,5 +23,6 @@
     "files": {
       "0011-run-a-close-requested-during-suspend-after-resume.patch": "67b06e93afe9158b563d462da55338d93c585a657fb6001423292af0e55da656"
     }
-  }
+  },
+  "adaptations": "Local 0012 reports ENOSPC as FP_DEVICE_ERROR_DATA_FULL; modules/sep.nix refuses an fprintd without auroraNoEnrollGc, so the driver never runs beside a daemon that would delete a SEP print to make room. The file hashes above remain the original provenance."
 }

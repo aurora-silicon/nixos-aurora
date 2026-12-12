@@ -114,6 +114,80 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(self.generate(), (0, 0, 0))
 
 
+class PromptStateTests(unittest.TestCase):
+    @staticmethod
+    def _extract_function(script, name):
+        match = re.search(rf"fun\s+{name}\s*\([^)]*\)\s*\{{", script)
+        if not match:
+            raise AssertionError(f"missing function {name}()")
+        start = match.end() - 1
+        depth = 0
+        for idx in range(start, len(script)):
+            ch = script[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return script[start + 1:idx]
+        raise AssertionError(f"unterminated function {name}()")
+
+    def test_display_normal_clears_prompt_state(self):
+        script = (THEME / "aurora.script").read_text()
+        body = self._extract_function(script, "display_normal")
+        self.assertRegex(body, r'global\.status\s*=\s*"normal"\s*;')
+        self.assertRegex(body, r'global\.bullet_count\s*=\s*0\s*;')
+        self.assertRegex(body, r'global\.answer_text\s*=\s*""\s*;')
+
+    def test_layout_hides_bullets_outside_password_mode(self):
+        script = (THEME / "aurora.script").read_text()
+        body = self._extract_function(script, "layout")
+        non_password = re.search(
+            r'if\s*\(\s*status\s*!=\s*"password"\s*\)\s*\{[^}]*d\.bullet\[k\]\.SetOpacity\(\s*0\s*\)\s*;[^}]*\}',
+            body,
+            re.DOTALL,
+        )
+        normal_branch = re.search(r'if\s*\(\s*status\s*==\s*"normal"\s*\)', body)
+        self.assertIsNotNone(non_password, "layout() must hide bullet sprites whenever status != 'password'")
+        self.assertIsNotNone(normal_branch)
+        self.assertLess(non_password.start(), normal_branch.start())
+
+
+class PromptAssetTests(unittest.TestCase):
+    EXPECTED = {
+        "entry": (320, 36),
+        "lock": (24, 24),
+        "bullet": (12, 12),
+    }
+
+    @staticmethod
+    def _png_ihdr(path):
+        data = path.read_bytes()
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            raise AssertionError(f"{path.name}: invalid PNG signature")
+        if data[12:16] != b"IHDR":
+            raise AssertionError(f"{path.name}: missing IHDR chunk")
+        w, h, bit_depth, color_type = struct.unpack(">IIBB", data[16:26])
+        return w, h, bit_depth, color_type
+
+    def test_prompt_assets_exist_with_exact_1x_and_2x_dimensions(self):
+        for kind, (w1, h1) in self.EXPECTED.items():
+            for scale in (1, 2):
+                asset = THEME / f"aurora-{kind}-{scale}x.png"
+                self.assertTrue(asset.is_file(), f"missing {asset.name}")
+                w, h, bit_depth, color_type = self._png_ihdr(asset)
+                self.assertEqual((w, h), (w1 * scale, h1 * scale), asset.name)
+                self.assertEqual(bit_depth, 8, asset.name)
+                self.assertEqual(color_type, 6, f"{asset.name} must be RGBA")
+
+    def test_script_loads_native_aurora_prompt_assets(self):
+        script = (THEME / "aurora.script").read_text()
+        for kind in self.EXPECTED:
+            self.assertIn(f'{kind}_image[1] = Image("../aurora/aurora-{kind}-1x.png");', script)
+            self.assertIn(f'{kind}_image[2] = Image("../aurora/aurora-{kind}-2x.png");', script)
+            self.assertNotIn(f'{kind}_source = Image("{kind}.png");', script)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--fixture":
         fixture(sys.argv[2], *map(int, sys.argv[3:6]), full="--full" in sys.argv,

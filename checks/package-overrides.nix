@@ -8,6 +8,7 @@ let
     (pkgs.lib.splitString "\n" mesa.preConfigure);
   fexWithoutQt = pkgs.fex.override { withQt = false; };
   proton = pkgs.aurora-proton.override { inherit llvmPackages; };
+  hasPatch = suffix: drv: builtins.any (patch: pkgs.lib.hasSuffix suffix (toString patch)) drv.patches;
 in
 assert pkgs.lib.assertMsg
   (builtins.all (tool: builtins.elem (pkgs.lib.getDev tool) proton.patchedNtdll.nativeBuildInputs)
@@ -30,6 +31,11 @@ assert pkgs.lib.assertMsg
     && builtins.any (patch: pkgs.lib.hasSuffix "-0001-v4l2-add-ProRes-decoder-and-encoder.patch" (toString patch))
       pkgs.aurora-gst-plugins-good.patches)
   "aurora-gst-plugins-good must carry the V4L2 ProRes patch, which is made for GStreamer 1.28";
+assert pkgs.lib.assertMsg
+  (hasPatch "-0012-aurora-report-fingerprint-storage-full.patch" pkgs.libfprint
+    && hasPatch "-0005-aurora-report-data-full-without-garbage-collection.patch" pkgs.fprintd
+    && (pkgs.fprintd.auroraNoEnrollGc or 0) >= 1)
+  "libfprint reports DATA_FULL only beside an fprintd that never deletes a SEP print to make room";
 assert pkgs.lib.assertMsg compilerSelected
   "Aurora Mesa must honor the caller's llvmPackages override";
 pkgs.runCommand "aurora-package-overrides" { } "touch $out"
