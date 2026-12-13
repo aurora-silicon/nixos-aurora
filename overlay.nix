@@ -252,6 +252,16 @@ in {
       runHook postCheck
     '';
   });
+  # Leave top bar camera and microphone icons to the kernel's panel indicator
+  # while every active capture of that kind reads "kernel" in
+  # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored
+  # built-in panel as the primary display. The same patch is in fedora-aurora's
+  # and alarm-aurora's gnome-shell packages.
+  gnome-shell = prev.gnome-shell.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
+    ];
+  });
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
     mesonFlags = map (flag: if final.lib.hasPrefix "-Dvendor-conf-file=" flag
       then "-Dvendor-conf-file=${gnomeInitialSetupVendor}" else flag) old.mesonFlags;
