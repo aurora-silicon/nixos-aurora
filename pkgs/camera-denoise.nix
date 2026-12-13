@@ -9,6 +9,8 @@ stdenv.mkDerivation {
     "-Ddaemon=enabled"
     # The optional Vulkan temporal backend stays out, as on Fedora and Arch.
     "-Dgpu=disabled"
+    # OpenCV is outside this package's dependencies.
+    "-Dframing=disabled"
     "-Dsysconfdir=/etc"
     "-Dsystemduserunitdir=${placeholder "out"}/lib/systemd/user"
   ];
