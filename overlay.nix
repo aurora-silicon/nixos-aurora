@@ -252,6 +252,7 @@ in {
       runHook postCheck
     '';
   });
+  aurora-gnome-topbar = final.callPackage ./pkgs/aurora-gnome-topbar { };
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
     mesonFlags = map (flag: if final.lib.hasPrefix "-Dvendor-conf-file=" flag
       then "-Dvendor-conf-file=${gnomeInitialSetupVendor}" else flag) old.mesonFlags;

@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (c) 2026 Ryan Murray <ryan@aurorasilicon.org> */
+
+/* Drop ButtonBox horizontal padding while split mode is active so
+ * SplitClockBox owns the exact cutout-anchored span in panel coordinates. */
+#panel .panel-button.clock-display.aurora-notch-split {
+  -natural-hpadding: 0;
+  -minimum-hpadding: 0;
+}
+
+/* Each half (date on the left of the cutout, time on the right) draws its own
+ * GNOME top-bar pill highlight, keeping the cutout dead zone unstyled and
+ * clear of the privacy indicator line and glow. */
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button {
+  transition-duration: 150ms;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-color: transparent;
+  padding: 0 8px;
+  color: #ffffff;
+  font-weight: bold;
+  box-shadow: inset 0 0 0 100px transparent;
+}
+
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:hover,
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:focus {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.17);
+}
+
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:checked,
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:active {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.28);
+}
+
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:checked:hover,
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-button:active:hover {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.32);
+}
+
+#panel .panel-button.clock-display.aurora-notch-split .aurora-split-time-box {
+  spacing: 4px;
+}
+
+#panel .panel-button.clock-display.aurora-notch-split .messages-indicator {
+  icon-size: 1.091em;
+}

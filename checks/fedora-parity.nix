@@ -34,6 +34,13 @@ let
           config.aurora.desktop != "gnome"
           || lib.hasInfix "[org.gnome.shell.keybindings]\ntoggle-overview=['XF86LaunchA']"
             config.services.desktopManager.gnome.extraGSettingsOverrides;
+        "aurora-gnome-topbar splits the GNOME clock around display cutouts, as on Fedora and ALARM" =
+          config.aurora.desktop != "gnome"
+          || (lib.elem value.pkgs.aurora-gnome-topbar config.environment.systemPackages
+            && lib.hasInfix "enabled-extensions=['aurora-topbar@aurorasilicon.org']"
+              config.services.desktopManager.gnome.extraGSettingsOverrides
+            && lib.elem "graphical-session-pre.target"
+              config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy);
         "/dev/accel is group accel, mode 0660, with the session user's ACL, without aurora.ane, as on Fedora and ALARM" =
           config.users.groups ? accel
           && lib.any (package: (package.name or "") == "aurora-accel-rules"

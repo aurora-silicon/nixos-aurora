@@ -117,9 +117,24 @@
     # Fedora and ALARM do. Super still opens the overview, and a user's own
     # value for the binding wins.
     services.desktopManager.gnome.extraGSettingsOverrides = ''
+      [org.gnome.shell]
+      enabled-extensions=['aurora-topbar@aurorasilicon.org']
+
       [org.gnome.shell.keybindings]
       toggle-overview=['XF86LaunchA']
     '';
+    systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {
+      description = "Enable Aurora Top Bar GNOME Shell extension once for existing users";
+      wantedBy = [ "graphical-session-pre.target" ];
+      partOf = [ "graphical-session-pre.target" ];
+      before = [ "org.gnome.Shell@wayland.service" ];
+      unitConfig.ConditionPathExists = "!%h/.config/aurora-topbar-enabled";
+      path = [ pkgs.glib ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-gnome-topbar}/libexec/aurora-gnome-topbar-enable";
+      };
+    };
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = config.aurora.desktop != "minimal";
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
@@ -136,6 +151,7 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ];
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+      ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar;
   };
 }
