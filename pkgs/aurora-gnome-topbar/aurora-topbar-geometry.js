@@ -16,10 +16,18 @@ export const SHELL_PRIVACY_MARGIN_LOGICAL = 6.5;
 // buttons carry outside their inset highlight.
 const PILL_GLOW_GAP = 1;
 const PILL_TRANSPARENT_BORDER = 3;
-// Breathing space around a standalone kernel privacy dot (logical pixels).
-const INDICATOR_DOT_GAP = 4;
+// Breathing space between the visible kernel privacy dot bounding box and the
+// visible hover/checked pill edge (logical pixels). Combined with the split
+// button's 6 px inner padding, this places the clock text ~1 dot-width clear
+// of the dot while keeping the hover pill cleanly outside the dot rim.
+const INDICATOR_DOT_GAP = 1;
 const INDICATOR_STATES = new Set(['off', 'camera', 'mic', 'both']);
 const INDICATOR_STYLES = new Set(['none', 'dot', 'outline', 'bar']);
+export const LAYOUT_MODES = Object.freeze(['split', 'right']);
+
+export function normalizeLayoutMode(mode) {
+    return mode === 'right' ? 'right' : 'split';
+}
 
 // Pure aspect-ratio fallback width (width / notchRows) used only on older
 // kernels that expose apple,notch-height in DT without cutout_geometry or
@@ -447,7 +455,7 @@ export function computeIndicatorKeepout(cutoutProj, indicator, {
         let rightGap = cutoutProj.actorGap;
 
         if (indLeft !== null && indRight !== null) {
-            const dotActorGap = Math.max(0, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
+            const dotActorGap = INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER;
             const curLeftEdge = left - leftGap;
             const indLeftEdge = indLeft - dotActorGap;
             if (indLeftEdge < curLeftEdge) {
@@ -474,7 +482,8 @@ export function computeIndicatorKeepout(cutoutProj, indicator, {
     if (indLeft === null || indRight === null || panelWidth <= 0)
         return null;
 
-    const dotActorGap = Math.max(0, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
+    const minStandaloneGap = -Math.floor((indRight - indLeft) / 2);
+    const dotActorGap = Math.max(minStandaloneGap, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
     return {
         left: indLeft,
         right: indRight,
