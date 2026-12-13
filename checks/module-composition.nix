@@ -143,9 +143,10 @@ from pathlib import Path
 import sys
 
 single_builder, split_builder = sys.argv[1], sys.argv[2]
-t8142 = Path("/build/t8142-compat")
+build_top = Path(os.environ.get("NIX_BUILD_TOP") or os.environ.get("TMPDIR") or os.getcwd())
+t8142 = build_top / "t8142-compat"
 t8142.write_bytes(b"apple,j700\0apple,t8142\0")
-t8112 = Path("/build/t8112-compat")
+t8112 = build_top / "t8112-compat"
 t8112.write_bytes(b"apple,j413\0apple,t8112\0")
 
 def load_builder(path: str, name: str):
@@ -155,7 +156,7 @@ def load_builder(path: str, name: str):
     loader.exec_module(mod)
     return mod
 
-fake_store = Path("/build/store")
+fake_store = build_top / "store"
 fake_gen = fake_store / "00000000000000000000000000000000-nixos-system"
 fake_gen.mkdir(parents=True, exist_ok=True)
 kernel = fake_store / "11111111111111111111111111111111-linux/Image"
@@ -165,9 +166,9 @@ initrd.parent.mkdir(parents=True, exist_ok=True)
 kernel.write_bytes(b"kernel")
 initrd.write_bytes(b"initrd")
 
-for idx, (builder_path, boot_dir, other_dir) in enumerate([
-    (single_builder, Path("/build/single-esp"), None),
-    (split_builder, Path("/build/split-boot"), Path("/build/split-esp")),
+for idx, (builder_path, expected_mount, boot_dir, other_dir) in enumerate([
+    (single_builder, Path("/build/single-esp"), build_top / "single-esp", None),
+    (split_builder, Path("/build/split-boot"), build_top / "split-boot", build_top / "split-esp"),
 ]):
     (boot_dir / "loader/entries").mkdir(parents=True, exist_ok=True)
     if other_dir is not None:
@@ -177,7 +178,8 @@ for idx, (builder_path, boot_dir, other_dir) in enumerate([
     mod = load_builder(builder_path, f"sboot_{idx}")
     mod.STORE_DIR = str(fake_store)
     mod.system_dir = lambda p, g, s: fake_gen
-    assert mod.BOOT_MOUNT_POINT == boot_dir, (mod.BOOT_MOUNT_POINT, boot_dir)
+    assert mod.BOOT_MOUNT_POINT == expected_mount, (mod.BOOT_MOUNT_POINT, expected_mount)
+    mod.BOOT_MOUNT_POINT = boot_dir
     assert mod.BOOT_COUNTING is True
 
     spec = mod.BootSpec(
