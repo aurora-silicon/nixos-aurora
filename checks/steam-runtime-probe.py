@@ -11,6 +11,8 @@ assert os.environ['AURORA_STEAM_CONFIGURED'] == 'module-selected', 'bare package
 assert os.environ['SDL_JOYSTICK_DISABLE_UDEV'] == '1', 'Steam FHS profile was not loaded'
 assert Path('/usr/bin/ldconfig').exists(), 'not running inside the packaged FHS environment'
 assert ctypes.CDLL('libaurora_fixture.so').aurora_graphics_fixture() == 42, 'module graphics library was not injected'
+for library in ('libpulse.so.0', 'libasound.so.2', 'libudev.so.1'):
+    ctypes.CDLL(library)
 expected = json.loads(os.environ['AURORA_TEST_EXPECTED_COMPAT'])
 assert os.environ.get('STEAM_EXTRA_COMPAT_TOOLS_PATHS') == expected
 report = Path(os.environ['AURORA_TEST_REPORT'])
