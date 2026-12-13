@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.aurora-topbar" path="/org/gnome/shell/extensions/aurora-topbar/">
+    <key name="match-cutout-height" type="b">
+      <default>true</default>
+      <summary>Fit top bar around camera cutout</summary>
+      <description>Make GNOME's top bar taller when needed to fit around the camera cutout. Turn off to let GNOME or another extension set its height.</description>
+    </key>
+  </schema>
+</schemalist>

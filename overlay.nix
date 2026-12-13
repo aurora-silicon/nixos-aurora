@@ -252,6 +252,7 @@ in {
       runHook postCheck
     '';
   });
+  aurora-gnome-topbar = final.callPackage ./pkgs/aurora-gnome-topbar { };
   # Leave top bar camera and microphone icons to the kernel's panel indicator
   # while every active capture of that kind reads "kernel" in
   # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored

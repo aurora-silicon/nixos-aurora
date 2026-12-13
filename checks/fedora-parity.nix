@@ -34,6 +34,20 @@ let
           config.aurora.desktop != "gnome"
           || lib.hasInfix "[org.gnome.shell.keybindings]\ntoggle-overview=['XF86LaunchA']"
             config.services.desktopManager.gnome.extraGSettingsOverrides;
+        "aurora-gnome-topbar splits the GNOME clock around display cutouts, as on Fedora and ALARM" =
+          config.aurora.desktop != "gnome"
+          || (lib.elem value.pkgs.aurora-gnome-topbar config.environment.systemPackages
+            && lib.hasInfix "enabled-extensions=['aurora-topbar@aurorasilicon.org']"
+              config.services.desktopManager.gnome.extraGSettingsOverrides
+            && lib.any (db: (db.lockAll or false)
+              && (db.settings."org/gnome/shell".disable-user-extensions or true) == false
+              && lib.elem "aurora-topbar@aurorasilicon.org"
+                (db.settings."org/gnome/shell".enabled-extensions or [ ]))
+              config.programs.dconf.profiles.gdm.databases
+            && lib.elem "graphical-session-pre.target"
+              config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy
+            && lib.elem "org.gnome.Shell@user.service"
+              config.systemd.user.services.aurora-gnome-topbar-enable.before);
         "GNOME installs include the Extensions app, as on Fedora, ALARM and Debian" =
           config.aurora.desktop != "gnome"
           || (if value.pkgs ? gnome-extensions-app

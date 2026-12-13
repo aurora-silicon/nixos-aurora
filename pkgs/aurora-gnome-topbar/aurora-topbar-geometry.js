@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Ryan Murray <ryan@aurorasilicon.org>
+//
+// Aperture geometry, projection, privacy-indicator clearance and clock-text
+// splitting for aurora-topbar@aurorasilicon.org. Kept free of GNOME Shell UI
+// imports so every rule can be tested directly under gjs or node.
+
+// Matches DCP_PRIVACY_MARGIN in drivers/gpu/drm/apple/dcp-privacy-render.h
+// (DCP_PRIVACY_LINE 2 + DCP_PRIVACY_GLOW 4 + 1 = 7 native pixels) and
+// LINE_WIDTH (1.5) + GLOW_RADIUS (5) = 6.5 logical pixels in notchPrivacy.js.
+export const KERNEL_PRIVACY_MARGIN_PX = 7;
+export const SHELL_PRIVACY_MARGIN_LOGICAL = 6.5;
+
+// Extra breathing space outside the privacy indicator glow before the visible
+// hover/checked pill edge, plus the transparent 3px border that GNOME panel
+// buttons carry outside their inset highlight.
+const PILL_GLOW_GAP = 1;
+const PILL_TRANSPARENT_BORDER = 3;
+
+// Pure aspect-ratio fallback width (width / notchRows) used only on older
+// kernels that expose apple,notch-height in DT without cutout_geometry or
+// apple,panel-cutout yet.
+const FALLBACK_NOTCH_ASPECT = 5;
+
+const DECODER = new TextDecoder();
+
+export function isValidCutout(c) {
+    if (!c)
+        return false;
+    const {
+        panelWidth, panelHeight, x, y, width, height,
+        topRadius = 0, bottomRadius = 0, notchRows,
+    } = c;
+    return Number.isInteger(panelWidth) && panelWidth > 0 &&
+        Number.isInteger(panelHeight) && panelHeight > 0 &&
+        Number.isInteger(x) && x >= 0 &&
+        Number.isInteger(y) && y >= 0 &&
+        Number.isInteger(width) && width > 0 &&
+        Number.isInteger(height) && height > 0 &&
+        Number.isInteger(topRadius) && topRadius >= 0 &&
+        Number.isInteger(bottomRadius) && bottomRadius >= 0 &&
+        Number.isInteger(notchRows) && notchRows > 0 &&
+        notchRows < panelHeight &&
+        x + width <= panelWidth &&
+        y + height <= notchRows &&
+        2 * Math.max(topRadius, bottomRadius) <= width &&
+        topRadius + bottomRadius <= height &&
+        (y > 0 || topRadius === 0);
+}
+
+/**
+ * Parse /sys/class/drm/cardN-eDP-M/cutout_geometry (linux#5014 ABI):
+ *   panel_width panel_height x y width height top_radius bottom_radius notch_rows
+ */
+export function parseCutoutGeometry(text) {
+    if (typeof text !== 'string')
+        return null;
+    const items = text.trim().split(/\s+/);
+    if (items.length !== 9 || items.some(item => !/^\d+$/.test(item)))
+        return null;
+    const [
+        panelWidth, panelHeight, x, y, width, height,
+        topRadius, bottomRadius, notchRows,
+    ] = items.map(Number);
+    const cutout = {
+        panelWidth, panelHeight, x, y, width, height,
+        topRadius, bottomRadius, notchRows,
+    };
+    return isValidCutout(cutout) ? cutout : null;
+}
+
+/**
+ * Parse big-endian DT properties apple,panel-cutout (8 u32) and
+ * apple,notch-height (1 u32).
+ */
+export function parseDtCutout(cutoutBytes, notchHeightBytes) {
+    if (!notchHeightBytes || notchHeightBytes.length !== 4)
+        return null;
+    const notchView = new DataView(
+        notchHeightBytes.buffer, notchHeightBytes.byteOffset, 4);
+    const notchRows = notchView.getUint32(0, false);
+    if (!notchRows)
+        return null;
+
+    if (!cutoutBytes || cutoutBytes.length !== 32)
+        return {notchRows};
+
+    const view = new DataView(
+        cutoutBytes.buffer, cutoutBytes.byteOffset, 32);
+    const cutout = {
+        panelWidth: view.getUint32(0, false),
+        panelHeight: view.getUint32(4, false),
+        x: view.getUint32(8, false),
+        y: view.getUint32(12, false),
+        width: view.getUint32(16, false),
+        height: view.getUint32(20, false),
+        topRadius: view.getUint32(24, false),
+        bottomRadius: view.getUint32(28, false),
+        notchRows,
+    };
+    return isValidCutout(cutout) ? cutout : {notchRows};
+}
+
+/**
+ * Fallback for kernels that predate linux#5014 and only expose
+ * apple,notch-height in DT. Derives the native panel size from DRM's preferred
+ * mode list (16:10 usable desktop + notchRows) and places a centred top-edge
+ * keep-out proportional to notchRows, with no per-model table.
+ */
+export function deriveNotchBandCutout(notchRows, modesText) {
+    if (!Number.isInteger(notchRows) || notchRows <= 0 || typeof modesText !== 'string')
+        return null;
+    for (const [, wStr, hStr] of modesText.matchAll(/^(\d+)x(\d+)$/gm)) {
+        const panelWidth = Number(wStr);
+        const modeHeight = Number(hStr);
+        const usableHeight = Math.round(panelWidth * 10 / 16);
+        const panelHeight = usableHeight + notchRows;
+        if (modeHeight !== panelHeight && modeHeight !== usableHeight)
+            continue;
+        const width = Math.min(
+            Math.round(notchRows * FALLBACK_NOTCH_ASPECT),
+            Math.floor(panelWidth / 2));
+        if (width <= 0)
+            return null;
+        const cutout = {
+            panelWidth,
+            panelHeight,
+            x: Math.round((panelWidth - width) / 2),
+            y: 0,
+            width,
+            height: notchRows,
+            topRadius: 0,
+            bottomRadius: 0,
+            notchRows,
+            estimated: true,
+        };
+        return isValidCutout(cutout) ? cutout : null;
+    }
+    return null;
+}
+
+/**
+ * Read DT aperture properties from /sys/firmware/devicetree/base (via Gio.File).
+ */
+export function readDtCutout(Gio, rootPath = '/sys/firmware/devicetree/base') {
+    try {
+        const root = Gio.File.new_for_path(rootPath);
+        const [, aliasBytes] = root.resolve_relative_path('aliases/dcp').load_contents(null);
+        const dcpPath = DECODER.decode(aliasBytes).split('\0')[0];
+        if (!dcpPath.startsWith('/') || dcpPath.split('/').includes('..'))
+            return null;
+
+        const dcp = root.resolve_relative_path(dcpPath.slice(1));
+        const notchFile = dcp.get_child('apple,notch-height');
+        if (!notchFile.query_exists(null))
+            return null;
+        const [, notchBytes] = notchFile.load_contents(null);
+
+        let cutoutBytes = null;
+        const cutoutFile = dcp.get_child('apple,panel-cutout');
+        if (cutoutFile.query_exists(null))
+            [, cutoutBytes] = cutoutFile.load_contents(null);
+
+        return parseDtCutout(cutoutBytes, notchBytes);
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+        return null;
+    }
+}
+
+/**
+ * Discover per-connector aperture geometry for built-in eDP displays.
+ *
+ * Priority:
+ *  1. Kernel #5014 DRM connector sysfs: /sys/class/drm/cardN-eDP-M/cutout_geometry
+ *  2. Live device tree: apple,panel-cutout + apple,notch-height
+ *  3. Saved-kernel helper (if GNOME Shell's notchPrivacy.js is installed) or
+ *     pure notchRows + DRM modes fallback when neither #5014 source exists yet.
+ *
+ * Connectors with camera_above_active_area (notchless bezel cameras such as
+ * MacBook Neo) or no notch/cutout properties are omitted.
+ */
+export function readCutouts(Gio, {
+    drmPath = '/sys/class/drm',
+    dtRootPath = '/sys/firmware/devicetree/base',
+    savedGeometryReader = null,
+} = {}) {
+    const cutouts = new Map();
+    const drm = Gio.File.new_for_path(drmPath);
+    let dtCutout;
+    let savedGeometry;
+    let dtLoaded = false;
+    let savedLoaded = false;
+
+    const getDtCutout = () => {
+        if (!dtLoaded) {
+            dtLoaded = true;
+            dtCutout = readDtCutout(Gio, dtRootPath);
+        }
+        return dtCutout;
+    };
+
+    const getSavedGeometry = () => {
+        if (!savedLoaded) {
+            savedLoaded = true;
+            try {
+                savedGeometry = savedGeometryReader ? savedGeometryReader() : null;
+            } catch {
+                savedGeometry = null;
+            }
+        }
+        return savedGeometry;
+    };
+
+    let enumerator;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            const match = /^card[0-9]+-(eDP-[0-9]+)$/.exec(name);
+            if (!match)
+                continue;
+
+            const connector = match[1];
+            const dir = drm.get_child(name);
+
+            // A bezel camera above the active area has no cutout in the panel.
+            if (dir.get_child('camera_above_active_area').query_exists(null)) {
+                cutouts.set(connector, null);
+                continue;
+            }
+
+            let geometry = null;
+            const cutoutFile = dir.get_child('cutout_geometry');
+            if (cutoutFile.query_exists(null)) {
+                try {
+                    const [, bytes] = cutoutFile.load_contents(null);
+                    geometry = parseCutoutGeometry(DECODER.decode(bytes));
+                } catch (e) {
+                    if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                        console.error(e);
+                }
+            }
+
+            if (!geometry) {
+                const dt = getDtCutout();
+                if (isValidCutout(dt)) {
+                    geometry = dt;
+                } else if (dt?.notchRows) {
+                    const saved = getSavedGeometry();
+                    if (isValidCutout(saved)) {
+                        geometry = saved;
+                    } else {
+                        try {
+                            const [, modeBytes] = dir.get_child('modes').load_contents(null);
+                            geometry = deriveNotchBandCutout(
+                                dt.notchRows, DECODER.decode(modeBytes));
+                        } catch (e) {
+                            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                                console.error(e);
+                        }
+                    }
+                }
+            }
+
+            if (geometry) {
+                // Duplicate connector name across DRM cards is ambiguous.
+                cutouts.set(connector, cutouts.has(connector) ? null : geometry);
+            }
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+    } finally {
+        enumerator?.close(null);
+    }
+    return cutouts;
+}
+
+/**
+ * Project a native-pixel cutout into logical monitor coordinates.
+ * Returns null when the display is in notch-hidden (cropped) mode, rotated,
+ * or running a non-matching aspect ratio mode.
+ */
+export function projectCutout(cutout, monitorWidth, monitorHeight, transform = 0) {
+    if (!isValidCutout(cutout) || !monitorWidth || !monitorHeight || transform !== 0)
+        return null;
+
+    const scale = monitorWidth / cutout.panelWidth;
+    const scaleY = monitorHeight / cutout.panelHeight;
+    if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(scaleY) || scaleY <= 0)
+        return null;
+
+    const fullHeight = cutout.panelHeight * scale;
+    const hiddenHeight = (cutout.panelHeight - cutout.notchRows) * scale;
+    const hidden = Math.abs(monitorHeight - hiddenHeight) < Math.abs(monitorHeight - fullHeight);
+
+    // Cropped / notch-hidden mode keeps the normal centred clock.
+    if (hidden)
+        return null;
+
+    // Width and height rounding can each move the expected edge by one pixel.
+    if (Math.abs(monitorHeight - fullHeight) > 2)
+        return null;
+
+    const left = cutout.x * scale;
+    const right = (cutout.x + cutout.width) * scale;
+    const top = cutout.y * scaleY;
+    const height = cutout.height * scaleY;
+    const notchHeight = cutout.notchRows * scaleY;
+    const minPanelHeight = Math.ceil(Math.max(notchHeight, top + height) - 1e-6);
+    const indicatorClearance = Math.max(
+        KERNEL_PRIVACY_MARGIN_PX * scale,
+        SHELL_PRIVACY_MARGIN_LOGICAL);
+    // Visible pill edge sits indicatorClearance + PILL_GLOW_GAP outside the
+    // physical cutout; subtract the transparent 3px CSS border to get the
+    // actor-box keep-out distance.
+    const visibleClearance = Math.ceil(indicatorClearance) + PILL_GLOW_GAP;
+    const actorGap = Math.max(0, visibleClearance - PILL_TRANSPARENT_BORDER);
+
+    return {
+        left,
+        right,
+        center: (left + right) / 2,
+        width: cutout.width * scale,
+        top,
+        height,
+        notchHeight,
+        minPanelHeight,
+        attached: cutout.y === 0,
+        scale,
+        scaleY,
+        indicatorClearance,
+        visibleClearance,
+        actorGap,
+    };
+}
+
+/**
+ * Determine whether Main.panel needs an explicit height override to enclose
+ * the display cutout/notch band in logical stage pixels. Returns the integer
+ * target height when the cutout band exceeds the panel's natural height, or
+ * null to leave GNOME's theme height untouched.
+ */
+export function computePanelHeight(minPanelHeight, naturalPanelHeight = 0) {
+    if (!Number.isFinite(minPanelHeight) || minPanelHeight <= 0)
+        return null;
+    const target = Math.ceil(minPanelHeight - 1e-6);
+    const natural = Number.isFinite(naturalPanelHeight) && naturalPanelHeight > 0
+        ? naturalPanelHeight
+        : 0;
+    return target > natural ? target : null;
+}
+
+/**
+ * Compute local allocations for SplitClockBox inside Main.panel._centerBox.
+ *
+ * Panel.vfunc_allocate places _centerBox at:
+ *   x1 = Math.ceil(Math.max(0, (panelWidth - centerWidth + workAreaOffset) / 2))
+ *
+ * By picking totalWidth = 2 * halfWidth symmetrically around panelCenter,
+ * dateBox's right edge lands exactly at cutoutLeft - actorGap and timeBox's
+ * left edge lands exactly at cutoutRight + actorGap even when dateWidth and
+ * timeWidth differ, when a side dock shifts workAreaOffset, or when a cutout
+ * is off-centre.
+ */
+export function computeSplitLayout({
+    panelWidth,
+    workAreaOffset = 0,
+    cutoutLeft,
+    cutoutRight,
+    actorGap,
+    dateWidth,
+    timeWidth,
+}) {
+    if (panelWidth <= 0)
+        return null;
+
+    const panelCenter = (panelWidth + workAreaOffset) / 2;
+    const cutoutCenter = (cutoutLeft + cutoutRight) / 2;
+
+    const dateRight = Math.max(0, Math.floor(cutoutLeft - actorGap));
+    const clampedDateWidth = Math.min(Math.max(0, Math.ceil(dateWidth)), dateRight);
+    const dateLeft = dateRight - clampedDateWidth;
+
+    const timeLeft = Math.min(panelWidth, Math.ceil(cutoutRight + actorGap));
+    const clampedTimeWidth = Math.min(Math.max(0, Math.ceil(timeWidth)), panelWidth - timeLeft);
+    const timeRight = timeLeft + clampedTimeWidth;
+
+    const needLeft = clampedDateWidth > 0
+        ? Math.max(0, panelCenter - dateLeft)
+        : Math.max(0, panelCenter - dateRight);
+    const needRight = clampedTimeWidth > 0
+        ? Math.max(0, timeRight - panelCenter)
+        : Math.max(0, timeLeft - panelCenter);
+
+    const maxHalf = Math.floor(panelWidth / 2);
+    const halfWidth = Math.min(maxHalf, Math.ceil(Math.max(needLeft, needRight)));
+    const totalWidth = Math.min(panelWidth, 2 * halfWidth);
+    const originX = Math.ceil(Math.max(0, (panelWidth - totalWidth + workAreaOffset) / 2));
+
+    const dateBox = clampedDateWidth > 0 ? {
+        x1: Math.max(0, dateLeft - originX),
+        x2: Math.max(0, dateRight - originX),
+    } : null;
+
+    const timeBox = clampedTimeWidth > 0 ? {
+        x1: Math.min(totalWidth, Math.max(0, timeLeft - originX)),
+        x2: Math.min(totalWidth, Math.max(0, timeRight - originX)),
+    } : null;
+
+    const arrowAlignment = totalWidth > 0
+        ? Math.min(1, Math.max(0, (cutoutCenter - originX) / totalWidth))
+        : 0.5;
+
+    return {
+        totalWidth,
+        originX,
+        dateBox,
+        timeBox,
+        arrowAlignment,
+    };
+}
+
+function tidySpaces(text) {
+    return text.replace(/[\s\u2002\u2003\u2007\u2009\u202f]+/g, ' ').trim();
+}
+
+/**
+ * Split GnomeDesktop.WallClock's full clock string into {date, time} using a
+ * companion time-only WallClock string so every locale, 12h/24h format,
+ * weekday toggle, seconds toggle and date toggle works without regex guessing.
+ */
+export function splitClockText(fullClock, timeOnlyClock = '') {
+    const rawFull = typeof fullClock === 'string' ? fullClock : '';
+    const rawTime = typeof timeOnlyClock === 'string' ? timeOnlyClock : '';
+    const full = rawFull.trim();
+    const time = tidySpaces(rawTime);
+
+    if (!full)
+        return {date: '', time};
+
+    const tidyFull = tidySpaces(full);
+    if (!time) {
+        // Fallback if time-only clock was not provided: split on GNOME's
+        // en-space / figure-space separator run.
+        const parts = full.split(/[\u2002\u2003\u2007]+/);
+        if (parts.length >= 2) {
+            const right = tidySpaces(parts.pop());
+            const left = tidySpaces(parts.join(' '));
+            return {date: left, time: right};
+        }
+        return {date: '', time: tidyFull};
+    }
+
+    if (tidyFull === time)
+        return {date: '', time};
+
+    if (tidyFull.endsWith(time)) {
+        const date = tidyFull.slice(0, tidyFull.length - time.length).trim();
+        return {date, time};
+    }
+
+    if (tidyFull.startsWith(time)) {
+        const date = tidyFull.slice(time.length).trim();
+        return {date, time};
+    }
+
+    // Transient tick skew between the two WallClock instances: split the full
+    // clock on GNOME's Unicode separator so neither half lags by a minute.
+    const sepMatch = /^(.*?)[\u2002\u2003\u2007]+([^\u2002\u2003\u2007]+)$/.exec(full);
+    if (sepMatch) {
+        return {
+            date: tidySpaces(sepMatch[1]),
+            time: tidySpaces(sepMatch[2]),
+        };
+    }
+
+    return {date: '', time: tidyFull};
+}
