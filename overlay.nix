@@ -521,11 +521,19 @@ in {
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
+    let
+      stage1Pin = pins.aura.extra_sources.aura-stage1;
+    in
     import ./pkgs/aura.nix {
     inherit (final) lib rustPlatform buildPackages;
     inherit (prev) m1n1;
-    inherit auraMonitorFree;
+    inherit auraMonitorFree stage1Pin;
     src = source "aura";
+    stage1Src = final.fetchurl {
+      name = "aura-stage1-${stage1Pin.commit}.tar.gz";
+      url = stage1Pin.source_url;
+      hash = stage1Pin.nix_hash;
+    };
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
