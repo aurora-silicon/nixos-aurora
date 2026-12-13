@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Ryan Murray <ryan@aurorasilicon.org>
+//
+// Aurora Top Bar: on Macs with a visible display notch or camera cutout, split
+// GNOME's top-bar clock around the real aperture geometry — date immediately
+// left of the cutout, time immediately right of it, staying clear of the
+// privacy indicator line and glow. Clicking either opens the normal date and
+// calendar menu. Notchless displays, notch-hidden (cropped) mode, and external
+// primary monitors keep GNOME's standard centred clock.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GnomeDesktop from 'gi://GnomeDesktop';
+import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import {
+    computePanelHeight,
+    computeSplitLayout,
+    projectCutout,
+    readCutouts,
+    splitClockText,
+} from './geometry.js';
+
+const SplitClockBox = GObject.registerClass(
+class SplitClockBox extends St.Widget {
+    _init(dateMenu) {
+        super._init({
+            style_class: 'aurora-split-clock',
+            reactive: false,
+            x_expand: true,
+            y_expand: true,
+        });
+
+        this._dateMenu = dateMenu;
+        this._geometry = null;
+        this._panelWidth = 0;
+        this._workAreaOffset = 0;
+
+        this._dateLabel = new St.Label({
+            style_class: 'aurora-split-label aurora-split-date-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._dateLabel.clutter_text.y_align = Clutter.ActorAlign.CENTER;
+        this._dateLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+
+        this.dateButton = new St.Bin({
+            style_class: 'aurora-split-button aurora-split-date',
+            reactive: true,
+            track_hover: true,
+            can_focus: true,
+            y_align: Clutter.ActorAlign.FILL,
+            child: this._dateLabel,
+        });
+
+        this._timeLabel = new St.Label({
+            style_class: 'aurora-split-label aurora-split-time-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._timeLabel.clutter_text.y_align = Clutter.ActorAlign.CENTER;
+        this._timeLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+
+        this._timeContent = new St.BoxLayout({
+            style_class: 'aurora-split-time-box',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._timeContent.add_child(this._timeLabel);
+
+        this.timeButton = new St.Bin({
+            style_class: 'aurora-split-button aurora-split-time',
+            reactive: true,
+            track_hover: true,
+            can_focus: true,
+            y_align: Clutter.ActorAlign.FILL,
+            child: this._timeContent,
+        });
+
+        this._attachActivation(this.dateButton);
+        this._attachActivation(this.timeButton);
+
+        this.add_child(this.dateButton);
+        this.add_child(this.timeButton);
+    }
+
+    _attachActivation(actor) {
+        const gesture = new Clutter.ClickGesture();
+        gesture.set_recognize_on_press(true);
+        gesture.connect('recognize', () => {
+            this._dateMenu.menu?.toggle();
+        });
+        actor.add_action(gesture);
+
+        const keys = new Clutter.KeyController();
+        keys.connect('key-press', () => {
+            const [, symbol] = keys.get_key();
+            if (symbol === Clutter.KEY_Return ||
+                symbol === Clutter.KEY_KP_Enter ||
+                symbol === Clutter.KEY_space) {
+                this._dateMenu.menu?.toggle();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        actor.add_action(keys);
+    }
+
+    attachIndicator(indicator) {
+        if (indicator && indicator.get_parent() !== this._timeContent)
+            this._timeContent.add_child(indicator);
+    }
+
+    detachIndicator(indicator) {
+        if (indicator && indicator.get_parent() === this._timeContent)
+            this._timeContent.remove_child(indicator);
+    }
+
+    setClockParts(dateText, timeText) {
+        this._dateLabel.text = dateText;
+        this.dateButton.visible = dateText.length > 0;
+        this._timeLabel.text = timeText;
+        this.timeButton.visible = timeText.length > 0;
+        this.queue_relayout();
+    }
+
+    setChecked(checked) {
+        for (const btn of [this.dateButton, this.timeButton]) {
+            if (checked)
+                btn.add_style_pseudo_class('checked');
+            else
+                btn.remove_style_pseudo_class('checked');
+        }
+    }
+
+    setGeometry(geometry, panelWidth, workAreaOffset) {
+        this._geometry = geometry;
+        this._panelWidth = panelWidth;
+        this._workAreaOffset = workAreaOffset;
+        this.queue_relayout();
+    }
+
+    _computeLayout() {
+        if (!this._geometry || this._panelWidth <= 0)
+            return null;
+
+        const [, dateWidth] = this.dateButton.visible
+            ? this.dateButton.get_preferred_width(-1)
+            : [0, 0];
+        const [, timeWidth] = this.timeButton.visible
+            ? this.timeButton.get_preferred_width(-1)
+            : [0, 0];
+
+        return computeSplitLayout({
+            panelWidth: this._panelWidth,
+            workAreaOffset: this._workAreaOffset,
+            cutoutLeft: this._geometry.left,
+            cutoutRight: this._geometry.right,
+            actorGap: this._geometry.actorGap,
+            dateWidth,
+            timeWidth,
+        });
+    }
+
+    vfunc_get_preferred_width(_forHeight) {
+        const layout = this._computeLayout();
+        if (!layout)
+            return [0, 0];
+        return [layout.totalWidth, layout.totalWidth];
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        const [dMin, dNat] = this.dateButton.visible
+            ? this.dateButton.get_preferred_height(forWidth)
+            : [0, 0];
+        const [tMin, tNat] = this.timeButton.visible
+            ? this.timeButton.get_preferred_height(forWidth)
+            : [0, 0];
+        return [Math.max(dMin, tMin), Math.max(dNat, tNat)];
+    }
+
+    vfunc_allocate(box) {
+        this.set_allocation(box);
+
+        const layout = this._computeLayout();
+        if (!layout)
+            return;
+
+        const availHeight = box.y2 - box.y1;
+        const childBox = new Clutter.ActorBox();
+        childBox.y1 = 0;
+        childBox.y2 = availHeight;
+
+        if (this.dateButton.visible && layout.dateBox) {
+            childBox.x1 = layout.dateBox.x1;
+            childBox.x2 = layout.dateBox.x2;
+            this.dateButton.allocate(childBox);
+        }
+
+        if (this.timeButton.visible && layout.timeBox) {
+            childBox.x1 = layout.timeBox.x1;
+            childBox.x2 = layout.timeBox.x2;
+            this.timeButton.allocate(childBox);
+        }
+
+        if (this._dateMenu.menu)
+            this._dateMenu.menu._arrowAlignment = layout.arrowAlignment;
+    }
+});
+
+export default class AuroraTopBar extends Extension {
+    enable() {
+        this._enabled = true;
+        this._active = false;
+        this._syncing = false;
+        this._appliedPanelHeight = null;
+        this._panelStyleChangedId = 0;
+        this._splitBox = null;
+        this._origBox = null;
+        this._indicatorIndex = -1;
+        this._origAlignment = 0.5;
+        this._origFindMenuForSource = null;
+        this._origTrackHover = true;
+        this._origCanFocus = true;
+        this._origLabelActor = null;
+        this._savedGeometryReader = null;
+        this._connectedDateMenu = null;
+        this._dateMenuSignals = [];
+
+        this._settings = this.getSettings();
+        this._matchCutoutHeight = this._settings.get_boolean('match-cutout-height');
+
+        this._timeClock = new GnomeDesktop.WallClock({time_only: true});
+        this._signals = [];
+
+        this._connect(this._settings, 'changed::match-cutout-height', () => {
+            this._matchCutoutHeight = this._settings.get_boolean('match-cutout-height');
+            this._syncHeightMonitoring();
+            this._syncLayout();
+        });
+        this._connect(Main.sessionMode, 'updated',
+            () => this._syncLayout());
+        this._connect(Main.layoutManager, 'monitors-changed',
+            () => this._syncLayout());
+        this._connect(global.display, 'workareas-changed',
+            () => this._syncLayout());
+        this._connect(
+            St.ThemeContext.get_for_stage(global.stage),
+            'notify::scale-factor',
+            () => this._syncLayout());
+        this._connect(this._timeClock, 'notify::clock',
+            () => this._updateClockText());
+
+        this._syncHeightMonitoring();
+
+        // Reuse GNOME Shell's saved-kernel aperture helper when present
+        // (Aurora Fedora builds) without hard-coding any panel list here.
+        this._loadSavedGeometryHelper();
+        this._syncLayout();
+    }
+
+    async _loadSavedGeometryHelper() {
+        try {
+            const mod = await import('resource:///org/gnome/shell/ui/notchPrivacy.js');
+            if (this._enabled && typeof mod?.readSavedPanelGeometry === 'function') {
+                this._savedGeometryReader = mod.readSavedPanelGeometry;
+                this._syncLayout();
+            }
+        } catch {
+            // Distros without notchPrivacy.js rely on #5014 sysfs / DT directly.
+        }
+    }
+
+    _connect(obj, signal, handler) {
+        if (!obj)
+            return;
+        const id = obj.connect(signal, handler);
+        this._signals.push([obj, id]);
+    }
+
+    _findActiveCutout() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return null;
+
+        const manager = global.backend.get_monitor_manager();
+        const logicalMonitors = manager?.get_logical_monitors?.() ?? [];
+        const primaryIndex = Main.layoutManager.primaryIndex;
+
+        const logical = logicalMonitors.find(l => l.get_number() === primaryIndex);
+        if (!logical)
+            return null;
+
+        const physicalMonitors = logical.get_monitors();
+        // Only split on an un-mirrored built-in panel; external primary
+        // monitors and cloned setups keep the standard centred clock.
+        if (physicalMonitors.length !== 1 || !physicalMonitors[0].is_builtin())
+            return null;
+
+        const connector = physicalMonitors[0].get_connector();
+        const cutouts = readCutouts(Gio, {
+            savedGeometryReader: this._savedGeometryReader,
+        });
+        const cutout = cutouts.get(connector);
+        if (!cutout)
+            return null;
+
+        const transform = typeof logical.get_transform === 'function'
+            ? logical.get_transform()
+            : 0;
+        const projected = projectCutout(cutout, monitor.width, monitor.height, transform);
+        if (!projected)
+            return null;
+
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+        const workAreaOffset = workArea
+            ? 2 * (workArea.x - monitor.x) + workArea.width - monitor.width
+            : 0;
+
+        return {
+            geometry: projected,
+            panelWidth: monitor.width,
+            workAreaOffset,
+        };
+    }
+
+    _syncHeightMonitoring() {
+        if (this._matchCutoutHeight) {
+            if (!this._panelStyleChangedId && Main.panel) {
+                this._panelStyleChangedId = Main.panel.connect(
+                    'style-changed', () => this._syncLayout());
+            }
+        } else {
+            if (this._panelStyleChangedId) {
+                try {
+                    Main.panel.disconnect(this._panelStyleChangedId);
+                } catch {
+                    // Ignore if actor was already torn down on shell exit.
+                }
+                this._panelStyleChangedId = 0;
+            }
+            this._resetPanelHeight();
+        }
+    }
+
+    _resetPanelHeight() {
+        if (this._appliedPanelHeight !== null) {
+            Main.panel.set_height(-1);
+            this._appliedPanelHeight = null;
+        }
+    }
+
+    _getNaturalPanelHeight() {
+        let natural = 0;
+
+        if (Main.panel.mapped || Main.panel.realized) {
+            try {
+                const themeNode = Main.panel.get_theme_node();
+                const themeHeight = themeNode.get_height();
+                const themeMinHeight = themeNode.get_min_height();
+                if (themeHeight > 0)
+                    natural = Math.max(natural, themeHeight);
+                if (themeMinHeight > 0)
+                    natural = Math.max(natural, themeMinHeight);
+            } catch {
+                // Theme node may not be ready during early startup.
+            }
+        }
+
+        for (const box of [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox]) {
+            if (!box)
+                continue;
+            const [, natHeight] = box.get_preferred_height(-1);
+            if (natHeight > 0)
+                natural = Math.max(natural, natHeight);
+        }
+
+        return natural;
+    }
+
+    _applyPanelHeight(targetHeight) {
+        const desired = Number.isInteger(targetHeight) && targetHeight > 0
+            ? targetHeight
+            : null;
+        if (desired === this._appliedPanelHeight)
+            return;
+
+        if (desired !== null) {
+            Main.panel.set_height(desired);
+            this._appliedPanelHeight = desired;
+        } else {
+            this._resetPanelHeight();
+        }
+    }
+
+    _disconnectDateMenuSignals() {
+        for (const [obj, id] of this._dateMenuSignals) {
+            try {
+                obj.disconnect(id);
+            } catch {
+                // Ignore if actor was already torn down on shell exit.
+            }
+        }
+        this._dateMenuSignals = [];
+        this._connectedDateMenu = null;
+    }
+
+    _syncDateMenuSignals(dateMenu) {
+        if (dateMenu === this._connectedDateMenu)
+            return;
+
+        this._disconnectDateMenuSignals();
+        if (!dateMenu)
+            return;
+
+        this._connectedDateMenu = dateMenu;
+        if (dateMenu._clock) {
+            const id = dateMenu._clock.connect('notify::clock',
+                () => this._updateClockText());
+            this._dateMenuSignals.push([dateMenu._clock, id]);
+        }
+        if (dateMenu.menu) {
+            const id = dateMenu.menu.connect('open-state-changed',
+                (_menu, open) => this._splitBox?.setChecked(open));
+            this._dateMenuSignals.push([dateMenu.menu, id]);
+        }
+    }
+
+    _getCenterDateMenu() {
+        const {dateMenu} = Main.panel.statusArea;
+        if (!dateMenu)
+            return null;
+        const centerItems = Main.sessionMode?.panel?.center;
+        if (Array.isArray(centerItems) && !centerItems.includes('dateMenu'))
+            return null;
+        if (dateMenu.container && !dateMenu.container.visible)
+            return null;
+        return dateMenu;
+    }
+
+    _syncLayout() {
+        if (!this._enabled || this._syncing)
+            return;
+
+        this._syncing = true;
+        try {
+            const active = this._findActiveCutout();
+            if (!active) {
+                this._deactivateSplit();
+                return;
+            }
+
+            const dateMenu = this._getCenterDateMenu();
+            if (dateMenu) {
+                this._syncDateMenuSignals(dateMenu);
+                if (!this._active)
+                    this._activateSplit(dateMenu);
+
+                if (this._splitBox) {
+                    this._splitBox.setGeometry(
+                        active.geometry, active.panelWidth, active.workAreaOffset);
+                    this._updateClockText();
+                }
+            } else {
+                this._deactivateClockSplit();
+            }
+
+            if (this._matchCutoutHeight) {
+                const targetPanelHeight = computePanelHeight(
+                    active.geometry.minPanelHeight,
+                    this._getNaturalPanelHeight());
+                this._applyPanelHeight(targetPanelHeight);
+            }
+
+            Main.panel.queue_relayout();
+        } finally {
+            this._syncing = false;
+        }
+    }
+
+    _activateSplit(dateMenu) {
+        const origBox = dateMenu.get_first_child();
+        if (!origBox)
+            return;
+
+        this._origBox = origBox;
+        this._origAlignment = dateMenu.menu._arrowAlignment;
+        this._origTrackHover = dateMenu.track_hover;
+        this._origCanFocus = dateMenu.can_focus;
+        this._origLabelActor = dateMenu.label_actor;
+
+        this._splitBox = new SplitClockBox(dateMenu);
+
+        // Move the unread-notifications indicator beside the time pill so it
+        // stays visible outside the cutout and never shifts the left gap.
+        const indicator = dateMenu._indicator;
+        if (indicator && indicator.get_parent() === origBox) {
+            this._indicatorIndex = origBox.get_children().indexOf(indicator);
+            origBox.remove_child(indicator);
+            this._splitBox.attachIndicator(indicator);
+        } else {
+            this._indicatorIndex = -1;
+        }
+
+        dateMenu.remove_child(origBox);
+        dateMenu.add_child(this._splitBox);
+        dateMenu.add_style_class_name('aurora-notch-split');
+        dateMenu.track_hover = false;
+        dateMenu.can_focus = false;
+        dateMenu._clickGesture?.set_enabled(false);
+
+        // Let hovering from Quick Settings onto either pill switch to the
+        // calendar menu, while ignoring the dead zone over the cutout itself.
+        const manager = Main.panel.menuManager;
+        this._origFindMenuForSource = manager._findMenuForSource;
+        const origFind = this._origFindMenuForSource;
+        const splitBox = this._splitBox;
+        manager._findMenuForSource = source => {
+            if (source === dateMenu || source === splitBox)
+                return null;
+            return origFind.call(manager, source);
+        };
+
+        this._splitBox.setChecked(Boolean(dateMenu.menu?.isOpen));
+        this._active = true;
+    }
+
+    _deactivateClockSplit() {
+        if (!this._active)
+            return;
+
+        const {dateMenu} = Main.panel.statusArea;
+        if (this._origFindMenuForSource) {
+            Main.panel.menuManager._findMenuForSource = this._origFindMenuForSource;
+            this._origFindMenuForSource = null;
+        }
+
+        if (dateMenu && this._splitBox) {
+            const indicator = dateMenu._indicator;
+            if (indicator && this._origBox && this._indicatorIndex >= 0) {
+                this._splitBox.detachIndicator(indicator);
+                this._origBox.insert_child_at_index(indicator, this._indicatorIndex);
+            }
+
+            if (this._splitBox.get_parent() === dateMenu)
+                dateMenu.remove_child(this._splitBox);
+            this._splitBox.destroy();
+            this._splitBox = null;
+
+            if (this._origBox && !this._origBox.get_parent())
+                dateMenu.add_child(this._origBox);
+            this._origBox = null;
+
+            dateMenu.remove_style_class_name('aurora-notch-split');
+            dateMenu.track_hover = this._origTrackHover;
+            dateMenu.can_focus = this._origCanFocus;
+            dateMenu.label_actor = this._origLabelActor;
+            dateMenu._clickGesture?.set_enabled(true);
+            if (dateMenu.menu)
+                dateMenu.menu._arrowAlignment = this._origAlignment;
+        } else {
+            this._splitBox?.destroy();
+            this._splitBox = null;
+            this._origBox = null;
+        }
+
+        this._indicatorIndex = -1;
+        this._active = false;
+        Main.panel.queue_relayout();
+    }
+
+    _deactivateSplit() {
+        this._resetPanelHeight();
+        this._deactivateClockSplit();
+    }
+
+    _updateClockText() {
+        if (!this._active || !this._splitBox)
+            return;
+
+        const {dateMenu} = Main.panel.statusArea;
+        if (!dateMenu)
+            return;
+
+        const {date, time} = splitClockText(
+            dateMenu._clock?.clock ?? '',
+            this._timeClock?.clock ?? '');
+        this._splitBox.setClockParts(date, time);
+    }
+
+    disable() {
+        this._enabled = false;
+        this._disconnectDateMenuSignals();
+        if (this._panelStyleChangedId) {
+            try {
+                Main.panel.disconnect(this._panelStyleChangedId);
+            } catch {
+                // Ignore if actor was already torn down on shell exit.
+            }
+            this._panelStyleChangedId = 0;
+        }
+        for (const [obj, id] of this._signals) {
+            try {
+                obj.disconnect(id);
+            } catch {
+                // Ignore if actor was already torn down on shell exit.
+            }
+        }
+        this._signals = [];
+        this._deactivateSplit();
+        this._matchCutoutHeight = false;
+        this._settings = null;
+        this._timeClock = null;
+        this._savedGeometryReader = null;
+    }
+}
