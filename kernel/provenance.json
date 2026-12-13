@@ -6,7 +6,7 @@
     "repository": "https://github.com/aurora-silicon/alarm-aurora",
     "commit": "fa3d805ff0d4c237201d683c41bee29f0cc7fc92",
     "config_path": "packages/linux-aurora/config",
-    "config_sha256": "b843c1df7039ad0786c5366938a2e5fcfaeb4a9250b32e0e408eae51884395ce",
+    "config_sha256": "d8b8ff4586d0c2c48aabe2880eb5152df746ebb08e8115fb693c47aad82a0971",
     "kernel_commit": "acc5677327eb01f2ae9c0411d46c4ce13666cfa3"
   }
 }
