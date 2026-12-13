@@ -66,8 +66,11 @@ def main() -> int:
         if res.returncode != 0:
             return 0
 
-    config_dir.mkdir(parents=True, exist_ok=True)
-    stamp.write_text('1\n', encoding='utf-8')
+    try:
+        config_dir.mkdir(parents=True, exist_ok=True)
+        stamp.write_text('1\n', encoding='utf-8')
+    except OSError:
+        pass
     return 0
 
 

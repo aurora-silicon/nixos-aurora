@@ -39,8 +39,15 @@ let
           || (lib.elem value.pkgs.aurora-gnome-topbar config.environment.systemPackages
             && lib.hasInfix "enabled-extensions=['aurora-topbar@aurorasilicon.org']"
               config.services.desktopManager.gnome.extraGSettingsOverrides
+            && lib.any (db: (db.lockAll or false)
+              && (db.settings."org/gnome/shell".disable-user-extensions or true) == false
+              && lib.elem "aurora-topbar@aurorasilicon.org"
+                (db.settings."org/gnome/shell".enabled-extensions or [ ]))
+              config.programs.dconf.profiles.gdm.databases
             && lib.elem "graphical-session-pre.target"
-              config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy);
+              config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy
+            && lib.elem "org.gnome.Shell@user.service"
+              config.systemd.user.services.aurora-gnome-topbar-enable.before);
         "/dev/accel is group accel, mode 0660, with the session user's ACL, without aurora.ane, as on Fedora and ALARM" =
           config.users.groups ? accel
           && lib.any (package: (package.name or "") == "aurora-accel-rules"
