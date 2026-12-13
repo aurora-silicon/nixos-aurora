@@ -12,7 +12,7 @@
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
     "commit": "acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
-    "tree": "d5cdbe087b68b32e76e564a50ea58dc5a5d0dcbe",
+    "tree": "15a85a56514f03d203c7646b8218f7cfcf9813ff",
     "version": "7.3.0",
     "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
     "archive_root": "linux-acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
