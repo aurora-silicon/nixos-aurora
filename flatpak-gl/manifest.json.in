@@ -187,6 +187,7 @@
       "post-install": [
         "mkdir -p ${FLATPAK_DEST}/vulkan ${FLATPAK_DEST}/glvnd",
         "mv ${FLATPAK_DEST}/share/vulkan/icd.d ${FLATPAK_DEST}/vulkan/icd.d",
+        "if [ -f \"${FLATPAK_DEST}/vulkan/icd.d/aurora_icd.aarch64.json\" ] && [ ! -e \"${FLATPAK_DEST}/vulkan/icd.d/asahi_icd.aarch64.json\" ]; then printf '{\"comment\":\"Masked by org.freedesktop.Platform.GL.aurora; Borealis is loaded via aurora_icd.aarch64.json.\"}\\n' > \"${FLATPAK_DEST}/vulkan/icd.d/asahi_icd.aarch64.json\"; fi",
         "mv ${FLATPAK_DEST}/share/vulkan/implicit_layer.d ${FLATPAK_DEST}/vulkan/implicit_layer.d",
         "mv ${FLATPAK_DEST}/share/glvnd/egl_vendor.d ${FLATPAK_DEST}/glvnd/egl_vendor.d",
         "sed -i \"s|\\\"libEGL_mesa.so.0\\\"|\\\"${FLATPAK_DEST}/lib/libEGL_mesa.so.0\\\"|\" ${FLATPAK_DEST}/glvnd/egl_vendor.d/50_mesa.json",

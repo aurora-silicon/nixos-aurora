@@ -9,7 +9,7 @@
     },
     "kernel-aurora": {
       "repository": "aurora-silicon/linux",
-      "branch": "integration/aurora",
+      "branch": "main",
       "merge": "auto-same-version"
     },
     "mesa-aurora": {
@@ -26,6 +26,16 @@
       "repository": "aurora-silicon/aurora-steam-native",
       "branch": "main",
       "merge": "auto"
+    },
+    "speakerguardd-v2": {
+      "repository": "aurora-silicon/speakerguardd",
+      "branch": "main",
+      "merge": "manual"
+    },
+    "aurora-speaker-upgrade": {
+      "repository": "aurora-silicon/speakerguardd",
+      "branch": "main",
+      "merge": "manual"
     }
   }
 }

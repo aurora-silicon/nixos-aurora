@@ -5,7 +5,6 @@ Linux owner context, then start enrolment under kernel persistence checks.
 Report the SEP identity when single verify or identify lacks the requested
 print. Avoid DATA_FULL, which makes fprintd garbage-collect another print.
 
-Assisted-by: LLM
 ---
 diff --git a/libfprint/drivers/aurora/aurora.c b/libfprint/drivers/aurora/aurora.c
 index 51d05c2..5fb44fe 100644

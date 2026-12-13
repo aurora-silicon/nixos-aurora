@@ -13,7 +13,6 @@ out an SDR buffer, and retry a failed reset on the next redraw. Recheck
 on activation and retain the legacy path on drivers without atomic
 support.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/plugins/renderers/drm/plugin.c | 79 ++++++++++++++++++++++++++++++

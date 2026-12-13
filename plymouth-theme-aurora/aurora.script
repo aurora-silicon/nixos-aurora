@@ -48,9 +48,14 @@ for (i = 1; i < 1000; i++)
     throbber_count++;
   }
 
-entry_source = Image("entry.png");
-lock_source = Image("lock.png");
-bullet_source = Image("bullet.png");
+# Prompt assets live beside this script at native 1x and 2x resolutions so
+# Retina panels do not upscale the stock spinner theme's 1x images.
+entry_image[1] = Image("../aurora/aurora-entry-1x.png");
+entry_image[2] = Image("../aurora/aurora-entry-2x.png");
+lock_image[1] = Image("../aurora/aurora-lock-1x.png");
+lock_image[2] = Image("../aurora/aurora-lock-2x.png");
+bullet_image[1] = Image("../aurora/aurora-bullet-1x.png");
+bullet_image[2] = Image("../aurora/aurora-bullet-2x.png");
 
 # Images for scale s (1 or 2), made once.
 fun scaled(source, s)
@@ -65,9 +70,12 @@ fun scaled(source, s)
 for (s = 1; s <= 2; s++)
   {
     branding_image[s] = scaled(branding_source, s);
-    entry_image[s] = scaled(entry_source, s);
-    lock_image[s] = scaled(lock_source, s);
-    bullet_image[s] = scaled(bullet_source, s);
+    if (!entry_image[s])
+      entry_image[s] = scaled(Image("entry.png"), s);
+    if (!lock_image[s])
+      lock_image[s] = scaled(Image("lock.png"), s);
+    if (!bullet_image[s])
+      bullet_image[s] = scaled(Image("bullet.png"), s);
     for (i = 0; i < throbber_count; i++)
       throbber_image[s][i] = scaled(throbber_source[i], s);
   }
@@ -193,6 +201,12 @@ fun layout(i)
 
     centre(d, d.title, text_image(title_text, d.s, 15), Math.Int(d.h * 0.382), 2);
 
+    if (status != "password")
+      {
+        for (k = 0; d.bullet[k]; k++)
+          d.bullet[k].SetOpacity(0);
+      }
+
     if (status == "normal")
       {
         d.prompt.SetOpacity(0);
@@ -248,8 +262,6 @@ fun layout(i)
           }
         else
           {
-            for (k = 0; d.bullet[k]; k++)
-              d.bullet[k].SetOpacity(0);
             a = text_image(answer_text, d.s, 12);
             if (a)
               {
@@ -298,6 +310,8 @@ Plymouth.SetRefreshFunction(refresh);
 fun display_normal()
   {
     global.status = "normal";
+    global.bullet_count = 0;
+    global.answer_text = "";
   }
 
 fun display_password(prompt, bullets)

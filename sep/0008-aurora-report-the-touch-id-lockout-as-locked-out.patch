@@ -19,7 +19,6 @@ verify-lockout, and pam_fprintd goes straight to the password. A kernel
 that never reports the lockout sees no change.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  libfprint/drivers/aurora/aurora.c | 7 +++++++
  libfprint/fp-device.h             | 4 ++++

@@ -14,6 +14,44 @@ import subprocess
 import tempfile
 
 ID = 'org.freedesktop.Platform.GL.aurora'
+# Mesa renames its Vulkan driver; accept either build, preferring the new names.
+AURORA_ICD = 'aurora_icd.aarch64.json'
+LEGACY_ICD = 'asahi_icd.aarch64.json'
+VULKAN_DRIVERS = (('libvulkan_aurora.so', AURORA_ICD),
+                  ('libvulkan_asahi.so', LEGACY_ICD))
+DRIRC_DEFAULTS = ('00-borealis-defaults.conf', '00-hk-defaults.conf')
+
+
+def parse_json_dict(path):
+    """Return a parsed JSON object from a regular file, or None."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def is_real_icd_manifest(path):
+    """True when path is a Vulkan ICD manifest defining an ICD object."""
+    data = parse_json_dict(path)
+    return bool(data and isinstance(data.get('ICD'), dict))
+
+
+def is_shadow_mask_manifest(path):
+    """True when path masks GL.default's legacy ICD without defining an ICD."""
+    data = parse_json_dict(path)
+    return data is not None and 'ICD' not in data and 'file_format_version' not in data
+
+
+def vulkan_driver(root):
+    """Return the (library, ICD manifest) pair the payload's Mesa installed."""
+    for library, manifest in VULKAN_DRIVERS:
+        if (Path(root) / 'lib' / library).exists() or (Path(root) / 'lib' / library).is_symlink():
+            return library, manifest
+    raise FileNotFoundError(f'{root}: no Aurora Vulkan driver library')
 
 
 def supported_branches(sdk_lock=None):
@@ -28,7 +66,8 @@ def validate_payload(root, commit):
     root = Path(root).resolve()
     if (root / '.aurora-mesa-commit').read_text().strip() != commit:
         raise ValueError('GL payload has the wrong Mesa commit')
-    for name in ('lib/libvulkan_asahi.so', 'lib/libvulkan_lvp.so',
+    vulkan_library, vulkan_manifest = vulkan_driver(root)
+    for name in ('lib/' + vulkan_library, 'lib/libvulkan_lvp.so',
                  'lib/libEGL_mesa.so.0', 'lib/libGLX_mesa.so.0',
                  'lib/libLLVM.so.22.1', 'lib/dri/aurora_dri.so', 'lib/dri/asahi_dri.so',
                  'lib/dri/zink_dri.so', 'lib/dri/swrast_dri.so'):
@@ -40,7 +79,7 @@ def validate_payload(root, commit):
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack('<H', header[18:20])[0] != 183:
             raise ValueError(f'{name}: not an AArch64 ELF library')
     for name, expected_library in (
-            ('vulkan/icd.d/asahi_icd.aarch64.json', 'libvulkan_asahi.so'),
+            ('vulkan/icd.d/' + vulkan_manifest, vulkan_library),
             ('vulkan/icd.d/lvp_icd.aarch64.json', 'libvulkan_lvp.so'),
             ('glvnd/egl_vendor.d/50_mesa.json', 'libEGL_mesa.so.0')):
         data = json.loads((root / name).read_text())['ICD']
@@ -51,17 +90,25 @@ def validate_payload(root, commit):
             raise ValueError(f'{name}: library_path is absent from the payload')
         if path.resolve() != (root / 'lib' / expected_library).resolve(strict=True):
             raise ValueError(f'{name}: library_path selects the wrong driver')
-    defaults = (root / 'share/drirc.d/00-hk-defaults.conf').read_text()
+    if vulkan_manifest == AURORA_ICD:
+        mask = root / 'vulkan/icd.d' / LEGACY_ICD
+        if mask.is_symlink() or not is_shadow_mask_manifest(mask):
+            raise ValueError(f'vulkan/icd.d/{LEGACY_ICD}: must shadow GL.default without defining an ICD')
+    drirc = next((root / 'share/drirc.d' / name for name in DRIRC_DEFAULTS
+                  if (root / 'share/drirc.d' / name).is_file()), root / 'share/drirc.d' / DRIRC_DEFAULTS[-1])
+    defaults = drirc.read_text()
     if 'hk_report_honeykrisp_driver_id' not in defaults:
         raise ValueError('GL payload lacks the DXVK/vkd3d driver-ID defaults')
-    blob = (root / 'lib/libvulkan_asahi.so').read_bytes()
+    blob = (root / 'lib' / vulkan_library).read_bytes()
     expected = f'(git-{commit[:10]}), Borealis'.encode()
     if expected not in blob:
         raise ValueError('GL driverInfo lacks the pinned commit and Borealis name')
+    return vulkan_manifest
 
 
 
 def validate(repo, commit, checkout=None, *, branches=None):
+    """Validate every branch; return the Vulkan ICD manifest name they share."""
     repo = Path(repo).resolve()
     if not re.fullmatch('[0-9a-f]{40}', commit):
         raise ValueError('expected a full Mesa commit')
@@ -69,6 +116,7 @@ def validate(repo, commit, checkout=None, *, branches=None):
         def checkout(ref, tree):
             subprocess.run(['ostree', f'--repo={repo}', 'checkout', '--user-mode',
                             ref, str(tree)], check=True)
+    manifests = set()
     for branch in supported_branches() if branches is None else branches:
         if (repo / f'aurora-mesa-commit.{branch}').read_text().strip() != commit:
             raise ValueError(f'{branch}: stale repository Mesa stamp')
@@ -82,8 +130,12 @@ def validate(repo, commit, checkout=None, *, branches=None):
                     or metadata.get('ExtensionOf', 'ref') != f'runtime/org.freedesktop.Platform/aarch64/{branch}'
                     or metadata.getint('ExtensionOf', 'priority') != 10):
                 raise ValueError(f'{branch}: wrong GL extension identity or priority')
-            validate_payload(tree / 'files', commit)
+            manifests.add(validate_payload(tree / 'files', commit))
         print(f'{ref}: complete AArch64 GL payload, Mesa {commit}')
+    # One global override selects the ICD, so every branch must agree on it.
+    if len(manifests) != 1:
+        raise ValueError(f'GL branches disagree on the Vulkan ICD name: {sorted(manifests)}')
+    return manifests.pop()
 
 
 if __name__ == '__main__':

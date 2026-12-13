@@ -15,7 +15,6 @@ Report a start that fails because the PCM is SUSPENDED at info level,
 through the same rate limit. Recovery is unchanged.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  spa/plugins/alsa/alsa-pcm.c | 10 ++++++++++
  1 file changed, 10 insertions(+)

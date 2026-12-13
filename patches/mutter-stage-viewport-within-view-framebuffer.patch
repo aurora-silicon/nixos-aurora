@@ -1,0 +1,146 @@
+From cc6057d680306b2892292bcd0c72e5e69f2cbdb5 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Mon, 7 Dec 2026 08:14:48 +1100
+Subject: [PATCH] clutter/stage: Keep the GL viewport within the view's
+ framebuffer
+
+Each stage view sets its GL viewport to the whole stage, offset by the
+view's position and scaled by the view's scale:
+
+  viewport = (-view_x * scale, -view_y * scale,
+              stage_width * scale, stage_height * scale)
+
+GL clamps the viewport size to GL_MAX_VIEWPORT_DIMS (16384 in Mesa
+drivers). With a few monitors next to a scaled built-in panel the
+stage gets wider than that: a built-in panel at scale 2 next to three
+external monitors (a stage 8552 logical pixels wide) asks for a 17104
+pixel wide viewport. GL silently uses 16384, so the panel's contents are
+squashed horizontally with a black strip on the right, while damage
+clipping still uses the unclamped coordinates and leaves stale regions
+behind. The wider the stage, the worse it gets.
+
+Use the view's framebuffer as the GL viewport instead (its size never
+exceeds the maximum viewport size) and fold the offset and the scale
+into the projection, the same way the sub-pixel phase is already folded
+in. The combined transform stays identical, so rendering of stages that
+fit the limit is unchanged. Do the same in
+clutter_stage_paint_to_framebuffer_clipped(), which has the same problem
+for screenshots and screencasts of wide stages.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ clutter/clutter/clutter-stage.c | 48 +++++++++++++++++++++------------
+ 1 file changed, 31 insertions(+), 17 deletions(-)
+
+diff --git a/clutter/clutter/clutter-stage.c b/clutter/clutter/clutter-stage.c
+index aedab6a..06e6de8 100644
+--- a/clutter/clutter/clutter-stage.c
++++ b/clutter/clutter/clutter-stage.c
+@@ -2350,38 +2350,47 @@ clutter_stage_update_view_perspective (ClutterStage *stage)
+   clutter_actor_invalidate_transform (CLUTTER_ACTOR (stage));
+ }
+ 
+-/* Round the exact (possibly fractional) viewport to integers for GL, folding
+- * the rounding remainder into the returned projection so the combined transform
+- * stays pixel-exact. */
++/* Map the exact (possibly fractional, possibly much larger than the
++ * framebuffer) stage viewport onto a GL viewport that covers only the
++ * framebuffer, folding the offset and the scale into the returned projection
++ * so the combined transform stays pixel-exact.
++ *
++ * The stage viewport spans the whole stage, so with several monitors and a
++ * scaled view it easily exceeds GL_MAX_VIEWPORT_DIMS (16384 in Mesa), which GL
++ * silently clamps, squashing the view's contents. The framebuffer never
++ * exceeds the maximum viewport size, so use that as the GL viewport. */
+ static void
+ clutter_stage_calculate_viewport_and_projection (const graphene_matrix_t *projection,
+                                                  const float              exact_viewport[4],
++                                                 int                      fb_width,
++                                                 int                      fb_height,
+                                                  float                    viewport[4],
+                                                  graphene_matrix_t       *out_projection)
+ {
+-  float phase_x, phase_y;
+   float scale_x, scale_y;
++  float translate_x, translate_y;
+   graphene_matrix_t scale;
+   graphene_matrix_t translate;
+   graphene_matrix_t correction;
+ 
+-  viewport[0] = roundf (exact_viewport[0]);
+-  viewport[1] = roundf (exact_viewport[1]);
+-  viewport[2] = roundf (exact_viewport[2]);
+-  viewport[3] = roundf (exact_viewport[3]);
++  viewport[0] = 0.f;
++  viewport[1] = 0.f;
++  viewport[2] = fb_width;
++  viewport[3] = fb_height;
+ 
+-  if (viewport[2] <= 0.f || viewport[3] <= 0.f)
++  if (fb_width <= 0 || fb_height <= 0 ||
++      exact_viewport[2] <= 0.f || exact_viewport[3] <= 0.f)
+     {
+       *out_projection = *projection;
+       return;
+     }
+ 
+-  phase_x = exact_viewport[0] - viewport[0];
+-  phase_y = exact_viewport[1] - viewport[1];
+   scale_x = exact_viewport[2] / viewport[2];
+   scale_y = exact_viewport[3] / viewport[3];
++  translate_x = (2.f * exact_viewport[0] + exact_viewport[2]) / viewport[2] - 1.f;
++  translate_y = 1.f - (2.f * exact_viewport[1] + exact_viewport[3]) / viewport[3];
+ 
+-  if (phase_x == 0.f && phase_y == 0.f &&
++  if (translate_x == 0.f && translate_y == 0.f &&
+       scale_x == 1.f && scale_y == 1.f)
+     {
+       *out_projection = *projection;
+@@ -2389,11 +2398,10 @@ clutter_stage_calculate_viewport_and_projection (const graphene_matrix_t *projec
+     }
+ 
+   graphene_matrix_init_scale (&scale, scale_x, scale_y, 1.f);
+-  graphene_matrix_init_translate (
+-    &translate,
+-    &GRAPHENE_POINT3D_INIT (scale_x - 1.f + 2.f * phase_x / viewport[2],
+-                            1.f - scale_y - 2.f * phase_y / viewport[3],
+-                            0.f));
++  graphene_matrix_init_translate (&translate,
++                                  &GRAPHENE_POINT3D_INIT (translate_x,
++                                                          translate_y,
++                                                          0.f));
+   graphene_matrix_multiply (&scale, &translate, &correction);
+   graphene_matrix_multiply (projection, &correction, out_projection);
+ }
+@@ -2404,6 +2412,7 @@ _clutter_stage_maybe_setup_viewport (ClutterStage     *stage,
+ {
+   ClutterStagePrivate *priv = clutter_stage_get_instance_private (stage);
+   MtkRectangle view_layout;
++  CoglFramebuffer *framebuffer;
+   float fb_scale;
+   float exact_viewport[4];
+   float viewport[4];
+@@ -2421,8 +2430,11 @@ _clutter_stage_maybe_setup_viewport (ClutterStage     *stage,
+   exact_viewport[2] = priv->viewport[2] * fb_scale;
+   exact_viewport[3] = priv->viewport[3] * fb_scale;
+ 
++  framebuffer = clutter_stage_view_get_framebuffer (view);
+   clutter_stage_calculate_viewport_and_projection (&priv->projection,
+                                                    exact_viewport,
++                                                   cogl_framebuffer_get_width (framebuffer),
++                                                   cogl_framebuffer_get_height (framebuffer),
+                                                    viewport,
+                                                    &projection);
+ 
+@@ -2711,6 +2723,8 @@ clutter_stage_paint_to_framebuffer (ClutterStage       *stage,
+   exact_viewport[3] = priv->viewport[3] * scale;
+   clutter_stage_calculate_viewport_and_projection (&priv->projection,
+                                                    exact_viewport,
++                                                   cogl_framebuffer_get_width (framebuffer),
++                                                   cogl_framebuffer_get_height (framebuffer),
+                                                    viewport,
+                                                    &projection);
+ 
+-- 
+2.54.0
+

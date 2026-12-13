@@ -101,10 +101,15 @@ class SharedDistributionConfig(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_nixos_changes_only_the_release_suffix(self):
-        base = config_values(ROOT / "kernel/config")
         nixos = config_values(ROOT / "kernel/nixos.config")
-        changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
-        self.assertEqual(changed, {"CONFIG_LOCALVERSION"})
+        # On in alarm-aurora too; a vendored config resolved earlier has it off.
+        pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"}
+        for name in ("kernel/config", "kernel/edge/config"):
+            with self.subTest(name=name):
+                base = config_values(ROOT / name)
+                changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
+                self.assertEqual(changed - pending, {"CONFIG_LOCALVERSION"})
+                self.assertEqual(nixos["CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"], "y")
 
 
 if __name__ == "__main__":

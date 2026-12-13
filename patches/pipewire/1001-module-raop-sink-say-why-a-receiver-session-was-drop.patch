@@ -14,7 +14,6 @@ admit the sender.
 Log a warning naming the receiver, the request and the status, with a
 hint for 403.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/modules/module-raop-sink.c | 25 ++++++++++++++++++++-----

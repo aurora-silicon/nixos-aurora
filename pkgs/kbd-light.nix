@@ -1,12 +1,21 @@
-{ lib, stdenv, src, pin }:
+{ lib, stdenv, pkg-config, systemd, src, pin }:
 stdenv.mkDerivation {
   pname = "aurora-kbd-light";
   inherit (pin) version;
   inherit src;
-  makeFlags = [ "PREFIX=${placeholder "out"}" "UNITDIR=${placeholder "out"}/lib/systemd/system" ];
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ systemd ];
+  makeFlags = [
+    "PREFIX=${placeholder "out"}"
+    "UNITDIR=${placeholder "out"}/lib/systemd/system"
+    "USERUNITDIR=${placeholder "out"}/lib/systemd/user"
+  ];
+  doCheck = true;
   postInstall = ''
     substituteInPlace $out/lib/systemd/system/aurora-kbd-light.service \
       --replace-fail "ExecStart=/usr/bin/aurora-kbd-light" "ExecStart=$out/bin/aurora-kbd-light"
+    substituteInPlace $out/lib/systemd/user/aurora-display-light.service \
+      --replace-fail "ExecStart=/usr/bin/aurora-display-light" "ExecStart=$out/bin/aurora-display-light"
     # The unit's boot start comes before the keyboard backlight LED and the
     # light sensor exist; udev starts it again when either appears (the same
     # rule as alarm-aurora's and fedora-aurora's packages).

@@ -140,6 +140,26 @@ class NixPinTests(unittest.TestCase):
         self.assertNotEqual(updated['submodules_commit'], updated['commit'])
         self.assertIn('truncated', item['needs_review'][0])
 
+    def test_speakerguardd_v2_and_speaker_upgrade_track_lock_and_ci(self):
+        current = (ROOT / 'locks/speakerguardd-v2.Cargo.lock').read_text()
+        item = self.item('speakerguardd-v2', archive_path=self.archive({'Cargo.lock': current.encode()}))
+        self.assertEqual(module.update_recipe(self.root, item, TODAY), [])
+        changed = current + '\n[[package]]\nname = "y"\nversion = "0.1.0"\n'
+        item = self.item('speakerguardd-v2', archive_path=self.archive({'Cargo.lock': changed.encode()}))
+        notes = module.update_recipe(self.root, item, TODAY)
+        self.assertEqual((self.root / 'locks/speakerguardd-v2.Cargo.lock').read_text(), changed)
+        self.assertTrue(notes)
+        self.assertFalse(item.get('needs_review'))
+        upgrade = self.item('aurora-speaker-upgrade')
+        self.assertEqual(module.update_recipe(self.root, upgrade, TODAY), [])
+        self.assertEqual(
+            module.ci_inputs(['speakerguardd-v2', 'speaker-upgrade']),
+            {'checks.yml': {'packages': 'speaker-upgrade speakerguardd-v2'}},
+        )
+        tracking = json.loads((ROOT / 'tracking.json').read_text())
+        self.assertEqual(tracking['sources']['speakerguardd-v2']['merge'], 'manual')
+        self.assertEqual(tracking['sources']['aurora-speaker-upgrade']['merge'], 'manual')
+
     def test_tracked_sources_are_pinned_with_sri_hashes(self):
         tracking = json.loads((ROOT / 'tracking.json').read_text())
         for key in tracking['sources']:

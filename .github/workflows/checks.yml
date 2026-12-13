@@ -13,12 +13,24 @@ permissions:
 defaults:
   run:
     shell: bash
+# One run per pull request: a new push cancels the superseded PR run.
+# Every other event (push, dispatch, schedule) gets its own group and is never cancelled.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   evaluate:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
+    timeout-minutes: 60
     outputs:
       packages: ${{ steps.plan.outputs.packages }}
+      pool: ${{ steps.plan.outputs.pool }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -53,7 +65,7 @@ jobs:
           nix flake check --no-build
           nix build --no-link .#checks.aarch64-linux.profiles .#checks.aarch64-linux.plymouth-initrd .#checks.aarch64-linux.firstboot-image .#checks.aarch64-linux.sep-kernel-transition \
             .#checks.aarch64-linux.stage2-tools .#checks.aarch64-linux.stage2-trial .#checks.aarch64-linux.fedora-parity .#checks.aarch64-linux.ane-packaging \
-            .#checks.aarch64-linux.legacy-speaker-protection .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
+            .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.speaker-stack .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
             .#checks.aarch64-linux.userpages .#checks.aarch64-linux.module-composition .#checks.aarch64-linux.removed-options \
             .#checks.aarch64-linux.kernel-overrides .#checks.aarch64-linux.bootloader-overrides .#checks.aarch64-linux.grub-install-script \
             .#checks.aarch64-linux.package-overrides \
@@ -105,7 +117,11 @@ jobs:
       - name: Exercise installed Steam and Proton launchers in a NixOS VM
         run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
   documentation:
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -115,7 +131,10 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
         with:
-          extra_nix_config: experimental-features = nix-command flakes
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Build option browser
         run: nix build --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
       - name: Upload option browser preview
@@ -139,16 +158,19 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b
         with:
-          extra_nix_config: experimental-features = nix-command flakes
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
   hardware:
     needs: evaluate
     if: needs.evaluate.outputs.packages != '[]'
-    # Guest drivers contain x86 code and must be built on x86, as on Fedora.
-    runs-on: ${{ matrix.package == 'fex-mesa' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    # FEX guest Mesa contains x86 code. All other hosted packages build on ARM.
+    runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
-    permissions:
+    permissions: &package-permissions
       contents: read
       id-token: write
       attestations: write
@@ -157,7 +179,7 @@ jobs:
       max-parallel: 2
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -188,9 +210,9 @@ jobs:
       - name: Fetch pinned sources with verification and rate-limit backoff
         env:
           PACKAGE: ${{ matrix.package }}
-        run: python3 scripts/prefetch-sources.py "$PACKAGE"
+        run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
       - name: Build the pinned Aurora hardware package
-        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
+        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || runner.environment == 'self-hosted' && 8 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
       - name: Exercise graphics generation switch and rollback
         if: matrix.package == 'graphics'
         run: |
@@ -214,6 +236,7 @@ jobs:
         if: success()
         with:
           name: nix-${{ matrix.package }}-closure
+          compression-level: 0
           path: |
             build.json
             closure.json
@@ -239,3 +262,23 @@ jobs:
             graphics-generation/*.sha256
           if-no-files-found: ignore
           retention-days: 14
+
+  pool:
+    # The cache verifier resolves this display name for both old and new runs.
+    name: hardware (${{ matrix.package }})
+    needs: evaluate
+    if: needs.evaluate.outputs.pool != '[]'
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    # Firefox needs the hosted swap setup on every event.
+    timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
+    permissions: *package-permissions
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        package: ${{ fromJSON(needs.evaluate.outputs.pool) }}
+    steps: *package-steps

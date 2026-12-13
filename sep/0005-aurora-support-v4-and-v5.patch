@@ -4,7 +4,6 @@ Keep existing v4 kernels usable while enabling v5 enrolment guards. Recheck
 GET_INFO at open, use the legacy v4 ioctl layout only on v4, and never retry
 a failed v5 request through the old interface. Matching uses the common ABI.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 diff --git a/libfprint/drivers/aurora/aurora.c b/libfprint/drivers/aurora/aurora.c

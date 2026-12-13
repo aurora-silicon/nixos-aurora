@@ -14,7 +14,6 @@ and module-rtp rounds the buffer down.  Derive the default from a whole
 number of packets instead (rounding up), so the warning only appears for
 a user-supplied value.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/modules/module-raop-sink.c | 14 ++++++++++++--

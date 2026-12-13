@@ -78,21 +78,33 @@ class NixosTrialTests(unittest.TestCase):
             self.put('/stage2/dtb-abi', f'{abi}\n'.encode())
         return payload
 
-    def generation(self, number, kernel, abi=None, profile='system', specialisations=()):
+    def generation(
+        self,
+        number,
+        kernel,
+        abi=None,
+        profile='system',
+        specialisations=(),
+        nixos_version=True,
+        bootspec=True,
+    ):
         """A system profile link to a toplevel, as nixos-rebuild leaves it."""
         toplevel = self.root / f'nix/store/{profile}-{number}-toplevel'
         toplevel.mkdir(parents=True)
-        (toplevel / 'nixos-version').write_text('26.05\n')
+        if nixos_version:
+            (toplevel / 'nixos-version').write_text('26.05\n')
         image = self.root / f'nix/store/{kernel}/Image'
         image.parent.mkdir(parents=True, exist_ok=True)
         image.touch()
         (toplevel / 'kernel').symlink_to(image)
         if abi is not None:
             (toplevel / 'aurora-dtb-abi').write_text(f'{abi}\n')
+        spec_json = {}
         for name, special_kernel, special_abi in specialisations:
             special = self.root / f'nix/store/{profile}-{number}-{name}'
             special.mkdir()
-            (special / 'nixos-version').write_text('26.05\n')
+            if nixos_version:
+                (special / 'nixos-version').write_text('26.05\n')
             other = self.root / f'nix/store/{special_kernel}/Image'
             other.parent.mkdir(parents=True, exist_ok=True)
             other.touch()
@@ -101,6 +113,31 @@ class NixosTrialTests(unittest.TestCase):
                 (special / 'aurora-dtb-abi').write_text(f'{special_abi}\n')
             (toplevel / 'specialisation').mkdir(exist_ok=True)
             (toplevel / 'specialisation' / name).symlink_to(special)
+            spec_json[name] = {
+                'org.nixos.bootspec.v1': {
+                    'init': f'/nix/store/{profile}-{number}-{name}/init',
+                    'initrd': f'/nix/store/{profile}-{number}-{name}/initrd',
+                    'kernel': f'/nix/store/{special_kernel}/Image',
+                    'kernelParams': [],
+                    'label': f'NixOS {number} ({name})',
+                    'system': 'aarch64-linux',
+                    'toplevel': f'/nix/store/{profile}-{number}-{name}',
+                },
+                'org.nixos.specialisation.v1': {},
+            }
+        if bootspec:
+            (toplevel / 'boot.json').write_text(json.dumps({
+                'org.nixos.bootspec.v1': {
+                    'init': f'/nix/store/{profile}-{number}-toplevel/init',
+                    'initrd': f'/nix/store/{profile}-{number}-toplevel/initrd',
+                    'kernel': f'/nix/store/{kernel}/Image',
+                    'kernelParams': [],
+                    'label': f'NixOS {number}',
+                    'system': 'aarch64-linux',
+                    'toplevel': f'/nix/store/{profile}-{number}-toplevel',
+                },
+                'org.nixos.specialisation.v1': spec_json,
+            }))
         base = self.root / 'nix/var/nix/profiles'
         if profile != 'system':
             base = base / 'system-profiles'
@@ -374,6 +411,37 @@ class NixosTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, r'system-2 \(generation 0\)'):
             self.stage2(self.payload + b'chosen.bootargs=quiet\n')
             nixos_stage2.NixosUpdate(self.root, self.env).check_generations()
+        # GRUB configurationLimit = 0 emits zero historical entries.
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
+        nixos_stage2.NixosUpdate(self.root, self.env).check_generations()
+
+    def test_systemd_boot_configuration_limit_zero_is_unlimited(self):
+        self.generation(2, 'kernel-7.1', abi=0)
+        for number in (3, 4):
+            self.generation(number, 'kernel-7.3', abi=1)
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '2'
+        self.update().check_generations()
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
+        with self.assertRaisesRegex(Refused, r'systemd-boot still lists system-2 \(generation 0\)'):
+            self.update().check_generations()
+
+    def test_loader_generation_eligibility_matches_grub_and_systemd_boot(self):
+        # ABI 0 generation with a valid BootSpec (boot.json) and no GRUB marker.
+        self.generation(2, 'kernel-7.1', abi=0, nixos_version=False, bootspec=True)
+        # ABI 0 generation with only the GRUB marker and no BootSpec.
+        self.generation(3, 'kernel-7.0', abi=0, nixos_version=True, bootspec=False)
+
+        # GRUB sees system-3 (nixos-version) and skips system-2 (no nixos-version).
+        with self.assertRaisesRegex(Refused, r'GRUB still lists system-3 \(generation 0\)'):
+            self.update().check_generations()
+        self.assertEqual(set(self.update().retained()), {'system-1', 'system-3'})
+
+        # systemd-boot sees system-2 (boot.json) and skips system-3 (no boot.json).
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        with self.assertRaisesRegex(Refused, r'systemd-boot still lists system-2 \(generation 0\)'):
+            self.update().check_generations()
+        self.assertEqual(set(self.update().retained()), {'system-1', 'system-2'})
 
     def test_specialisations_and_named_profiles_are_listed(self):
         self.generation(2, 'kernel-7.3', abi=1, specialisations=[('old', 'kernel-7.1', 0)])
@@ -382,6 +450,19 @@ class NixosTrialTests(unittest.TestCase):
         shutil.rmtree(self.root / 'nix/store/system-2-toplevel/specialisation')
         self.generation(1, 'kernel-7.0', abi=0, profile='work')
         with self.assertRaisesRegex(Refused, r'work-1 \(generation 0\).*system-profiles/work --delete-generations 1'):
+            self.install()
+        self.unchanged()
+
+    def test_systemd_boot_includes_hyphenated_named_profiles(self):
+        self.generation(2, 'kernel-7.3', abi=1)
+        self.generation(1, 'kernel-7.0', abi=0, profile='work-rescue')
+        # GRUB ignores profile names outside [A-Za-z0-9_]+, while systemd-boot retains them.
+        self.update().check_generations()
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        with self.assertRaisesRegex(
+            Refused,
+            r'systemd-boot still lists work-rescue-1 \(generation 0\).*system-profiles/work-rescue --delete-generations 1',
+        ):
             self.install()
         self.unchanged()
 
@@ -492,6 +573,81 @@ class NixosTrialTests(unittest.TestCase):
         self.assertIn('aurora-stage2 check: this Stage 2 uses DT ABI generation 1', written)
         self.assertIn('the boot menu and Stage 2 were left unchanged', written)
 
+    # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
+
+    def loaded(self, data):
+        """This boot's record of the image Stage 1 loaded (aura 1.0.0b12 on, secboot.c)."""
+        node = '/proc/device-tree/chosen/aurora,boot-security/measurement@0'
+        for name, value in (('stage', 'stage1'), ('component', 'next-stage')):
+            self.put(f'{node}/{name}', value.encode() + b'\0')
+        self.put(f'{node}/sha256', hashlib.sha256(data).digest())
+
+    def esp(self):
+        esp = self.root / 'esp'
+        return {p.relative_to(esp).as_posix(): p.read_bytes() for p in sorted(esp.rglob('*')) if p.is_file()}
+
+    def test_stage1_loading_another_file_gets_no_trial(self):
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.put('/esp/aura/stage2.bin', b'LAB-STAGE2').read_bytes())
+        before = self.esp()
+        with patch('sys.stderr') as stderr:
+            self.install()
+        self.assertEqual(self.esp(), before)
+        self.assertFalse(self.attempts.exists() and list(self.attempts.iterdir()))
+        written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn('Stage 1 loads aura/stage2.bin, not m1n1/boot.bin: not touching the boot chain', written)
+        self.loaded(self.target.read_bytes())
+        self.install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_an_armed_candidate_stage1_does_not_load_is_withdrawn(self):
+        # Armed by an adapter without the check; the same image installed again.
+        self.install()
+        digest = hashlib.sha256(self.payload).hexdigest()
+        self.assertTrue((self.attempts / digest).exists())
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.put('/esp/aura/stage2.bin', b'LAB-STAGE2').read_bytes())
+        with patch('sys.stderr'), patch('sys.stdout') as stdout:
+            self.install()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse((self.attempts / digest).exists())
+        self.assertIn('withdrawn before it was booted: Stage 1 loads aura/stage2.bin',
+                      ''.join(call.args[0] for call in stdout.write.call_args_list))
+        self.unchanged()
+
+    def test_an_older_aura_is_not_installed_without_aura_try_either(self):
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b13\0')
+        self.payload = self.stage2(image(dtb('j413', cells=5), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        with patch('sys.stderr'):
+            self.install()
+        self.unchanged()
+        self.env['AURORA_STAGE2_ALLOW_DOWNGRADE'] = '1'
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.payload)
+
+
+    def test_a_downgrade_flag_file_allows_one_run(self):
+        # nixos-rebuild drops the environment, so the override is a file install consumes.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b13\0')
+        self.payload = self.stage2(image(dtb('j413', cells=5), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        flag = self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertFalse(flag.exists())
+
+    def test_a_held_downgrade_skips_the_dt_abi_check(self):
+        # The ESP is left as it is, so an older listed generation keeps its trees.
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b13\0')
+        self.payload = self.stage2(image(dtb('j413', cells=5), aura=b'AURA##aura_ver##1.0.0b12\0'))
+        self.generation(2, 'kernel-7.1', abi=0)
+        self.update().check()
+        with patch('sys.stderr'):
+            self.install()
+        self.unchanged()
 
 class ProvenanceTests(unittest.TestCase):
     def test_bootchain_is_fedora_auroras_unchanged(self):

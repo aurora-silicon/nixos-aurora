@@ -22,7 +22,6 @@ destroys the sink without scheduling a reload.
 The reload only recreates the idle sink; nothing connects to the
 receiver until a client plays to it again.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/modules/module-raop-discover.c | 112 +++++++++++++++++++++++++----

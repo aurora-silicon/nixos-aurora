@@ -15,7 +15,6 @@ Require OPTIONS..RECORD to complete within 10 s.  Otherwise warn, naming
 the request that went unanswered and the control/timing ports to check,
 and unload the sink, so raop-discover loads a fresh one.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/modules/module-raop-sink.c | 34 ++++++++++++++++++++++++++++++++++

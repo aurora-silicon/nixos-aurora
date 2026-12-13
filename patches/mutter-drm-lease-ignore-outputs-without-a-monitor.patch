@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Sat, 28 Nov 2026 20:30:00 +1100
+Subject: [PATCH] backends/native/drm-lease: Ignore outputs without a monitor
+
+During monitor reconfiguration (such as secondary GPU / eGPU connector
+changes), meta_output_get_monitor() can return NULL for a MetaOutputKms
+that is not attached to a logical monitor. Guard against a NULL monitor
+before calling meta_monitor_is_for_lease() so gnome-shell does not
+segfault in the DRM lease manager while preserving non-desktop leases.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+diff --git a/src/backends/native/meta-drm-lease.c b/src/backends/native/meta-drm-lease.c
+--- a/src/backends/native/meta-drm-lease.c
++++ b/src/backends/native/meta-drm-lease.c
+@@ -200,6 +200,9 @@
+     return FALSE;
+ 
+   monitor = meta_output_get_monitor (META_OUTPUT (output_kms));
++  if (!monitor)
++    return FALSE;
++
+   return meta_monitor_is_for_lease (monitor);
+ }
+ 

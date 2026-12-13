@@ -1,9 +1,10 @@
-{ lib, stdenvNoCC, symlinkJoin, alsa-ucm-conf, src, pin }:
+{ lib, stdenvNoCC, symlinkJoin, alsa-ucm-conf, src, pin, extraPatches ? [ ] }:
 let
   models = stdenvNoCC.mkDerivation {
     pname = "aurora-ucm-models";
     inherit (pin) version;
     inherit src;
+    patches = extraPatches;
     dontBuild = true;
     installPhase = ''
       runHook preInstall
@@ -19,9 +20,21 @@ in symlinkJoin {
   paths = [ models alsa-ucm-conf ];
   postBuild = ''
     test "$(cat "$out/.aurora-ucm-commit")" = ${pin.commit}
-    grep -qF 'JackControl "Internal Mic Jack"' \
+    grep -qF 'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' \
       "$out/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf"
+    grep -qF 'JackControl "Internal Mic Jack"' \
+      "$out/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf"
     test -f "$out/share/alsa/ucm2/conf.d/macaudio/MacBook Neo J700.conf"
+    grep -qF "cset \"name='Speaker Playback Mux' 'Secondary'\"" \
+      "$out/share/alsa/ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf"
+    grep -qF 'Comment "External Headphones"' \
+      "$out/share/alsa/ucm2/conf.d/macaudio/cs42l83/Headphones.conf"
+    grep -qF 'Comment "External Headphones"' \
+      "$out/share/alsa/ucm2/conf.d/macaudio/cs42l84/Headphones.conf"
+    grep -qF 'Comment "External Headphones"' \
+      "$out/share/alsa/ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf"
+    test -s "$out/share/alsa/ucm2/conf.d/aop_audio/aop_audio.conf"
+    test -s "$out/share/alsa/ucm2/conf.d/aop_audio/mic/HiFi.conf"
   '';
   passthru.commit = pin.commit;
   meta = {

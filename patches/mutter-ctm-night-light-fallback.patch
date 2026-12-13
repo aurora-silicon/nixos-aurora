@@ -1,0 +1,764 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Wed, 02 Dec 2026 18:35:00 +1100
+Subject: [PATCH] color-device: Fall back to CRTC CTM for Night Light when
+ GAMMA_LUT is unavailable
+
+Backport upstream mutter 51 CRTC CTM Night Light fallback to mutter 50.
+Outputs without a CRTC gamma LUT (such as Apple DCP built-in panels)
+previously reported NightLightSupported=false and could not apply Night
+Light or ambient white point shifts.
+
+Mark CTM supported on atomic KMS CRTCs whenever the CTM property exists
+(even when unset with blob id 0), handle NULL CTM as bypass in atomic
+commits, report Night Light as supported when a CRTC supports CTM, and
+program the blackbody RGB scales as a diagonal S31.32 CRTC CTM (damaging
+the stage view so color-only updates carry a scanout frame).
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+diff -ruN mutter-50.6/src/backends/meta-color-device.c mutter-50.6-ctm/src/backends/meta-color-device.c
+--- mutter-50.6/src/backends/meta-color-device.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-color-device.c	2026-12-02 18:36:35.806744081 +1100
+@@ -83,6 +83,7 @@
+ 
+   PendingState pending_state;
+   gboolean is_ready;
++  gboolean has_white_point;
+ 
+   float reference_luminance_factor;
+ 
+@@ -1477,28 +1478,38 @@
+   MetaColorProfile *color_profile;
+   size_t lut_size;
+   unsigned int temperature;
++  gboolean is_identity;
++  gboolean applied = FALSE;
+ 
+   if (!meta_color_device_is_ready (color_device))
+     return 0;
+ 
++  /* Night Light needs the temperature, not a profile: both the uncalibrated
++   * gamma ramp and the CTM fallback work without one. */
+   color_profile = meta_color_device_get_assigned_profile (color_device);
+-  if (!color_profile)
+-    return 0;
+ 
+   if (color_device->is_calibrating)
+     temperature = meta_color_manager_get_default_temperature (color_manager);
+   else
+     temperature = meta_color_manager_get_temperature (color_manager);
+ 
++  is_identity = !color_profile &&
++    temperature == meta_color_manager_get_default_temperature (color_manager);
++  if (is_identity && !color_device->has_white_point)
++    return 0;
++
++  color_device->has_white_point = !is_identity;
++
+   meta_topic (META_DEBUG_COLOR,
+               "Updating white point of device '%s' (%s) "
+               "using color profile '%s' and temperature %uK",
+               meta_color_device_get_id (color_device),
+               meta_monitor_get_connector (monitor),
+-              meta_color_profile_get_id (color_profile),
++              color_profile ? meta_color_profile_get_id (color_profile)
++                            : "(none)",
+               temperature);
+ 
+-  if (meta_monitor_is_builtin (monitor))
++  if (color_profile && meta_monitor_is_builtin (monitor))
+     {
+       const char *brightness_profile;
+ 
+@@ -1524,9 +1535,31 @@
+                                                    lut_size);
+ 
+       meta_monitor_set_gamma_lut (monitor, lut);
++      applied = TRUE;
++    }
++  else if (meta_monitor_is_ctm_supported (monitor))
++    {
++      float red_scale, green_scale, blue_scale;
++      g_autoptr (MetaCtm) ctm = NULL;
++
++      meta_color_get_temperature_rgb_scales (temperature,
++                                             &red_scale,
++                                             &green_scale,
++                                             &blue_scale);
++
++      meta_topic (META_DEBUG_COLOR,
++                  "Falling back to CTM on '%s' (no GAMMA_LUT); scales "
++                  "(%.3f, %.3f, %.3f) for %uK",
++                  meta_color_device_get_id (color_device),
++                  red_scale, green_scale, blue_scale,
++                  temperature);
++
++      ctm = meta_ctm_new_from_rgb_scales (red_scale, green_scale, blue_scale);
++      meta_monitor_set_ctm (monitor, ctm);
++      applied = TRUE;
+     }
+ 
+-  return UPDATE_RESULT_CALIBRATION;
++  return applied ? UPDATE_RESULT_CALIBRATION : 0;
+ }
+ 
+ static void
+diff -ruN mutter-50.6/src/backends/meta-color-profile.c mutter-50.6-ctm/src/backends/meta-color-profile.c
+--- mutter-50.6/src/backends/meta-color-profile.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-color-profile.c	2026-12-02 18:36:35.653690185 +1100
+@@ -505,16 +505,32 @@
+ {
+   g_assert (lut_size > 0);
+ 
+-  if (color_profile->calibration->has_vcgt)
++  if (color_profile && color_profile->calibration->has_vcgt)
+     {
+       return generate_gamma_lut_from_vcgt (color_profile,
+                                            color_profile->calibration->vcgt,
+                                            temperature, lut_size);
+     }
+-  else
+-    {
+-      return generate_gamma_lut (color_profile, temperature, lut_size);
+-    }
++
++  /* Uncalibrated temperature ramp; @color_profile may be NULL. */
++  return generate_gamma_lut (color_profile, temperature, lut_size);
++}
++
++void
++meta_color_get_temperature_rgb_scales (unsigned int  temperature,
++                                       float        *out_red,
++                                       float        *out_green,
++                                       float        *out_blue)
++{
++  CdColorRGB blackbody_color;
++
++  g_return_if_fail (out_red && out_green && out_blue);
++
++  set_blackbody_color_for_temperature (&blackbody_color, temperature);
++
++  *out_red = (float) blackbody_color.R;
++  *out_green = (float) blackbody_color.G;
++  *out_blue = (float) blackbody_color.B;
+ }
+ 
+ const MetaColorCalibration *
+diff -ruN mutter-50.6/src/backends/meta-color-profile.h mutter-50.6-ctm/src/backends/meta-color-profile.h
+--- mutter-50.6/src/backends/meta-color-profile.h	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-color-profile.h	2026-12-02 18:36:35.637602944 +1100
+@@ -77,6 +77,14 @@
+                                                       unsigned int      temperature,
+                                                       size_t            lut_size);
+ 
++/* Blackbody RGB scale factors for a color temperature; this is the same math
++ * the uncalibrated gamma LUT is generated from. */
++META_EXPORT_TEST
++void meta_color_get_temperature_rgb_scales (unsigned int  temperature,
++                                            float        *out_red,
++                                            float        *out_green,
++                                            float        *out_blue);
++
+ META_EXPORT_TEST
+ const MetaColorCalibration * meta_color_profile_get_calibration (MetaColorProfile *color_profile);
+ 
+diff -ruN mutter-50.6/src/backends/meta-crtc.c mutter-50.6-ctm/src/backends/meta-crtc.c
+--- mutter-50.6/src/backends/meta-crtc.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-crtc.c	2026-12-02 18:36:35.726902719 +1100
+@@ -19,6 +19,8 @@
+ 
+ #include "backends/meta-crtc.h"
+ 
++#include <math.h>
++
+ #include "backends/meta-gpu.h"
+ #include "meta/meta-backend.h"
+ 
+@@ -180,6 +182,27 @@
+   return META_CRTC_GET_CLASS (crtc)->set_gamma_lut (crtc, lut);
+ }
+ 
++gboolean
++meta_crtc_is_ctm_supported (MetaCrtc *crtc)
++{
++  MetaCrtcClass *klass = META_CRTC_GET_CLASS (crtc);
++
++  if (klass->is_ctm_supported)
++    return klass->is_ctm_supported (crtc);
++
++  return FALSE;
++}
++
++void
++meta_crtc_set_ctm (MetaCrtc      *crtc,
++                   const MetaCtm *ctm)
++{
++  MetaCrtcClass *klass = META_CRTC_GET_CLASS (crtc);
++
++  if (klass->set_ctm)
++    klass->set_ctm (crtc, ctm);
++}
++
+ void
+ meta_gamma_lut_free (MetaGammaLut *lut)
+ {
+@@ -365,6 +388,32 @@
+ 
+   return ctm;
+ }
++
++static uint64_t
++scale_to_s31_32 (float scale)
++{
++  if (!isfinite (scale) || scale < 0.0f)
++    scale = 0.0f;
++  else if (scale > 1.0f)
++    scale = 1.0f;
++
++  return (uint64_t) (scale * (double) ((uint64_t) 1 << 32));
++}
++
++MetaCtm *
++meta_ctm_new_from_rgb_scales (float red,
++                              float green,
++                              float blue)
++{
++  MetaCtm *ctm = g_new0 (MetaCtm, 1);
++
++  /* Diagonal 3x3 matrix in S31.32 fixed-point, row-major */
++  ctm->matrix[0] = scale_to_s31_32 (red);
++  ctm->matrix[4] = scale_to_s31_32 (green);
++  ctm->matrix[8] = scale_to_s31_32 (blue);
++
++  return ctm;
++}
+ 
+ MetaCtm *
+ meta_ctm_copy (const MetaCtm *src_ctm)
+diff -ruN mutter-50.6/src/backends/meta-crtc.h mutter-50.6-ctm/src/backends/meta-crtc.h
+--- mutter-50.6/src/backends/meta-crtc.h	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-crtc.h	2026-12-02 18:36:35.687563831 +1100
+@@ -47,6 +47,11 @@
+   void (* set_gamma_lut) (MetaCrtc           *crtc,
+                           const MetaGammaLut *lut);
+ 
++  gboolean (* is_ctm_supported) (MetaCrtc *crtc);
++
++  void (* set_ctm) (MetaCrtc      *crtc,
++                    const MetaCtm *ctm);
++
+   gboolean (* assign_extra) (MetaCrtc            *crtc,
+                              MetaCrtcAssignment  *crtc_assignment,
+                              GPtrArray           *crtc_assignments,
+@@ -105,6 +110,11 @@
+ void meta_crtc_set_gamma_lut (MetaCrtc           *crtc,
+                               const MetaGammaLut *lut);
+ 
++gboolean meta_crtc_is_ctm_supported (MetaCrtc *crtc);
++
++void meta_crtc_set_ctm (MetaCrtc      *crtc,
++                        const MetaCtm *ctm);
++
+ META_EXPORT_TEST
+ void meta_gamma_lut_free (MetaGammaLut *lut);
+ 
+@@ -131,10 +141,19 @@
+ gboolean meta_gamma_lut_equal (const MetaGammaLut *gamma,
+                                const MetaGammaLut *other_gamma);
+ 
++META_EXPORT_TEST
+ void meta_ctm_free (MetaCtm *ctm);
+ 
+ MetaCtm * meta_ctm_new (void);
+ 
++/* Diagonal matrix from RGB scale factors. Scales are clamped to [0, 1], and
++ * non-finite scales are treated as 0. */
++META_EXPORT_TEST
++MetaCtm * meta_ctm_new_from_rgb_scales (float red,
++                                        float green,
++                                        float blue);
++
++META_EXPORT_TEST
+ MetaCtm * meta_ctm_copy (const MetaCtm *ctm);
+ 
+ gboolean meta_ctm_equal (const MetaCtm *ctm,
+@@ -148,3 +167,4 @@
+ gboolean meta_crtc_is_leased (MetaCrtc *crtc);
+ 
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaGammaLut, meta_gamma_lut_free)
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaCtm, meta_ctm_free)
+diff -ruN mutter-50.6/src/backends/meta-monitor-manager.c mutter-50.6-ctm/src/backends/meta-monitor-manager.c
+--- mutter-50.6/src/backends/meta-monitor-manager.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-monitor-manager.c	2026-12-02 18:36:35.768486350 +1100
+@@ -1246,7 +1246,8 @@
+         {
+           MetaCrtc *crtc = l_crtc->data;
+ 
+-          if (meta_crtc_get_gamma_lut_size (crtc) > 0)
++          if (meta_crtc_get_gamma_lut_size (crtc) > 0 ||
++              meta_crtc_is_ctm_supported (crtc))
+             {
+               night_light_supported = TRUE;
+               break;
+diff -ruN mutter-50.6/src/backends/meta-monitor-private.h mutter-50.6-ctm/src/backends/meta-monitor-private.h
+--- mutter-50.6/src/backends/meta-monitor-private.h	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-monitor-private.h	2026-12-02 18:36:35.749338898 +1100
+@@ -306,6 +306,13 @@
+ void meta_monitor_set_gamma_lut (MetaMonitor        *monitor,
+                                  const MetaGammaLut *lut);
+ 
++META_EXPORT_TEST
++gboolean meta_monitor_is_ctm_supported (MetaMonitor *monitor);
++
++META_EXPORT_TEST
++void meta_monitor_set_ctm (MetaMonitor   *monitor,
++                           const MetaCtm *ctm);
++
+ MetaColorMode meta_monitor_get_color_mode (MetaMonitor *monitor);
+ 
+ META_EXPORT_TEST
+diff -ruN mutter-50.6/src/backends/meta-monitor.c mutter-50.6-ctm/src/backends/meta-monitor.c
+--- mutter-50.6/src/backends/meta-monitor.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/meta-monitor.c	2026-12-02 18:36:35.758318214 +1100
+@@ -901,6 +901,54 @@
+                                   NULL);
+ }
+ 
++gboolean
++meta_monitor_is_ctm_supported (MetaMonitor *monitor)
++{
++  MetaOutput *output;
++  MetaCrtc *crtc;
++
++  output = meta_monitor_get_main_output (monitor);
++  crtc = meta_output_get_assigned_crtc (output);
++  if (!crtc)
++    return FALSE;
++
++  return meta_crtc_is_ctm_supported (crtc);
++}
++
++static gboolean
++set_ctm (MetaMonitor          *monitor,
++         MetaMonitorMode      *mode,
++         MetaMonitorCrtcMode  *monitor_crtc_mode,
++         gpointer              user_data,
++         GError              **error)
++{
++  const MetaCtm *ctm = user_data;
++  MetaCrtc *crtc;
++
++  crtc = meta_output_get_assigned_crtc (monitor_crtc_mode->output);
++
++  if (meta_crtc_is_ctm_supported (crtc))
++    meta_crtc_set_ctm (crtc, ctm);
++
++  return TRUE;
++}
++
++void
++meta_monitor_set_ctm (MetaMonitor   *monitor,
++                      const MetaCtm *ctm)
++{
++  MetaMonitorMode *current_mode;
++
++  current_mode = meta_monitor_get_current_mode (monitor);
++  g_return_if_fail (current_mode);
++
++  meta_monitor_mode_foreach_crtc (monitor,
++                                  current_mode,
++                                  set_ctm,
++                                  (gpointer) ctm,
++                                  NULL);
++}
++
+ void
+ meta_monitor_create_backlight (MetaMonitor *monitor)
+ {
+diff -ruN mutter-50.6/src/backends/native/meta-crtc-kms.c mutter-50.6-ctm/src/backends/native/meta-crtc-kms.c
+--- mutter-50.6/src/backends/native/meta-crtc-kms.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-crtc-kms.c	2026-12-02 18:36:35.867873169 +1100
+@@ -37,6 +37,7 @@
+ enum
+ {
+   GAMMA_LUT_CHANGED,
++  CTM_CHANGED,
+ 
+   N_SIGNALS
+ };
+@@ -82,6 +83,18 @@
+   return crtc_state->gamma.size;
+ }
+ 
++static gboolean
++meta_crtc_kms_is_ctm_supported (MetaCrtc *crtc)
++{
++  MetaKmsCrtc *kms_crtc;
++  const MetaKmsCrtcState *crtc_state;
++
++  kms_crtc = meta_crtc_kms_get_kms_crtc (META_CRTC_KMS (crtc));
++  crtc_state = meta_kms_crtc_get_current_state (kms_crtc);
++
++  return crtc_state->ctm.supported;
++}
++
+ const MetaGammaLut *
+ meta_crtc_kms_peek_gamma_lut (MetaCrtcKms *crtc_kms)
+ {
+@@ -210,6 +223,65 @@
+     clutter_stage_view_schedule_update (CLUTTER_STAGE_VIEW (renderer_view));
+ }
+ 
++const MetaCtm *
++meta_crtc_kms_peek_ctm (MetaCrtcKms *crtc_kms)
++{
++  MetaMonitorManagerNative *monitor_manager_native =
++    monitor_manager_from_crtc (META_CRTC (crtc_kms));
++
++  return meta_monitor_manager_native_get_cached_crtc_ctm (monitor_manager_native,
++                                                          crtc_kms);
++}
++
++static void
++meta_crtc_kms_set_ctm (MetaCrtc      *crtc,
++                       const MetaCtm *ctm)
++{
++  MetaCrtcKms *crtc_kms = META_CRTC_KMS (crtc);
++  MetaBackend *backend = meta_gpu_get_backend (meta_crtc_get_gpu (crtc));
++  MetaMonitorManagerNative *monitor_manager_native =
++    monitor_manager_from_crtc (crtc);
++  MetaRenderer *renderer = meta_backend_get_renderer (backend);
++  MetaRendererView *renderer_view;
++  MetaCtm *new_ctm = NULL;
++
++  if (ctm)
++    {
++      const double one = (double) ((uint64_t) 1 << 32);
++
++      meta_topic (META_DEBUG_COLOR,
++                  "Setting CRTC (%" G_GUINT64_FORMAT ") CTM diagonal to "
++                  "%.3f, %.3f, %.3f",
++                  meta_crtc_get_id (crtc),
++                  ctm->matrix[0] / one,
++                  ctm->matrix[4] / one,
++                  ctm->matrix[8] / one);
++
++      new_ctm = meta_ctm_copy (ctm);
++    }
++  else
++    {
++      meta_topic (META_DEBUG_COLOR,
++                  "Clearing CRTC (%" G_GUINT64_FORMAT ") CTM",
++                  meta_crtc_get_id (crtc));
++    }
++
++  meta_monitor_manager_native_update_cached_crtc_ctm (monitor_manager_native,
++                                                      crtc_kms,
++                                                      new_ctm);
++
++  g_signal_emit (crtc_kms, signals[CTM_CHANGED], 0);
++
++  renderer_view = meta_renderer_get_view_for_crtc (renderer, crtc);
++  if (renderer_view)
++    {
++      ClutterStageView *stage_view = CLUTTER_STAGE_VIEW (renderer_view);
++
++      clutter_stage_view_add_redraw_clip (stage_view, NULL);
++      clutter_stage_view_schedule_update (stage_view);
++    }
++}
++
+ static gboolean
+ meta_crtc_kms_is_leased (MetaCrtc *crtc)
+ {
+@@ -572,6 +644,8 @@
+   crtc_class->get_gamma_lut_size = meta_crtc_kms_get_gamma_lut_size;
+   crtc_class->get_gamma_lut = meta_crtc_kms_get_gamma_lut;
+   crtc_class->set_gamma_lut = meta_crtc_kms_set_gamma_lut;
++  crtc_class->is_ctm_supported = meta_crtc_kms_is_ctm_supported;
++  crtc_class->set_ctm = meta_crtc_kms_set_ctm;
+   crtc_class->assign_extra = meta_crtc_kms_assign_extra;
+   crtc_class->set_config = meta_crtc_kms_set_config;
+   crtc_class->unset_config = meta_crtc_kms_unset_config;
+@@ -586,6 +660,14 @@
+                   G_TYPE_FROM_CLASS (klass),
+                   G_SIGNAL_RUN_LAST,
+                   0,
++                  NULL, NULL, NULL,
++                  G_TYPE_NONE, 0);
++
++  signals[CTM_CHANGED] =
++    g_signal_new ("ctm-changed",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST,
++                  0,
+                   NULL, NULL, NULL,
+                   G_TYPE_NONE, 0);
+ 
+diff -ruN mutter-50.6/src/backends/native/meta-crtc-kms.h mutter-50.6-ctm/src/backends/native/meta-crtc-kms.h
+--- mutter-50.6/src/backends/native/meta-crtc-kms.h	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-crtc-kms.h	2026-12-02 18:36:35.807396402 +1100
+@@ -53,6 +53,8 @@
+ 
+ const MetaGammaLut * meta_crtc_kms_peek_gamma_lut (MetaCrtcKms *crtc_kms);
+ 
++const MetaCtm * meta_crtc_kms_peek_ctm (MetaCrtcKms *crtc_kms);
++
+ MetaCrtcKms * meta_crtc_kms_from_kms_crtc (MetaKmsCrtc *kms_crtc);
+ 
+ MetaCrtcKms * meta_crtc_kms_new (MetaGpuKms  *gpu_kms,
+diff -ruN mutter-50.6/src/backends/native/meta-kms-crtc.c mutter-50.6-ctm/src/backends/native/meta-kms-crtc.c
+--- mutter-50.6/src/backends/native/meta-kms-crtc.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-kms-crtc.c	2026-12-02 18:47:51.006692894 +1100
+@@ -300,6 +300,15 @@
+   if (!prop_ctm->prop_id)
+     return;
+ 
++  /* CTM is only applied via the atomic color-update path, so do not advertise
++   * support on simple backends, where programming it would be a no-op. */
++  if (!META_IS_KMS_IMPL_DEVICE_ATOMIC (impl_device))
++    return;
++
++  /* The property existing means CTM is supported, even when it is currently
++   * unset (blob id 0). */
++  crtc_state->ctm.supported = TRUE;
++
+   blob_id = prop_ctm->value;
+   if (blob_id == 0)
+     return;
+@@ -317,8 +326,6 @@
+ 
+   drm_ctm = blob->data;
+ 
+-  /* Allocate internal structure for CTM */
+-  crtc_state->ctm.supported = TRUE;
+   crtc_state->ctm.value = meta_ctm_new ();
+ 
+   /* Copy the 3x3 matrix from KMS blob */
+diff -ruN mutter-50.6/src/backends/native/meta-kms-impl-device-atomic.c mutter-50.6-ctm/src/backends/native/meta-kms-impl-device-atomic.c
+--- mutter-50.6/src/backends/native/meta-kms-impl-device-atomic.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-kms-impl-device-atomic.c	2026-12-02 18:47:51.013666092 +1100
+@@ -898,23 +898,34 @@
+   if (color_update->ctm.has_update)
+     {
+       MetaCtm *ctm = color_update->ctm.state;
+-      struct drm_color_ctm drm_color_ctm;
+       uint32_t ctm_blob_id = 0;
+-      int i;
+ 
+-      for (i = 0; i < 9; i++)
+-        drm_color_ctm.matrix[i] = ctm->matrix[i];
++      if (ctm)
++        {
++          struct drm_color_ctm drm_color_ctm;
++          int i;
+ 
+-      ctm_blob_id = store_new_blob (impl_device, blob_ids,
+-                                    &drm_color_ctm, sizeof drm_color_ctm,
+-                                    error);
+-      if (!ctm_blob_id)
+-        return FALSE;
++          for (i = 0; i < 9; i++)
++            drm_color_ctm.matrix[i] = ctm->matrix[i];
+ 
+-      meta_topic (META_DEBUG_KMS,
+-                  "[atomic] Setting CRTC (%u, %s) ctm",
+-                  meta_kms_crtc_get_id (crtc),
+-                  meta_kms_impl_device_get_path (impl_device));
++          ctm_blob_id = store_new_blob (impl_device, blob_ids,
++                                        &drm_color_ctm, sizeof drm_color_ctm,
++                                        error);
++          if (!ctm_blob_id)
++            return FALSE;
++
++          meta_topic (META_DEBUG_KMS,
++                      "[atomic] Setting CRTC (%u, %s) ctm",
++                      meta_kms_crtc_get_id (crtc),
++                      meta_kms_impl_device_get_path (impl_device));
++        }
++      else
++        {
++          meta_topic (META_DEBUG_KMS,
++                      "[atomic] Setting CRTC (%u, %s) ctm to bypass",
++                      meta_kms_crtc_get_id (crtc),
++                      meta_kms_impl_device_get_path (impl_device));
++        }
+ 
+       if (!add_crtc_property (impl_device, crtc, req,
+                               META_KMS_CRTC_PROP_CTM,
+diff -ruN mutter-50.6/src/backends/native/meta-monitor-manager-native.c mutter-50.6-ctm/src/backends/native/meta-monitor-manager-native.c
+--- mutter-50.6/src/backends/native/meta-monitor-manager-native.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-monitor-manager-native.c	2026-12-02 18:37:42.932992545 +1100
+@@ -77,6 +77,7 @@
+   gulong kms_resources_changed_handler_id;
+ 
+   GHashTable *crtc_gamma_cache;
++  GHashTable *crtc_ctm_cache;
+ 
+   gboolean needs_outputs;
+ 
+@@ -333,6 +334,42 @@
+                         gamma);
+ }
+ 
++MetaCtm *
++meta_monitor_manager_native_get_cached_crtc_ctm (MetaMonitorManagerNative *manager_native,
++                                                 MetaCrtcKms              *crtc_kms)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  uint64_t crtc_id;
++
++  crtc_id = meta_crtc_get_id (META_CRTC (crtc_kms));
++  return g_hash_table_lookup (priv->crtc_ctm_cache,
++                              GUINT_TO_POINTER (crtc_id));
++}
++
++void
++meta_monitor_manager_native_update_cached_crtc_ctm (MetaMonitorManagerNative *manager_native,
++                                                    MetaCrtcKms              *crtc_kms,
++                                                    MetaCtm                  *ctm)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  MetaCrtc *crtc = META_CRTC (crtc_kms);
++  uint64_t crtc_id = meta_crtc_get_id (crtc);
++
++  if (ctm)
++    {
++      g_hash_table_replace (priv->crtc_ctm_cache,
++                            GUINT_TO_POINTER (crtc_id),
++                            ctm);
++    }
++  else
++    {
++      g_hash_table_remove (priv->crtc_ctm_cache,
++                           GUINT_TO_POINTER (crtc_id));
++    }
++}
++
+ static void
+ handle_hotplug_event (MetaMonitorManager *manager)
+ {
+@@ -601,6 +638,7 @@
+ 
+   g_clear_handle_id (&priv->rebuild_virtual_idle_id, g_source_remove);
+   g_clear_pointer (&priv->crtc_gamma_cache, g_hash_table_unref);
++  g_clear_pointer (&priv->crtc_ctm_cache, g_hash_table_unref);
+ 
+   G_OBJECT_CLASS (meta_monitor_manager_native_parent_class)->dispose (object);
+ }
+@@ -653,6 +691,10 @@
+     g_hash_table_new_full (NULL, NULL,
+                            NULL,
+                            (GDestroyNotify) meta_gamma_lut_free);
++  priv->crtc_ctm_cache =
++    g_hash_table_new_full (NULL, NULL,
++                           NULL,
++                           (GDestroyNotify) meta_ctm_free);
+ 
+   g_signal_connect (manager, "monitors-changed",
+                     G_CALLBACK (on_monitors_changed), NULL);
+diff -ruN mutter-50.6/src/backends/native/meta-monitor-manager-native.h mutter-50.6-ctm/src/backends/native/meta-monitor-manager-native.h
+--- mutter-50.6/src/backends/native/meta-monitor-manager-native.h	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-monitor-manager-native.h	2026-12-02 18:36:35.868470838 +1100
+@@ -52,3 +52,10 @@
+ void meta_monitor_manager_native_update_cached_crtc_gamma (MetaMonitorManagerNative *manager_native,
+                                                            MetaCrtcKms              *crtc_kms,
+                                                            MetaGammaLut             *gamma);
++
++MetaCtm * meta_monitor_manager_native_get_cached_crtc_ctm (MetaMonitorManagerNative *manager_native,
++                                                           MetaCrtcKms              *crtc_kms);
++
++void meta_monitor_manager_native_update_cached_crtc_ctm (MetaMonitorManagerNative *manager_native,
++                                                         MetaCrtcKms              *crtc_kms,
++                                                         MetaCtm                  *ctm);
+diff -ruN mutter-50.6/src/backends/native/meta-onscreen-native.c mutter-50.6-ctm/src/backends/native/meta-onscreen-native.c
+--- mutter-50.6/src/backends/native/meta-onscreen-native.c	2026-10-13 21:34:46.000000000 +1100
++++ mutter-50.6-ctm/src/backends/native/meta-onscreen-native.c	2026-12-02 18:37:42.960616304 +1100
+@@ -160,9 +160,10 @@
+   union {
+     struct {
+       KmsProperty gamma_lut;
++      KmsProperty ctm;
+       KmsProperty privacy_screen;
+     } property;
+-    KmsProperty properties[2];
++    KmsProperty properties[3];
+   };
+ };
+ 
+@@ -2375,6 +2376,21 @@
+         target_frame_counter;
+     }
+ 
++  if (onscreen_native->property.ctm.invalidated)
++    {
++      const MetaCtm *ctm;
++      MetaKmsUpdate *kms_update;
++
++      kms_update = meta_frame_native_ensure_kms_update (frame_native,
++                                                        kms_device);
++
++      ctm = meta_crtc_kms_peek_ctm (crtc_kms);
++      meta_kms_update_set_crtc_ctm (kms_update, kms_crtc, ctm);
++      onscreen_native->property.ctm.invalidated = FALSE;
++      onscreen_native->property.ctm.target_frame_counter =
++        target_frame_counter;
++    }
++
+   if (onscreen_native->property.privacy_screen.invalidated)
+     {
+       MetaKmsConnector *kms_connector =
+@@ -3453,6 +3469,8 @@
+ 
+   if (meta_crtc_get_gamma_lut_size (onscreen_native->crtc) > 0)
+     onscreen_native->property.gamma_lut.invalidated = TRUE;
++  if (meta_crtc_is_ctm_supported (onscreen_native->crtc))
++    onscreen_native->property.ctm.invalidated = TRUE;
+   if (output_info->supports_privacy_screen)
+     onscreen_native->property.privacy_screen.invalidated = TRUE;
+ }
+@@ -3468,6 +3486,16 @@
+ }
+ 
+ static void
++on_ctm_changed (MetaCrtc           *crtc,
++                MetaOnscreenNative *onscreen_native)
++{
++  ClutterStageView *stage_view = CLUTTER_STAGE_VIEW (onscreen_native->view);
++
++  onscreen_native->property.ctm.invalidated = TRUE;
++  clutter_stage_view_schedule_update (stage_view);
++}
++
++static void
+ on_privacy_screen_enabled_changed (MetaOutput         *output,
+                                    GParamSpec         *pspec,
+                                    MetaOnscreenNative *onscreen_native)
+@@ -3516,6 +3544,15 @@
+                           onscreen_native);
+     }
+ 
++  if (meta_crtc_is_ctm_supported (crtc))
++    {
++      onscreen_native->property.ctm.invalidated = TRUE;
++      onscreen_native->property.ctm.signal_handler_id =
++        g_signal_connect (crtc, "ctm-changed",
++                          G_CALLBACK (on_ctm_changed),
++                          onscreen_native);
++    }
++
+   if (output_info->supports_privacy_screen)
+     {
+       onscreen_native->property.privacy_screen.invalidated = TRUE;
+@@ -3533,6 +3570,8 @@
+ {
+   g_clear_signal_handler (&onscreen_native->property.gamma_lut.signal_handler_id,
+                           onscreen_native->crtc);
++  g_clear_signal_handler (&onscreen_native->property.ctm.signal_handler_id,
++                          onscreen_native->crtc);
+   g_clear_signal_handler (&onscreen_native->property.privacy_screen.signal_handler_id,
+                           onscreen_native->output);
+ }

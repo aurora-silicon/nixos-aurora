@@ -1,0 +1,122 @@
+.TH AURORA-SPEAKER-STACK 8 "2026-12-03" "Aurora Silicon" "System Administration"
+.SH NAME
+aurora-speaker-stack \- select the Apple Silicon speaker protection stack
+.SH SYNOPSIS
+.B aurora-speaker-stack status
+[\fB\-\-json\fR]
+.br
+.B aurora-speaker-stack select sgv2
+[\fB\-\-no\-switch\fR]
+.br
+.B aurora-speaker-stack select speakersafetyd
+[\fB\-\-no\-install\fR] [\fB\-\-no\-switch\fR]
+.SH DESCRIPTION
+.B speakerguardd v2
+(\fBsgv2\fR) is the default speaker protection and voicing stack on all Aurora
+Silicon installations. New installs and upgraded existing installs migrate to
+.B sgv2
+automatically, removing the legacy Asahi speaker DSP graphs and retiring
+\fBspeakerguardd\fR 0.1 and legacy Aurora \fBspeakersafetyd\fR builds from the
+default package set.
+.PP
+Users who explicitly prefer to run \fBspeakersafetyd\fR instead of \fBsgv2\fR
+can opt out with a single command:
+.PP
+.RS
+.nf
+sudo aurora-speaker-stack select speakersafetyd
+.fi
+.RE
+.PP
+This verifies kernel support and installs \fBspeakersafetyd\fR first (or writes
+the declarative \fBaurora.speakers.stack\fR drop-in on NixOS), then masks the
+\fBspeakerguardd-v2\fR and \fBaurora-speaker-upgrade\fR systemd units, switches
+the kernel interlock, records the choice in
+.IR /etc/aurora/speaker-stack.conf ,
+installs a root \fBExecStartPre\fR drop-in
+(\fI/etc/systemd/system/speakersafetyd.service.d/50-aurora-speaker-stack.conf\fR)
+that arms the per-bind \fBSpeaker Protection Interface\fR control on every boot,
+and starts \fBspeakersafetyd.service\fR. If package installation, interlock
+hand-over, or service startup fails, the previous \fBsgv2\fR configuration is
+preserved or restored and the command exits non-zero.
+.PP
+\fBspeakersafetyd\fR protects the amplifiers only; the speaker voicing and the
+raw speaker volume lock come from the Asahi speaker DSP graph in WirePlumber,
+which \fBaurora-audio\fR itself no longer installs. The opt-out also installs
+\fBaurora-audio-legacy-speakers\fR (the Asahi speaker graphs, FIRs and volume
+lock), whose WirePlumber fragment
+.I /usr/share/aurora-audio/legacy-speakers/90-aurora-legacy-speakers.conf
+is linked into
+.I /etc/wireplumber/wireplumber.conf.d/
+only while \fBspeakersafetyd\fR is selected; \fBselect sgv2\fR and the upgrade
+migration of a default install remove the link. On NixOS the module adds the
+package to WirePlumber's configuration while \fBaurora.speakers.stack\fR is
+\fBspeakersafetyd\fR, and the check runs after \fBnixos-rebuild switch\fR
+(restoring the previous configuration if it fails). Before switching, the command
+checks that this Mac's complete speaker DSP chain is installed: a WirePlumber
+rule creating a speaker graph for the speaker PCM, the graph and every FIR it
+loads, the rule giving the speaker PCM the node name the graph targets, and the
+loaded \fIasahi-lock-volume.lua\fR script. If any part is missing it lists
+what is missing, changes nothing and exits non-zero, so \fBsgv2\fR stays in
+charge. \fBinterlock\-apply\fR repeats the check on every boot.
+.PP
+Future package upgrades read
+.I /etc/aurora/speaker-stack.conf
+and preserve an explicit \fBspeakersafetyd\fR opt-out instead of migrating the
+machine back to \fBsgv2\fR.
+.PP
+To return to the default \fBspeakerguardd v2\fR stack at any time:
+.PP
+.RS
+.nf
+sudo aurora-speaker-stack select sgv2
+.fi
+.RE
+.SH COMMANDS
+.TP
+.B status [\-\-json]
+Display the configured stack (default or explicit override), unit states, the
+detected ALSA speaker interlock state, and what (if anything) is missing from
+the speaker DSP chain that \fBspeakersafetyd\fR needs. Does not require root
+privileges.
+.TP
+.B select sgv2 [\-\-no\-switch]
+Select \fBspeakerguardd v2\fR, remove the \fBspeakersafetyd\fR opt-in drop-in,
+mask \fBspeakersafetyd.service\fR, unmask and enable the \fBspeakerguardd-v2\fR
+and \fBaurora-speaker-upgrade\fR units, and run \fBaurora-speaker-upgrade\fR
+unless \fB\-\-no\-switch\fR is passed.
+.TP
+.B select speakersafetyd [\-\-no\-install] [\-\-no\-switch]
+Verify kernel support, install \fBspeakersafetyd\fR (unless
+\fB\-\-no\-install\fR), verify this Mac's speaker DSP chain (refusing
+without changes if it is incomplete), mask \fBspeakerguardd-v2\fR and
+\fBaurora-speaker-upgrade\fR, hand over the kernel interlock, record an
+explicit opt-out in \fI/etc/aurora/speaker-stack.conf\fR, install the root
+\fBExecStartPre\fR interlock drop-in, and start \fBspeakersafetyd.service\fR.
+.TP
+.B interlock\-apply
+Internal \fBExecStartPre\fR helper for \fBspeakersafetyd.service\fR. Fails
+closed unless \fI/etc/aurora/speaker-stack.conf\fR explicitly selects
+\fBspeakersafetyd\fR and this Mac's speaker DSP chain is complete; then writes \fBSpeaker Volume Unlock\fR to
+\fBSpeaker Protection Interface\fR as root.
+.SH FILES
+.TP
+.I /etc/aurora/speaker-stack.conf
+Persistent user selection (\fBstack=sgv2\fR or \fBstack=speakersafetyd\fR).
+Absent by default, which means \fBsgv2\fR. On NixOS this file is managed
+declaratively by \fBaurora.speakers.stack\fR.
+.TP
+.I /etc/systemd/system/speakersafetyd.service.d/50-aurora-speaker-stack.conf
+Systemd drop-in installed on explicit \fBspeakersafetyd\fR opt-out (Fedora and
+Arch Linux ARM) so the per-bind kernel interlock is armed before
+\fBspeakersafetyd\fR starts on each boot.
+.TP
+.I /etc/nixos/aurora-speaker-stack.nix
+Generated NixOS module override written on NixOS systems.
+.TP
+.I /etc/wireplumber/wireplumber.conf.d/90-aurora-legacy-speakers.conf
+Link to the \fBaurora-audio-legacy-speakers\fR fragment, present only while
+\fBspeakersafetyd\fR is selected (Fedora and Arch Linux ARM).
+.SH SEE ALSO
+.BR aurora-speaker-upgrade (8),
+.BR systemctl (1)

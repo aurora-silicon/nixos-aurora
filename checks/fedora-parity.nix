@@ -25,6 +25,11 @@ let
           && lib.elem "sysinit.target" config.systemd.services.aurora-power-defaults.wantedBy
           && config.systemd.services.aurora-power-defaults.unitConfig.ConditionFirmware
             == "device-tree-compatible(apple,arm-platform)";
+        "aurora-power-modes runs beside aurora-power-budget with its commented /etc/aurora/power-modes.conf, as on Fedora and ALARM" =
+          !config.aurora.powerBudget.enable
+          || (config.systemd.services.aurora-power-modes.enable
+            && config.systemd.services.aurora-power-modes.wantedBy == [ "multi-user.target" ]
+            && config.environment.etc ? "aurora/power-modes.conf");
         "the Mission Control key opens the GNOME overview, as on Fedora and ALARM" =
           config.aurora.desktop != "gnome"
           || lib.hasInfix "[org.gnome.shell.keybindings]\ntoggle-overview=['XF86LaunchA']"
@@ -41,6 +46,12 @@ let
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
         "the Type-C port controllers find their USB4 router in the initrd" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules) [ "tps6598x" "thunderbolt_apple" ];
+        "bolt authorizes USB4 and Thunderbolt PCIe tunnels on every profile, with Plasma's Thunderbolt settings on KDE, as on Fedora and ALARM" =
+          config.services.hardware.bolt.enable
+          && lib.elem config.services.hardware.bolt.package config.services.udev.packages
+          && lib.elem config.services.hardware.bolt.package config.systemd.packages
+          && (config.aurora.desktop != "kde"
+            || lib.elem value.pkgs.kdePackages.plasma-thunderbolt config.environment.systemPackages);
         "the display chain and its PMP come up before the root is unlocked" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "apple-pmp" "mux-apple-display-crossbar" "appledrm" ];
@@ -88,6 +99,11 @@ let
         "the Bluetooth pairings made in macOS reach BlueZ, as with aurora-btsync on Fedora and ALARM" = config.aurora.btsync.enable
           && lib.elem value.pkgs.aurora-btsync config.systemd.packages
           && lib.elem value.pkgs.aurora-btsync config.services.udev.packages;
+        "HDMI-CEC TV power, input switch, and volume control run on built-in HDMI ports" = config.aurora.cec.enable
+          && lib.elem value.pkgs.aurora-cec config.environment.systemPackages
+          && lib.elem value.pkgs.aurora-cec config.services.udev.packages
+          && config.systemd.services.aurora-cec-sleep.enable
+          && config.systemd.services.aurora-cec-sleep.wantedBy == [ "sleep.target" ];
         "aurora-nvram (and its asahi-nvram name) is on the PATH, as on Fedora and ALARM" =
           lib.elem value.pkgs.aurora-nvram config.environment.systemPackages;
         "aurora-sep status is on the PATH, as on Fedora and ALARM" =
@@ -101,10 +117,10 @@ let
           && !(lib.elem value.pkgs.omdrop-awdl config.systemd.packages);
         "aurora-diag stays off unless asked for, as on Fedora and ALARM" = !config.aurora.diag.enable
           && !(lib.elem value.pkgs.aurora-diag config.environment.systemPackages);
-        "Flatpak uses the Aurora repository" = config.services.flatpak.enable
+        "Flatpak and FEX use the native Mesa revision" = config.services.flatpak.enable
           && config.aurora.flatpak.enable
-          && config.aurora.flatpak.package.commit == pkgs.aurora-flatpak-gl.commit
-          && config.aurora.flatpak.package.commit == pkgs.aurora-fex-mesa.commit;
+          && config.aurora.flatpak.package.commit == config.hardware.graphics.package.auroraCommit
+          && config.aurora.fexMesa.package.commit == config.hardware.graphics.package.auroraCommit;
         "the image installs and pins GL before desktop login" =
           lib.elem "multi-user.target" config.systemd.services.aurora-flatpak-gl.wantedBy
           && lib.elem "display-manager.service" config.systemd.services.aurora-flatpak-gl.before;

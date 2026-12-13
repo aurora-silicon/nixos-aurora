@@ -1,4 +1,4 @@
-{ lib, m1n1, rustPlatform, llvmPackages, buildPackages, src, pin, auraMonitorFree }:
+{ lib, m1n1, rustPlatform, llvmPackages, buildPackages, src, pin, stage1Src, stage1Pin, auraMonitorFree }:
 (m1n1.override { customLogo = null; }).overrideAttrs (old:
 let customLogo = lib.elem "LOGO=custom" old.makeFlags;
 in {
@@ -27,25 +27,35 @@ in {
     llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm buildPackages.python3
   ];
   makeFlags = [ "RELEASE=1" "CHAINLOADING=1" "BUILTIN_LOGO=${if customLogo then "custom" else "aurora"}" "USE_CLANG=1" ];
+  # Build ESP Stage 2 from `src`; Stage 1 images and tools stay pinned to `stage1Src`.
+  buildFlags = [ "ESP_STAGE2=1" ];
   # Archive builds need the release label only while the source pin names it.
   env = (old.env or { }) // lib.optionalAttrs (pin ? release_tag) {
     AURA_VERSION_TAG = pin.release_tag;
   };
   postBuild = ''
+    stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"
+    tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP"
+    ${lib.optionalString customLogo ''
+      cp data/custom_48.bin data/custom_128.bin data/custom_256.bin "$stage1/data/"
+    ''}
     mkdir -p stage1
-    cp build/aura.bin stage1/aura-raw.bin
-    cp build/aura.macho stage1/aura.macho
-    cp build/aura-boot.macho stage1/aura-boot.macho
-    make clean
-    # The secure-flavour Stage 1 that aurora-secboot stage1 build fills with the
-    # owner's key. Its built-in key, used only while the key block is unfilled, is
-    # a fresh one whose private half is never written down, so an unfilled image
-    # verifies nothing. The key stays out of $out.
-    python3 -c 'import os, sys; sys.path.insert(0, "tools"); import secboot_sign; sys.stdout.buffer.write(secboot_sign.pubkey(os.urandom(32)))' > "$TMPDIR/nobody.pub"
-    make $makeFlags SECBOOT=audit SECBOOT_FLAVOUR=secure SECBOOT_PUBKEY="$TMPDIR/nobody.pub"
-    cp build/aura.bin stage1/aura-secure-raw.bin
-    make clean
-    make $makeFlags ESP_STAGE2=1
+    (
+      cd "$stage1"
+      unset AURA_VERSION_TAG
+      make -j"''${NIX_BUILD_CORES:-1}" $makeFlags
+      cp build/aura.bin "$OLDPWD/stage1/aura-raw.bin"
+      cp build/aura.macho "$OLDPWD/stage1/aura.macho"
+      cp build/aura-boot.macho "$OLDPWD/stage1/aura-boot.macho"
+      make clean
+      # The secure-flavour Stage 1 that aurora-secboot stage1 build fills with the
+      # owner's key. Its built-in key, used only while the key block is unfilled, is
+      # a fresh one whose private half is never written down, so an unfilled image
+      # verifies nothing. The key stays out of $out.
+      python3 -c 'import os, sys; sys.path.insert(0, "tools"); import secboot_sign; sys.stdout.buffer.write(secboot_sign.pubkey(os.urandom(32)))' > "$TMPDIR/nobody.pub"
+      make -j"''${NIX_BUILD_CORES:-1}" $makeFlags SECBOOT=audit SECBOOT_FLAVOUR=secure SECBOOT_PUBKEY="$TMPDIR/nobody.pub"
+      cp build/aura.bin "$OLDPWD/stage1/aura-secure-raw.bin"
+    )
   '';
   installPhase = ''
     mkdir -p $out/lib/m1n1 $out/share/aura/stage1
@@ -53,9 +63,10 @@ in {
     cp stage1/* $out/share/aura/stage1/
     # aura's own Stage 1 and signing tools, for aurora-secboot stage1 build and
     # its stage2 hook (AURORA_SECBOOT_AURA_DIR=$out/share/aura).
+    stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"
     install -Dm644 -t $out/share/aura/tools \
-      tools/fill_stage1_config.py tools/secboot_sign.py tools/macho_boot_object.py \
-      tools/recovery/enroll-stage1.sh
+      "$stage1/tools/fill_stage1_config.py" "$stage1/tools/secboot_sign.py" \
+      "$stage1/tools/macho_boot_object.py" "$stage1/tools/recovery/enroll-stage1.sh"
     # Monitor-free Aura makes Stage 2 stop updating boot.bin on Mach-O Macs.
     found=false
     if [ -f src/ctxr_exec.c ] || [ ! -f src/monitor.c ]; then found=true; fi

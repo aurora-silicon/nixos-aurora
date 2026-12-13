@@ -59,5 +59,8 @@ in {
       wantedBy = [ "multi-user.target" ];
       inherit environment;
     };
+    systemd.user.services.aurora-display-light = {
+      wantedBy = [ "graphical-session.target" ];
+    };
   };
 }

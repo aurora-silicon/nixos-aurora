@@ -10,7 +10,6 @@ Report that as FP_FINGER_STATUS_PRESENT instead of no status. Name the
 lockout status (8) in the failure message instead of a bare driver status.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  libfprint/drivers/aurora/aurora.c | 18 +++++++++++++++++-
  1 file changed, 17 insertions(+), 1 deletion(-)

@@ -40,12 +40,14 @@ x86_64() {
 # filesystem: the x86-64 dynamic loader (where Fedora or Arch keep it) and, in
 # the same directory, the layer's x86-64 Vulkan driver. Without a lower layer
 # the overlay holds only Mesa, and a layer laid out for another distribution's
-# directories puts its i686 driver there.
+# directories puts its i686 driver there. Mesa names the driver
+# libvulkan_aurora.so (libvulkan_asahi.so before its rename); either is usable.
 usable() {
 	mountpoint -q "$provider" && [ -e "$provider/.aurora-mesa-commit" ] || return 1
 	for lib in usr/lib64 usr/lib; do
 		[ -e "$provider/$lib/ld-linux-x86-64.so.2" ] || continue
-		x86_64 "$provider/$lib/libvulkan_asahi.so"
+		x86_64 "$provider/$lib/libvulkan_aurora.so" ||
+			x86_64 "$provider/$lib/libvulkan_asahi.so"
 		return
 	done
 	return 1
@@ -70,8 +72,12 @@ chmod 755 "$dir"
 # The same file system on both paths: the bind already shows this mount.
 if ! mountpoint -q "$rootfs" || [ "$(stat -c %d "$rootfs")" != "$(stat -c %d "$provider")" ]; then
 	release
-	mount --bind -o ro "$provider" "$rootfs" || fail "can't bind-mount $provider at $rootfs"
+	mount --bind -o ro,nosuid,nodev "$provider" "$rootfs" || fail "can't bind-mount $provider at $rootfs"
 fi
+# Read-only, nosuid and nodev, as the provider is. Set them on the bind in
+# place too: a bind kept from an earlier start may have been made without them.
+mount -o remount,bind,ro,nosuid,nodev "$rootfs" ||
+	fail "can't make $rootfs read-only, nosuid and nodev"
 # FEX refuses to start on an empty or partly written config: write it in full
 # beside the old one, check it, then rename it into place. A full /run leaves
 # no config at all.

@@ -5,7 +5,7 @@ in {
   # Their string contexts also retain every graphics payload in the closure.
   environment.etc."aurora/parity.json".text = builtins.toJSON {
     schema = 1;
-    mesaCommit = pins.mesa-aurora.commit;
+    mesaCommit = pkgs.mesa.auroraCommit;
     kernelCommit = config.boot.kernelPackages.kernel.auroraSourceCommit or null;
     audioCommit = pins.aurora-audio.commit;
     ucmCommit = pins.alsa-ucm-conf-aurora.commit;

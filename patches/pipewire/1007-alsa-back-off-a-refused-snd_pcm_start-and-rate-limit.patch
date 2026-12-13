@@ -17,7 +17,6 @@ suppressed: -EPERM, a policy refusal, at info level, anything else as
 before at error level.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
-Assisted-by: LLM
 ---
  spa/plugins/alsa/alsa-pcm.c | 31 +++++++++++++++++++++++++++----
  spa/plugins/alsa/alsa-pcm.h |  2 ++

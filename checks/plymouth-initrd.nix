@@ -23,7 +23,11 @@ in pkgs.runCommand "aurora-plymouth-initrd" {
     echo 'initrd lacks the executable Aurora Plymouth geometry helper' >&2
     exit 1
   }
-  for file in aurora.plymouth aurora.script aurora-logo-128.png aurora-logo-256.png; do
+  for file in aurora.plymouth aurora.script \
+    aurora-logo-128.png aurora-logo-256.png \
+    aurora-entry-1x.png aurora-entry-2x.png \
+    aurora-lock-1x.png aurora-lock-2x.png \
+    aurora-bullet-1x.png aurora-bullet-2x.png; do
     test -s "$theme/share/plymouth/themes/aurora/$file" || {
       echo "initrd lacks the Aurora Plymouth theme file $file" >&2
       exit 1

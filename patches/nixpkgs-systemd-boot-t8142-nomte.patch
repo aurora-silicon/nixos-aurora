@@ -1,0 +1,40 @@
+nixpkgs systemd-boot-builder.py: append arm64.nomte on Apple T8142
+
+MTE stays off on the M5 (T8142) until it is qualified there. Appending
+arm64.nomte inside boot_file() before BootFile.from_entry() hashes the
+entry contents into its filename keeps boot-counting entries valid across
+rebuilds and leaves foreign and user extra entries untouched. Carried by
+modules/nixpkgs-systemd-boot.nix.
+
+--- a/nixos/modules/system/boot/loader/systemd-boot/systemd-boot-builder.py
++++ b/nixos/modules/system/boot/loader/systemd-boot/systemd-boot-builder.py
+@@ -382,6 +382,17 @@
+     )
+ 
+ 
++def is_apple_t8142() -> bool:
++    compat_path = Path(
++        os.getenv("AURORA_DEVICE_TREE_COMPATIBLE", "/proc/device-tree/compatible")
++    )
++    try:
++        compat = compat_path.read_bytes()
++    except OSError:
++        return False
++    return b"apple,t8142" in compat.split(b"\0")
++
++
+ def boot_file(
+     profile: str | None,
+     generation: int,
+@@ -401,7 +412,10 @@
+     if bootspec.devicetree is not None:
+         devicetree = BootFile.from_source(bootspec.devicetree)
+ 
+-    kernel_params = " ".join([f"init={bootspec.init}"] + bootspec.kernelParams)
++    params = [f"init={bootspec.init}"] + bootspec.kernelParams
++    if is_apple_t8142() and "arm64.nomte" not in " ".join(params).split():
++        params = [*params, "arm64.nomte"]
++    kernel_params = " ".join(params)
+     build_time = int(system_dir(profile, generation, specialisation).stat().st_ctime)
+     build_date = datetime.datetime.fromtimestamp(build_time).strftime("%F")
+ 

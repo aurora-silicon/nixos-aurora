@@ -5,7 +5,6 @@ print for an enrolment. Disable automatic duplicate and clear-storage steps
 for this device; require explicit deletion of an already enrolled finger.
 Keep the host record whenever device deletion fails, with regression tests.
 
-Assisted-by: LLM
 ---
 diff --git a/src/device.c b/src/device.c
 index 4de4a10..757c30a 100644
