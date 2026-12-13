@@ -13,6 +13,9 @@
   lld,
   llvm,
   util-linux,
+  libpulseaudio,
+  alsa-lib,
+  udev,
 }:
 let
   pin = builtins.fromJSON (builtins.readFile ./sources.json);
@@ -28,6 +31,7 @@ stdenv.mkDerivation {
   inherit (pin) version;
   src = source "wine";
   nativeBuildInputs = [ autoconf bison flex perl python3 pkg-config patchelf clang-unwrapped lld llvm util-linux ];
+  buildInputs = [ libpulseaudio alsa-lib udev ];
   configurePhase = ''
     runHook preConfigure
     export XDG_CACHE_HOME="$TMPDIR/cache"
@@ -56,25 +60,28 @@ stdenv.mkDerivation {
     (cd "$TMPDIR/ge" && bash -e prepare-wine.sh)
     cd "$wineSource"
     patch -Np1 < ${./wine-sve-guard.patch}
+    patch -Np1 < ${./wine-pulse-cap-8ch.patch}
     perl tools/make_requests
     perl tools/make_specfiles
     (cd dlls/winevulkan && python3 make_vulkan -x ${vkXml} -X ${videoXml})
     autoreconf -if
     mkdir build
     cd build
-    ../configure --enable-archs=aarch64 --disable-tests --without-x --without-freetype --without-fontconfig
+    ../configure --enable-archs=aarch64 --disable-tests --without-x --without-freetype --without-fontconfig \
+      --with-pulse --with-udev --with-alsa
     runHook postConfigure
   '';
   buildPhase = ''
     runHook preBuild
-    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so
+    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so
     runHook postBuild
   '';
   installPhase = ''
     mkdir -p "$out/lib"
     cp dlls/ntdll/ntdll.so "$out/lib/ntdll.so"
+    cp dlls/winepulse.drv/winepulse.so "$out/lib/winepulse.so"
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
-    patchelf --remove-rpath "$out/lib/ntdll.so"
+    patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so"
   '';
   dontStrip = true;
 }

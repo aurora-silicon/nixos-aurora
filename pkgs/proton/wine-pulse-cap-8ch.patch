@@ -1,0 +1,72 @@
+Subject: [PATCH] winepulse: limit Windows endpoint layouts to eight channels
+
+License: LGPL-2.1-or-later, matching dlls/winepulse.drv/pulse.c.
+
+Some WASAPI clients misinterpret height layouts such as 7.1.4. Advertise
+the largest standard speaker subset for wide maps before combining sink
+masks. Keep the native probe format for timing and let PulseAudio remix.
+Offer the mix format for wider requests and reject direct initialization
+instead of reinterpreting the caller's frame size.
+
+--- a/dlls/winepulse.drv/pulse.c
++++ b/dlls/winepulse.drv/pulse.c
+@@ -1354,6 +1354,24 @@
+         }
+     }
+ 
++    /* Use the same bed for the mix format and each sink's contribution
++     * to PhysicalSpeakers. Prefer the largest complete standard layout. */
++    if (map->channels > 8)
++    {
++        static const UINT layouts[] =
++        {
++            KSAUDIO_SPEAKER_7POINT1_SURROUND, KSAUDIO_SPEAKER_7POINT1,
++            KSAUDIO_SPEAKER_5POINT1_SURROUND, KSAUDIO_SPEAKER_5POINT1,
++            KSAUDIO_SPEAKER_QUAD, KSAUDIO_SPEAKER_SURROUND,
++        };
++        unsigned int j;
++
++        for (j = 0; j < ARRAY_SIZE(layouts); ++j)
++            if ((mask & layouts[j]) == layouts[j])
++                return layouts[j];
++        return KSAUDIO_SPEAKER_STEREO;
++    }
++
+     return mask;
+ }
+ 
+@@ -2345,6 +2363,13 @@
+     UINT pa_mask = pulse_channel_map_to_channel_mask(pa_map);
+ 
+     TRACE("got mask for PA: 0x%x\n", pa_mask);
++
++    if (pa_map->channels > 8)
++    {
++        fmt->Format.nChannels = __builtin_popcount(pa_mask);
++        fmt->dwChannelMask = pa_mask;
++        return;
++    }
+ 
+     if (pa_map->channels == 1)
+     {
+@@ -4436,6 +4461,11 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    if (params->fmt->nChannels > 8) {
++        params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
++        return STATUS_SUCCESS;
++    }
++
+     pulse_lock();
+ 
+     name = wstr_to_str(params->name);
+@@ -5856,2 +5886,8 @@ static NTSTATUS pulse_is_format_supported(void *args)
+     struct is_format_supported_params *params = args;
++
++    /* Ask mmdevapi to offer the mix format as the closest match. */
++    if (params->share == AUDCLNT_SHAREMODE_SHARED && params->fmt_in->nChannels > 8) {
++        params->result = S_FALSE;
++        return STATUS_SUCCESS;
++    }
+ 
