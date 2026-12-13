@@ -39,6 +39,72 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertIn(b"trackpad firmware missing", result.stderr)
             self.assertEqual(calls.read_text().splitlines(), ["dockchannel-hid"])
 
+    def test_neo_admits_25g83_26b123_and_stable_bt_firmware_names(self):
+        script = ROOT / "firmware/aurora-peripheral-firmware.sh"
+        common = (
+            "apple/tpmtfw-j700.bin",
+            "apple/j700-aop-als-cal.bin",
+            "mediatek/mt7932/IZUBA_WIFI_MT7932_patch_mcu_1_2_hdr.bin",
+            "mediatek/mt7932/IZUBA_W7932_2.bin",
+            "mediatek/mt7932/ppr.bin",
+            "mediatek/mt7932/oca2.bin",
+            "mediatek/mt7932/wcal.bin",
+            "mediatek/mt7932/config-original.bin",
+            "mediatek/j700-mt7932-btcal.bin",
+            "mediatek/j700-mt7932-bdaddr.bin",
+            "mediatek/mt7932/policy/world-XZ.bin",
+        )
+        bt_sets = (
+            (
+                "mediatek/MT7932B0_OS_TypeB_0.1.44.0_241001003711.bin",
+                "mediatek/MT7932B1_OS_TypeB_0.1.133.0_260128190103.bin",
+                "mediatek/MT7932_PTB_IzubaA_0.1.0.0_20251021141303.ptx",
+            ),
+            (
+                "mediatek/MT7932B0_OS_TypeB_0.1.44.0_241001003711.bin",
+                "mediatek/MT7932B1_OS_TypeB_2.0.177.0_260706180356.bin",
+                "mediatek/MT7932_PTB_IzubaA_0.1.0.0_20251021141303.ptx",
+            ),
+            (
+                "mediatek/mt7932/bt-b0.bin",
+                "mediatek/mt7932/bt-b1.bin",
+                "mediatek/mt7932/bt-ptb.ptx",
+            ),
+        )
+        for bt_files in bt_sets:
+            with self.subTest(bt=bt_files[1]), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                compatible = root / "compatible"
+                compatible.write_bytes(b"apple,j700\0apple,t8140\0")
+                firmware = root / "firmware"
+                for rel in (*common, *bt_files):
+                    p = firmware / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(b"fixture")
+                calls = root / "module-calls"
+                modprobe = root / "modprobe"
+                modprobe.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$AURORA_TEST_CALLS"\n')
+                modprobe.chmod(0o755)
+                env = dict(
+                    os.environ,
+                    AURORA_DT_COMPATIBLE=str(compatible),
+                    AURORA_FIRMWARE_ROOT=str(firmware),
+                    AURORA_MODPROBE=str(modprobe),
+                    AURORA_TEST_CALLS=str(calls),
+                    AURORA_ADMIT_BLUETOOTH="1",
+                )
+                result = subprocess.run(["sh", str(script)], check=True, env=env, capture_output=True)
+                self.assertEqual(
+                    calls.read_text().splitlines(),
+                    ["aop", "dockchannel-hid", "mt7932-fullmac", "mt7932_bt_pcie"],
+                    result.stderr,
+                )
+                (firmware / bt_files[1]).unlink()
+                calls.unlink()
+                result = subprocess.run(["sh", str(script)], check=True, env=env, capture_output=True)
+                self.assertEqual(calls.read_text().splitlines(), ["aop", "dockchannel-hid"])
+                self.assertIn(b"required firmware is missing: mediatek/mt7932/bt-b1.bin", result.stderr)
+
     def test_every_mac_gets_its_built_in_keyboard(self):
         # dockchannel-hid drives the keyboard and trackpad of every M2-and-later
         # MacBook, not only the Neo; a Mac without the device loads it unused.
