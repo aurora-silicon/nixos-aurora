@@ -1,7 +1,7 @@
 # Aurora Proton for ARM64
 
-This package is GE-Proton11-9's native AArch64 release with one rebuilt Wine
-`ntdll.so`. It is not a separately released upstream Proton distribution.
+This package replaces Wine's `ntdll.so` and both FEX Wine pairs in
+GE-Proton11-9's native AArch64 release.
 The internal Steam compatibility-tool name is `Aurora-Proton11-9`.
 
 `sources.json` pins the release archive, GE source, exact Wine commit, matching
@@ -10,14 +10,20 @@ Wine-Staging snapshot, configure restoration patch and Vulkan XML inputs.
 `wine-sve-guard.patch`. The patch checks the SVE signal-record extent before
 writing FEX predicates, including SME-only/header-only records. Packaging
 compares the complete exported-symbol sets of the original and replacement
-library before replacing it. The remaining release files keep their original
-loaders, RPATHs and bundled runtime layout for Steam's container.
+library before replacing it.
+
+`fex-wine.nix` reuses the host FEX source and submodules from the root
+`sources.json`. The Proton manifest adds LLVM-MinGW, fmt and xxHash.
+The build compiles the ARM64EC and WOW64 DLLs and their Unix libraries
+from source. Packaging checks DLL exports and resolves imports against
+GE's providers. It also checks Unix exports, dependencies, symbol versions
+and runtime paths before replacing any files.
 
 The recipes were adapted, with the owner's authorization, from
 `mchalunderscore`'s `flake` repository, `pkgs/ge-proton-arm64/{default.nix,ntdll.nix}`.
 The signal fix retains its author attribution and LGPL-2.1-or-later license.
-GE's included component licenses remain in the packaged release; the packaging
-code follows this repository's MIT license.
+The package retains GE's licenses alongside `aurora-wine-LGPL-2.1`,
+`aurora-wine-sve-guard.patch` and `aurora-fex-LICENSE`.
 
 Steam prepares a writable copy under
 `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<package-revision>` before
