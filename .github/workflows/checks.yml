@@ -21,7 +21,11 @@ concurrency:
 
 jobs:
   evaluate:
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
     timeout-minutes: 60
     outputs:
@@ -113,7 +117,11 @@ jobs:
       - name: Exercise installed Steam and Proton launchers in a NixOS VM
         run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
   documentation:
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -123,7 +131,10 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
         with:
-          extra_nix_config: experimental-features = nix-command flakes
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Build option browser
         run: nix build --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
       - name: Upload option browser preview
@@ -147,7 +158,10 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b
         with:
-          extra_nix_config: experimental-features = nix-command flakes
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
   hardware:
     needs: evaluate
@@ -170,7 +184,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
-        if: runner.environment == 'github-hosted'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -181,10 +194,10 @@ jobs:
             extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
-        if: runner.environment == 'github-hosted' && matrix.package == 'flatpak-gl'
+        if: matrix.package == 'flatpak-gl'
         run: nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
       - name: Prepare build capacity for Firefox
-        if: runner.environment == 'github-hosted' && matrix.package == 'firefox'
+        if: matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           # gkrust's rustc needs >10 GB next to the C++ jobs; keep the kernel OOM killer as the only
@@ -195,20 +208,17 @@ jobs:
           free -g
           df -h /nix "$GITHUB_WORKSPACE" || df -h
       - name: Fetch pinned sources with verification and rate-limit backoff
-        if: runner.environment == 'github-hosted'
         env:
           PACKAGE: ${{ matrix.package }}
-        run: python3 scripts/prefetch-sources.py "$PACKAGE"
+        run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
       - name: Build the pinned Aurora hardware package
-        if: runner.environment == 'github-hosted'
-        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
+        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || runner.environment == 'self-hosted' && 8 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
       - name: Exercise graphics generation switch and rollback
-        if: runner.environment == 'github-hosted' && matrix.package == 'graphics'
+        if: matrix.package == 'graphics'
         run: |
           git fetch origin main
           nix shell --inputs-from . nixpkgs#clinfo nixpkgs#vulkan-tools -c bash scripts/test-graphics-generation "$(git rev-parse origin/main)"
       - name: Record output identity and closure
-        if: runner.environment == 'github-hosted'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           nix path-info --json --recursive "${outputs[@]}" > closure.json
@@ -216,22 +226,17 @@ jobs:
       # Build jobs never see the cache key: the export is unsigned, and the
       # publisher signs only metadata it has verified (publish-cache.yml).
       - name: Export an unsigned candidate cache
-        if: runner.environment == 'github-hosted' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           bash scripts/export-cache "$PWD/cache" "${outputs[@]}"
           nix store verify --store "file://$PWD/cache" --all --no-trust
-      - name: Build and export pinned Aurora hardware package on the 32-vCPU pool
-        if: runner.environment == 'self-hosted'
-        env:
-          PACKAGE: ${{ matrix.package }}
-          EXPORT_CACHE: ${{ github.event_name != 'pull_request' && '1' || '0' }}
-        run: bash .github/ci/build-nix-on-gcp.sh "$PACKAGE"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
         with:
           name: nix-${{ matrix.package }}-closure
+          compression-level: 0
           path: |
             build.json
             closure.json
@@ -264,20 +269,16 @@ jobs:
     needs: evaluate
     if: needs.evaluate.outputs.pool != '[]'
     runs-on: >-
-      ${{ vars.AURORA_NIXOS_GCP_ARM64 == 'on' &&
-      github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      fromJSON('{"group":"aurora-gcp-arm64","labels":["aurora-gcp-arm64"]}') || 'ubuntu-24.04-arm' }}
-    # Firefox keeps the hosted allowance when a pull request builds it.
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    # Firefox needs the hosted swap setup on every event.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
     permissions: *package-permissions
     strategy:
       fail-fast: false
-      # Pool slots on main; the same two standard runners as hardware elsewhere.
-      max-parallel: >-
-        ${{ vars.AURORA_NIXOS_GCP_ARM64 == 'on' &&
-        github.repository == 'aurora-silicon/nixos-aurora' && github.ref == 'refs/heads/main' &&
-        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 4 || 2 }}
+      max-parallel: 4
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.pool) }}
     steps: *package-steps
