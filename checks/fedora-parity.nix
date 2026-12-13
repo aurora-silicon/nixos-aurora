@@ -34,6 +34,13 @@ let
           config.aurora.desktop != "gnome"
           || lib.hasInfix "[org.gnome.shell.keybindings]\ntoggle-overview=['XF86LaunchA']"
             config.services.desktopManager.gnome.extraGSettingsOverrides;
+        "GNOME installs include the Extensions app, as on Fedora, ALARM and Debian" =
+          config.aurora.desktop != "gnome"
+          || (if value.pkgs ? gnome-extensions-app
+            then lib.elem value.pkgs.gnome-extensions-app config.environment.systemPackages
+            else lib.elem value.pkgs.gnome-shell config.environment.systemPackages
+              && lib.versionOlder value.pkgs.gnome-shell.version "51"
+              && !(lib.elem "-Dextensions_app=false" (value.pkgs.gnome-shell.mesonFlags or [ ])));
         "/dev/accel is group accel, mode 0660, with the session user's ACL, without aurora.ane, as on Fedora and ALARM" =
           config.users.groups ? accel
           && lib.any (package: (package.name or "") == "aurora-accel-rules"
