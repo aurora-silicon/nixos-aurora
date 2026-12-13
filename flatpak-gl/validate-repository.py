@@ -78,6 +78,21 @@ def validate_payload(root, commit):
             header = stream.read(20)
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack('<H', header[18:20])[0] != 183:
             raise ValueError(f'{name}: not an AArch64 ELF library')
+    # Only Mesa's own libraries may precede /app/lib. Check the aliases
+    # after OSTree export too, so a stale prebuilt repo cannot pass.
+    lib = root / 'lib'
+    priority = lib / 'mesa'
+    gallium = {p.name for p in lib.glob('libgallium*.so*')}
+    expected = {'libEGL_mesa.so.0', 'libGLX_mesa.so.0', 'libgbm.so.1'} | gallium
+    if not gallium or not priority.is_dir() or priority.is_symlink() or {
+        p.name for p in priority.iterdir()
+    } != expected:
+        raise ValueError('missing or unexpected Mesa priority libraries')
+    for name in expected:
+        alias = priority / name
+        if (not alias.is_symlink() or alias.readlink() != Path('..') / name
+                or not alias.is_file() or not alias.resolve().is_relative_to(root)):
+            raise ValueError(f'invalid Mesa priority link: {name}')
     for name, expected_library in (
             ('vulkan/icd.d/' + vulkan_manifest, vulkan_library),
             ('vulkan/icd.d/lvp_icd.aarch64.json', 'libvulkan_lvp.so'),

@@ -98,6 +98,14 @@
       pkgs.aurora-lavapipe
       pkgs.libvaV4l2RequestAvd
     ];
+    # Enable non-Intel/AMD/NVIDIA VA-API drivers (v4l2_request / Apple AVD) in
+    # GStreamer's gst-plugin-va without replacing an explicit user choice.
+    environment.extraInit = ''
+      export GST_VA_ALL_DRIVERS="''${GST_VA_ALL_DRIVERS:-1}"
+    '';
+    environment.etc."environment.d/60-aurora-vaapi.conf".text = ''
+      GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}
+    '';
     services.desktopManager.plasma6.enable = config.aurora.desktop == "kde";
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
@@ -136,6 +144,10 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ];
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+      # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
+      # splits it into a standalone package. Pull it in automatically once
+      # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
+      ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
   };
 }
