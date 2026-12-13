@@ -16,6 +16,10 @@ export const SHELL_PRIVACY_MARGIN_LOGICAL = 6.5;
 // buttons carry outside their inset highlight.
 const PILL_GLOW_GAP = 1;
 const PILL_TRANSPARENT_BORDER = 3;
+// Breathing space around a standalone kernel privacy dot (logical pixels).
+const INDICATOR_DOT_GAP = 4;
+const INDICATOR_STATES = new Set(['off', 'camera', 'mic', 'both']);
+const INDICATOR_STYLES = new Set(['none', 'dot', 'outline', 'bar']);
 
 // Pure aspect-ratio fallback width (width / notchRows) used only on older
 // kernels that expose apple,notch-height in DT without cutout_geometry or
@@ -355,16 +359,153 @@ export function computePanelHeight(minPanelHeight, naturalPanelHeight = 0) {
 }
 
 /**
+ * Parse /sys/class/drm/cardN-eDP-M/capture_indicator (and its CAPTURE_INDICATOR
+ * KOBJ_CHANGE uevent property):
+ *   state x y w h style
+ * Returns null when off, malformed, or zero-sized.
+ */
+export function parseCaptureIndicator(text) {
+    if (typeof text !== 'string')
+        return null;
+    const items = text.trim().split(/\s+/);
+    if (items.length !== 6)
+        return null;
+    const [state, xStr, yStr, wStr, hStr, style] = items;
+    if (!INDICATOR_STATES.has(state) || !INDICATOR_STYLES.has(style))
+        return null;
+    if (![xStr, yStr, wStr, hStr].every(s => /^\d+$/.test(s)))
+        return null;
+    const [x, y, width, height] = [xStr, yStr, wStr, hStr].map(Number);
+    if (state === 'off' || style === 'none' || width <= 0 || height <= 0)
+        return null;
+    return {state, x, y, width, height, style};
+}
+
+/**
+ * Read the current kernel capture indicator state for @connector from DRM sysfs.
+ */
+export function readCaptureIndicator(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {
+    if (!connector)
+        return null;
+    const drm = Gio.File.new_for_path(drmPath);
+    let enumerator;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        const suffix = `-${connector}`;
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            if (!name.startsWith('card') || !name.endsWith(suffix))
+                continue;
+            const file = drm.get_child(name).get_child('capture_indicator');
+            if (!file.query_exists(null))
+                continue;
+            const [, bytes] = file.load_contents(null);
+            return parseCaptureIndicator(DECODER.decode(bytes));
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+    } finally {
+        enumerator?.close(null);
+    }
+    return null;
+}
+
+/**
+ * Combine an optional projected cutout with an optional live kernel capture
+ * indicator rect into a single logical-pixel keepout for SplitClockBox.
+ *
+ * - On cutout panels (notch or PROLED pill), keeps the cutout keepout and
+ *   expands whichever side a live indicator (e.g. style=dot right of the
+ *   cutout) extends into so the split clock never overlaps the dot.
+ * - On notchless/basic panels (or cropped mode), leaves the clock centred
+ *   while off or while a thin top-edge bar sits clear above the text, and
+ *   opens a gap around a live dot so the dot sits cleanly between date and time.
+ */
+export function computeIndicatorKeepout(cutoutProj, indicator, {
+    scale = 0,
+    panelWidth = 0,
+} = {}) {
+    const effScale = cutoutProj?.scale ?? scale;
+    let indLeft = null;
+    let indRight = null;
+    let indTop = 0;
+    let indHeight = 0;
+
+    if (indicator && Number.isFinite(effScale) && effScale > 0 && indicator.style !== 'bar') {
+        indLeft = indicator.x * effScale;
+        indRight = (indicator.x + indicator.width) * effScale;
+        indTop = indicator.y * effScale;
+        indHeight = indicator.height * effScale;
+    }
+
+    if (cutoutProj) {
+        let left = cutoutProj.left;
+        let right = cutoutProj.right;
+        let leftGap = cutoutProj.actorGap;
+        let rightGap = cutoutProj.actorGap;
+
+        if (indLeft !== null && indRight !== null) {
+            const dotActorGap = Math.max(0, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
+            const curLeftEdge = left - leftGap;
+            const indLeftEdge = indLeft - dotActorGap;
+            if (indLeftEdge < curLeftEdge) {
+                left = indLeft;
+                leftGap = dotActorGap;
+            }
+            const curRightEdge = right + rightGap;
+            const indRightEdge = indRight + dotActorGap;
+            if (indRightEdge > curRightEdge) {
+                right = indRight;
+                rightGap = dotActorGap;
+            }
+        }
+
+        return {
+            ...cutoutProj,
+            left,
+            right,
+            leftGap,
+            rightGap,
+        };
+    }
+
+    if (indLeft === null || indRight === null || panelWidth <= 0)
+        return null;
+
+    const dotActorGap = Math.max(0, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
+    return {
+        left: indLeft,
+        right: indRight,
+        center: (indLeft + indRight) / 2,
+        width: indRight - indLeft,
+        top: indTop,
+        height: indHeight,
+        notchHeight: 0,
+        minPanelHeight: 0,
+        attached: false,
+        scale: effScale,
+        scaleY: effScale,
+        indicatorClearance: INDICATOR_DOT_GAP,
+        visibleClearance: INDICATOR_DOT_GAP,
+        actorGap: dotActorGap,
+        leftGap: dotActorGap,
+        rightGap: dotActorGap,
+    };
+}
+
+/**
  * Compute local allocations for SplitClockBox inside Main.panel._centerBox.
  *
  * Panel.vfunc_allocate places _centerBox at:
  *   x1 = Math.ceil(Math.max(0, (panelWidth - centerWidth + workAreaOffset) / 2))
  *
  * By picking totalWidth = 2 * halfWidth symmetrically around panelCenter,
- * dateBox's right edge lands exactly at cutoutLeft - actorGap and timeBox's
- * left edge lands exactly at cutoutRight + actorGap even when dateWidth and
+ * dateBox's right edge lands exactly at cutoutLeft - leftGap and timeBox's
+ * left edge lands exactly at cutoutRight + rightGap even when dateWidth and
  * timeWidth differ, when a side dock shifts workAreaOffset, or when a cutout
- * is off-centre.
+ * or live indicator is off-centre.
  */
 export function computeSplitLayout({
     panelWidth,
@@ -372,6 +513,8 @@ export function computeSplitLayout({
     cutoutLeft,
     cutoutRight,
     actorGap,
+    leftGap = actorGap,
+    rightGap = actorGap,
     dateWidth,
     timeWidth,
 }) {
@@ -381,11 +524,11 @@ export function computeSplitLayout({
     const panelCenter = (panelWidth + workAreaOffset) / 2;
     const cutoutCenter = (cutoutLeft + cutoutRight) / 2;
 
-    const dateRight = Math.max(0, Math.floor(cutoutLeft - actorGap));
+    const dateRight = Math.max(0, Math.floor(cutoutLeft - leftGap));
     const clampedDateWidth = Math.min(Math.max(0, Math.ceil(dateWidth)), dateRight);
     const dateLeft = dateRight - clampedDateWidth;
 
-    const timeLeft = Math.min(panelWidth, Math.ceil(cutoutRight + actorGap));
+    const timeLeft = Math.min(panelWidth, Math.ceil(cutoutRight + rightGap));
     const clampedTimeWidth = Math.min(Math.max(0, Math.ceil(timeWidth)), panelWidth - timeLeft);
     const timeRight = timeLeft + clampedTimeWidth;
 
