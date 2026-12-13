@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-# Built on the 32-vCPU pool on main, and on standard ARM runners for pull requests.
+# Keep the build matrix and the historical receipt allowlist in sync.
 from cache_inputs import GCP_PACKAGES as POOL_PACKAGES  # noqa: E402
 
 
