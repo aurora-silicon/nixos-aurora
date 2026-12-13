@@ -57,6 +57,19 @@ def main() -> int:
     if enabled is None or disabled is None:
         return 0
 
+    if UUID not in disabled:
+        res_dis = subprocess.run(
+            ['gsettings', 'get', SCHEMA, 'disable-user-extensions'],
+            capture_output=True, text=True, check=False,
+        )
+        if res_dis.returncode == 0 and res_dis.stdout.strip() == 'true':
+            res_set = subprocess.run(
+                ['gsettings', 'set', SCHEMA, 'disable-user-extensions', 'false'],
+                capture_output=True, text=True, check=False,
+            )
+            if res_set.returncode != 0:
+                return 0
+
     if UUID not in disabled and UUID not in enabled:
         updated = [*enabled, UUID]
         res = subprocess.run(
