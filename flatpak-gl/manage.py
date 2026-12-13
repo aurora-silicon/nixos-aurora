@@ -37,12 +37,14 @@ def environment(icd, *, masked=True):
     return {
         'VK_DRIVER_FILES': vk,
         '__EGL_VENDOR_LIBRARY_FILENAMES': f'{GL}/glvnd/egl_vendor.d/50_mesa.json',
-        'LIBGL_DRIVERS_PATH': f'{GL}/lib/dri',
+        'LIBGL_DRIVERS_PATH': f'{GL}/aurora/lib/dri:{GL}/lib/dri',
+        # Flatpak puts /app/lib ahead of runtime extensions in ld.so.cache.
+        'LD_LIBRARY_PATH': f'{GL}/aurora/lib/mesa:/app/lib',
     }
 
 
 # Overrides written by any Aurora/Asahi naming variant are ours to remove.
-OWNED = {
+OWNED = {f'LIBGL_DRIVERS_PATH={GL}/lib/dri'} | {
     f'{key}={value}'
     for env in (
         environment(LEGACY_ICD),
@@ -107,6 +109,9 @@ def installed_icds():
     return states
 
 
+OVERRIDES = Path('/var/lib/flatpak/overrides/global')
+
+
 def enable(repo, commit):
     # Validate every pinned runtime before making any host changes.
     icd = repository.validate(repo, commit)
@@ -139,7 +144,13 @@ def enable(repo, commit):
             env = environment(AURORA_ICD, masked=False)
         else:
             raise first_error
-    flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
+    if OVERRIDES.exists():
+        for line in OVERRIDES.read_text().splitlines():
+            key, sep, _ = line.partition('=')
+            if sep and line not in OWNED:
+                env.pop(key, None)
+    if env:
+        flatpak('override', *(f'--env={key}={value}' for key, value in env.items()))
     if first_error is not None:
         raise first_error
 
@@ -169,7 +180,7 @@ def remove_owned_overrides(path):
 
 
 def disable(repo):
-    remove_owned_overrides('/var/lib/flatpak/overrides/global')
+    remove_owned_overrides(OVERRIDES)
     # A remote replaced by an administrator no longer owns our deployments.
     if remotes().get(REMOTE) != Path(repo).as_uri():
         return

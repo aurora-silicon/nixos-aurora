@@ -98,6 +98,14 @@
       pkgs.aurora-lavapipe
       pkgs.libvaV4l2RequestAvd
     ];
+    # Enable non-Intel/AMD/NVIDIA VA-API drivers (v4l2_request / Apple AVD) in
+    # GStreamer's gst-plugin-va without replacing an explicit user choice.
+    environment.extraInit = ''
+      export GST_VA_ALL_DRIVERS="''${GST_VA_ALL_DRIVERS:-1}"
+    '';
+    environment.etc."environment.d/60-aurora-vaapi.conf".text = ''
+      GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}
+    '';
     services.desktopManager.plasma6.enable = config.aurora.desktop == "kde";
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
