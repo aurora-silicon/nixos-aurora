@@ -13,8 +13,11 @@ which exposes these names to libva:
 The relative alias matches Aurora's render-node driver name (`aurora`), so
 normal discovery selects the driver. The module sets no global
 `LIBVA_DRIVER_NAME`, browser preference, permission rule, or sandbox exception.
-It supersedes the older opt-in package supplied by the Apple-silicon module
-without enabling that module's global driver override.
+It sets `GST_VA_ALL_DRIVERS=1` (preserving any explicit user value) via
+`environment.extraInit` and `/etc/environment.d/60-aurora-vaapi.conf` so
+GStreamer's `gst-plugin-va` accepts the `v4l2_request` driver alongside
+Intel/AMD/NVIDIA drivers. It supersedes the older opt-in package supplied by
+the Apple-silicon module without enabling that module's global driver override.
 
 Validate with `env -u LIBVA_DRIVER_NAME vainfo --display drm`. For licensed
 H.264, HEVC, VP9 and AV1 clips, compare `ffmpeg -hwaccel vaapi` frame MD5 output
