@@ -262,6 +262,19 @@ class NativeCacheInputsTests(unittest.TestCase):
             'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64'],
         }
         self.assertEqual(module.gcp_build_invocations(meta, 'kernel', jobs=[job]), {uri: 73})
+
+        def verify(**kwargs):
+            return module.gcp_build_invocations(meta, 'kernel', **kwargs)
+
+        managed = job | {
+            'runner_group_name': 'Default', 'runner_group_id': 1, 'runner_name': 'nsc-runner-example',
+            'labels': ['namespace-profile-linux-arm64-8x16'],
+        }
+        self.assertTrue(verify(jobs=[managed]))
+        for delta in ({'labels': ['self-hosted']}, {'runner_group_id': 2}, {'runner_group_name': 'other'},
+                      {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
+            self.assertFalse(verify(jobs=[managed | delta]))
+
         self.assertEqual(
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
@@ -540,26 +553,22 @@ class NativeCacheInputsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Conflicting cache identity'):
             self.collect_rebuilt_copies(packages, ['one', 'two'])
 
-    def test_checks_workflow_and_gcp_build_script_wiring(self):
+    def test_native_pool_uses_the_same_verified_nix_steps(self):
         workflow = (module.ROOT / '.github/workflows/checks.yml').read_text()
-        self.assertIn("vars.AURORA_NIXOS_GCP_ARM64 == 'on'", workflow)
+        self.assertNotIn('aurora-gcp-arm64', workflow)
         hardware, pool = workflow.split('  hardware:\n')[1].split('  pool:\n')
-        self.assertNotIn('aurora-gcp-arm64', hardware)
-        self.assertIn('max-parallel: 2', hardware)
-        self.assertIn('aurora-gcp-arm64', pool)
-        self.assertIn('&& 4 || 2 }}', pool)
+        self.assertIn('namespace-profile-linux-arm64-8x16', pool)
+        self.assertIn("matrix.package != 'firefox'", pool)
+        self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
-        self.assertIn('bash .github/ci/build-nix-on-gcp.sh', hardware)
-        script = module.ROOT / '.github/ci/build-nix-on-gcp.sh'
-        selector = script.read_text().split('case "$package" in', 1)[1].split(') ;;', 1)[0]
-        # The planner, the build helper and the cache verifier admit one list.
-        self.assertEqual(set(selector.strip().split('|')), module.GCP_PACKAGES)
+        self.assertNotIn('if: runner.environment', hardware)
+        self.assertIn('scripts/prefetch-sources.py --jobs 4', hardware)
+        self.assertIn('nix store verify --recursive', hardware)
         import importlib.util
         spec = importlib.util.spec_from_file_location('ci_plan_wiring', module.ROOT / 'scripts/ci-plan.py')
         planner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planner)
         self.assertEqual(planner.POOL_PACKAGES, module.GCP_PACKAGES)
-        subprocess.run(['bash', '-n', str(script)], check=True)
 
 
 if __name__ == '__main__':
