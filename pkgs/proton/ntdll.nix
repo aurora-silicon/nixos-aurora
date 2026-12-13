@@ -82,6 +82,14 @@ stdenv.mkDerivation {
     cp dlls/winepulse.drv/winepulse.so "$out/lib/winepulse.so"
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
     patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so"
+    # Nix glibc links -pthread to a compatibility DSO. GE and our glibc
+    # resolve the pthread symbols in libc. Keep GE's exact dependency set.
+    LC_ALL=C readelf --version-info --wide "$out/lib/winepulse.so" > winepulse.versions
+    if grep -Fq 'File: libpthread.so.0' winepulse.versions; then
+      echo "WinePulse requires versioned symbols from libpthread.so.0" >&2
+      exit 1
+    fi
+    patchelf --remove-needed libpthread.so.0 "$out/lib/winepulse.so"
   '';
   dontStrip = true;
 }
