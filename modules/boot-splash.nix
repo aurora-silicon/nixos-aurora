@@ -27,10 +27,11 @@ let
       [ -r "$dev/modalias" ] || continue
       read -r alias < "$dev/modalias" || continue
       case "$alias" in
-        *Capple,display-subsystem*|*Capple,dcp*) ;;
+        *Capple,*display-subsystem*|*Capple,*dcp*) ;;
         # appledrm waits for every DCP; an external one binds only after its
-        # Type-C PHY, whose retimer or PD controller sits on an I2C bus.
-        *Capple,*atcphy*|*Capple,*-i2cC*|*Capple,i2c) ;;
+        # Type-C/DP PHY, display crossbar, I2C/SPMI PD controller, and for
+        # Thunderbolt/USB4 dock displays the ACIO/NHI controllers.
+        *Capple,*atcphy*|*Capple,*-dp-phy*|*Capple,*-combo-phy*|*Capple,*-dptx-phy*|*Capple,*-display-crossbar*|*Capple,*-i2cC*|*Capple,i2c|*Capple,*spmi*|*Capple,*-usb4-acio*|*Capple,*-usb4-nhi*) ;;
         *) continue ;;
       esac
       devices+=("$(${readlink} -f "$dev")")
@@ -44,6 +45,7 @@ let
     # more to start and the root file system does not need them. Plymouth
     # adds appledrm's card from its udev add event.
     ${udevadm} trigger --action=add "''${devices[@]}"
+    ${udevadm} trigger --action=add --subsystem-match=spmi --subsystem-match=i2c --subsystem-match=typec --subsystem-match=thunderbolt
     ${udevadm} trigger --action=add --subsystem-match=drm
   '';
   # Before the pivot: wait, briefly, for appledrm's DRM card and for udev to
