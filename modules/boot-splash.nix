@@ -27,11 +27,11 @@ let
       [ -r "$dev/modalias" ] || continue
       read -r alias < "$dev/modalias" || continue
       case "$alias" in
-        *Capple,*display-subsystem*|*Capple,*dcp*) ;;
+        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*) ;;
         # appledrm waits for every DCP; an external one binds only after its
         # Type-C/DP PHY, display crossbar, I2C/SPMI PD controller, and for
         # Thunderbolt/USB4 dock displays the ACIO/NHI controllers.
-        *Capple,*atcphy*|*Capple,*-dp-phy*|*Capple,*-combo-phy*|*Capple,*-dptx-phy*|*Capple,*-display-crossbar*|*Capple,*-i2cC*|*Capple,i2c|*Capple,*spmi*|*Capple,*-usb4-acio*|*Capple,*-usb4-nhi*) ;;
+        *Capple,*atcphy*|*Capple,*-dp-phy|*Capple,*-dp-phyC*|*Capple,*-combo-phy|*Capple,*-combo-phyC*|*Capple,*-dptx-phy|*Capple,*-dptx-phyC*|*Capple,*-display-crossbar|*Capple,*-display-crossbarC*|*Capple,*-i2cC*|*Capple,i2c|*Capple,*spmi|*Capple,*spmiC*|*Capple,*-usb4-acio|*Capple,*-usb4-acioC*|*Capple,*-usb4-nhi|*Capple,*-usb4-nhiC*) ;;
         *) continue ;;
       esac
       devices+=("$(${readlink} -f "$dev")")
