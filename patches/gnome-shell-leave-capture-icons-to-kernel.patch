@@ -1,0 +1,898 @@
+From fd50b907e29c0f2011cca8cd5aca62fdaa74535d Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Thu, 10 Dec 2026 14:01:34 +1100
+Subject: [PATCH] status: Leave capture icons to the kernel's indicator on the
+ panel
+
+On Apple silicon Macs the kernel draws its own camera and microphone
+indicator on the built-in panel and refuses capture when it cannot be
+shown. A capture device then reads "kernel" in its
+capture_privacy_indicator sysfs file (Linux
+Documentation/ABI/testing/sysfs-capture-privacy-indicator).
+
+Teach ShellCameraMonitor to resolve every camera and audio source to its
+device: aurora.camera-denoise.source-path, api.v4l2.path, or
+aurora.camera-denoise.source resolved through the PipeWire v4l2_device
+registry for cameras; alsa.card/alsa.device or api.alsa.path (including
+hw:N,M, hw:CARD=ID,DEV=M, and hw:ID,M) for audio. Stream/Input/Video
+consumer streams (such as camera-denoise's input leg or application
+capture streams), PipeWire filters/loopbacks, and internal capture
+without the file (speaker sense) inherit ownership from the source
+nodes they read, while anything unresolvable fails safe to uncovered.
+
+Evaluate ownership synchronously with no artificial delay and expose
+is_camera_owned() and is_microphone_owned(active_source_name) so the
+camera and microphone top bar indicators decide before first paint
+without flickering when Gvc notifies ahead of PipeWire.
+
+Hide the top bar camera or microphone icon only when every active
+capture of that class is kernel-owned and the top bar sits on the lit,
+open, un-mirrored built-in panel as the primary display. On an external
+primary display, when mirrored, with the lid closed or the internal
+panel off, and on kernels without the file, the stock icons stay in
+addition to the kernel indicator. The input slider stays in Quick
+Settings.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ js/js-resources.gresource.xml |   1 +
+ js/misc/capturePrivacy.js     |  60 ++++
+ js/ui/status/camera.js        |  24 +-
+ js/ui/status/volume.js        |  26 +-
+ src/shell-camera-monitor.c    | 515 +++++++++++++++++++++++++++++++++-
+ src/shell-camera-monitor.h    |   3 +
+ 6 files changed, 618 insertions(+), 11 deletions(-)
+ create mode 100644 js/misc/capturePrivacy.js
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index e5e6167..4fa905e 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -17,6 +17,7 @@
+     <file>misc/animationUtils.js</file>
+     <file>misc/breakManager.js</file>
+     <file>misc/brightnessManager.js</file>
++    <file>misc/capturePrivacy.js</file>
+     <file>misc/config.js</file>
+     <file>misc/dateUtils.js</file>
+     <file>misc/dbusErrors.js</file>
+diff --git a/js/misc/capturePrivacy.js b/js/misc/capturePrivacy.js
+new file mode 100644
+index 0000000..782cd38
+--- /dev/null
++++ b/js/misc/capturePrivacy.js
+@@ -0,0 +1,60 @@
++import Shell from 'gi://Shell';
++
++import * as Main from '../ui/main.js';
++
++let _monitor = null;
++
++/**
++ * The kernel draws a capture indicator on the built-in panel for devices
++ * whose capture_privacy_indicator reads "kernel" (see Linux
++ * Documentation/ABI/testing/sysfs-capture-privacy-indicator). The panel's
++ * own camera or microphone icon may then be left out, but only where that
++ * indicator is visible: while the top bar sits on the lit built-in panel
++ * alone (not mirrored, not on an external primary). Anywhere else the
++ * stock icon stays.
++ *
++ * @returns {Shell.CameraMonitor}
++ */
++export function getCaptureMonitor() {
++    _monitor ??= new Shell.CameraMonitor();
++    return _monitor;
++}
++
++/**
++ * @returns {boolean} the top bar is on the lit built-in panel alone
++ */
++export function topBarOnBuiltinPanel() {
++    try {
++        if (global.backend.is_lid_closed?.())
++            return false;
++
++        const monitorManager = global.backend.get_monitor_manager();
++        if (!monitorManager.get_is_builtin_display_on())
++            return false;
++
++        const primary = global.display.get_primary_monitor();
++        const logicalMonitor = monitorManager.get_logical_monitors()
++            .find(m => m.get_number() === primary);
++        const monitors = logicalMonitor?.get_monitors() ?? [];
++        return monitors.length === 1 &&
++            monitors[0].is_builtin() &&
++            monitors[0].is_primary() &&
++            monitors[0].is_active();
++    } catch (e) {
++        // Keep the stock icons if the monitor layout cannot be read
++        logError(e, 'Capture privacy: cannot read the monitor layout');
++        return false;
++    }
++}
++
++/**
++ * Calls `callback` whenever the answer of topBarOnBuiltinPanel() may change.
++ *
++ * @param {object} owner disconnects with this object
++ * @param {Function} callback
++ */
++export function connectTopBarChanged(owner, callback) {
++    Main.layoutManager.connectObject('monitors-changed', callback, owner);
++    global.backend.get_monitor_manager().connectObject(
++        'power-save-mode-changed', callback, owner);
++}
+diff --git a/js/ui/status/camera.js b/js/ui/status/camera.js
+index e6ebbb6..1e7abf4 100644
+--- a/js/ui/status/camera.js
++++ b/js/ui/status/camera.js
+@@ -1,6 +1,6 @@
+ import GObject from 'gi://GObject';
+-import Shell from 'gi://Shell';
+ 
++import * as CapturePrivacy from '../../misc/capturePrivacy.js';
+ import {SystemIndicator} from '../quickSettings.js';
+ 
+ export const Indicator = GObject.registerClass(
+@@ -12,8 +12,24 @@ class Indicator extends SystemIndicator {
+         this._indicator.icon_name = 'camera-web-symbolic';
+         this._indicator.add_style_class_name('privacy-indicator');
+ 
+-        this._cameraMonitor = new Shell.CameraMonitor();
+-        this._cameraMonitor.bind_property('cameras-in-use', this._indicator,
+-            'visible', GObject.BindingFlags.SYNC_CREATE);
++        this._cameraMonitor = CapturePrivacy.getCaptureMonitor();
++        this._cameraMonitor.connectObject(
++            'notify::cameras-in-use', () => this._sync(),
++            'notify::owned-cameras-only', () => this._sync(),
++            this);
++        CapturePrivacy.connectTopBarChanged(this, () => this._sync());
++        this._sync();
++    }
++
++    _sync() {
++        if (!this._cameraMonitor.cameras_in_use) {
++            this._indicator.visible = false;
++            return;
++        }
++
++        // The kernel shows these cameras on the built-in panel itself
++        const kernelShows = this._cameraMonitor.is_camera_owned() &&
++            CapturePrivacy.topBarOnBuiltinPanel();
++        this._indicator.visible = !kernelShows;
+     }
+ });
+diff --git a/js/ui/status/volume.js b/js/ui/status/volume.js
+index a01cea3..50be8e4 100644
+--- a/js/ui/status/volume.js
++++ b/js/ui/status/volume.js
+@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import Gvc from 'gi://Gvc';
+ 
++import * as CapturePrivacy from '../../misc/capturePrivacy.js';
+ import * as Main from '../main.js';
+ import * as PopupMenu from '../popupMenu.js';
+ 
+@@ -525,17 +526,36 @@ class InputIndicator extends VolumeIndicator {
+             if (icon)
+                 this._indicator.icon_name = icon;
+             this._updatePrivacyIndicator();
++            this._syncIndicator();
+         });
+ 
+-        this._input.bind_property('visible',
+-            this._indicator, 'visible',
+-            GObject.BindingFlags.SYNC_CREATE);
++        // The slider stays in Quick Settings; only the top bar icon defers
++        // to the kernel's indicator on the built-in panel.
++        this._captureMonitor = CapturePrivacy.getCaptureMonitor();
++        this._input.connect('notify::visible', () => this._syncIndicator());
++        this._captureMonitor.connectObject('notify::owned-microphones-only',
++            () => this._syncIndicator(), this);
++        CapturePrivacy.connectTopBarChanged(this, () => this._syncIndicator());
++        this._syncIndicator();
+ 
+         this.quickSettingsItems.push(this._input);
+ 
+         this._onControlStateChanged();
+     }
+ 
++    _syncIndicator() {
++        if (!this._input.visible) {
++            this._indicator.visible = false;
++            return;
++        }
++
++        const sourceName = this._input.stream?.get_name() ?? null;
++        const kernelShows =
++            this._captureMonitor.is_microphone_owned(sourceName) &&
++            CapturePrivacy.topBarOnBuiltinPanel();
++        this._indicator.visible = !kernelShows;
++    }
++
+     _updatePrivacyIndicator() {
+         if (!this._input.stream)
+             return;
+diff --git a/src/shell-camera-monitor.c b/src/shell-camera-monitor.c
+index f086681..611f6d9 100644
+--- a/src/shell-camera-monitor.c
++++ b/src/shell-camera-monitor.c
+@@ -23,6 +23,9 @@
+ 
+ #include "shell-camera-monitor.h"
+ 
++#include <stdio.h>
++#include <string.h>
++
+ #ifdef HAVE_PIPEWIRE
+ #include <pipewire/pipewire.h>
+ #include <spa/utils/result.h>
+@@ -34,6 +37,8 @@
+ enum {
+   PROP_0,
+   PROP_CAMERAS_IN_USE,
++  PROP_OWNED_CAMERAS_ONLY,
++  PROP_OWNED_MICROPHONES_ONLY,
+   PROP_LAST
+ };
+ 
+@@ -43,9 +48,12 @@ struct _ShellCameraMonitor {
+   GObject parent;
+ 
+   gboolean cameras_in_use;
++  gboolean owned_cameras_only;
++  gboolean owned_microphones_only;
+ 
+ #ifdef HAVE_PIPEWIRE
+   GPtrArray *node_list;
++  GHashTable *v4l2_devices;
+   guint reconnect_id;
+   guint delayed_disable_id;
+ 
+@@ -61,9 +69,49 @@ struct _ShellCameraMonitor {
+ G_DEFINE_TYPE (ShellCameraMonitor, shell_camera_monitor, G_TYPE_OBJECT);
+ 
+ #ifdef HAVE_PIPEWIRE
++typedef enum {
++  NODE_CAMERA,
++  NODE_MICROPHONE,
++} NodeKind;
++
++/*
++ * How a running node counts for kernel capture ownership
++ * (capture_privacy_indicator, Documentation/ABI/testing/
++ * sysfs-capture-privacy-indicator in Linux).
++ */
++typedef enum {
++  OWNER_NONE,     /* not covered by the kernel indicator */
++  OWNER_KERNEL,   /* reads "kernel" */
++  OWNER_IGNORED,  /* reads from other nodes, or is internal plumbing */
++} NodeOwner;
++
++typedef struct _V4l2Device {
++  char *name;
++  char *path;
++} V4l2Device;
++
++static void
++v4l2_device_free (gpointer data)
++{
++  V4l2Device *dev = data;
++
++  g_free (dev->name);
++  g_free (dev->path);
++  g_free (dev);
++}
++
+ typedef struct _Node {
+   ShellCameraMonitor *monitor;
++  uint32_t id;
++  uint32_t driver_id;
++  NodeKind kind;
+   gboolean running;
++  gboolean internal;
++  gboolean filter;
++  gboolean consumer;
++  char *name;
++  char *source_name;
++  char *indicator_path;
+   struct spa_hook proxy_listener;
+   struct spa_hook object_listener;
+ } Node;
+@@ -76,6 +124,336 @@ typedef struct _MetaPipeWireSource
+ } MetaPipeWireSource;
+ 
+ static gboolean shell_camera_monitor_connect_core (ShellCameraMonitor *monitor);
++
++static NodeOwner
++node_owner (Node *node)
++{
++  g_autofree char *contents = NULL;
++
++  if (node->indicator_path &&
++      g_file_get_contents (node->indicator_path, &contents, NULL, NULL))
++    return strcmp (g_strstrip (contents), "kernel") == 0 ? OWNER_KERNEL
++                                                         : OWNER_NONE;
++
++  /*
++   * A capture consumer stream (Stream/Input/Video, e.g. an app or a
++   * filter's input leg) reads from a Video/Source rather than owning a
++   * hardware device itself; inherit ownership from the source(s).
++   */
++  if (node->kind == NODE_CAMERA && node->consumer)
++    return OWNER_IGNORED;
++
++  /* A filter or loopback inherits ownership from the nodes it reads */
++  if (node->filter)
++    return OWNER_IGNORED;
++
++  /* Internal capture without the file (speaker sense) is not a microphone */
++  if (node->kind == NODE_MICROPHONE && node->internal)
++    return OWNER_IGNORED;
++
++  return OWNER_NONE;
++}
++
++static Node *
++find_node_by_id (ShellCameraMonitor *monitor,
++                 uint32_t            id)
++{
++  guint i;
++
++  for (i = 0; i < monitor->node_list->len; i++)
++    {
++      Node *node = pw_proxy_get_user_data (g_ptr_array_index (monitor->node_list, i));
++
++      if (node->id == id)
++        return node;
++    }
++
++  return NULL;
++}
++
++static gboolean
++evaluate_kind_owned (ShellCameraMonitor *monitor,
++                     NodeKind            kind,
++                     const char         *active_source_name,
++                     gboolean            running_only)
++{
++  gboolean running_owned = FALSE, running_unowned = FALSE;
++  gboolean all_owned = FALSE, all_unowned = FALSE;
++  Node *matched = NULL;
++  guint i;
++
++  if (!monitor->node_list)
++    return FALSE;
++
++  for (i = 0; i < monitor->node_list->len; i++)
++    {
++      Node *node = pw_proxy_get_user_data (g_ptr_array_index (monitor->node_list, i));
++      NodeOwner owner;
++
++      if (node->kind != kind)
++        continue;
++
++      if (active_source_name && !matched &&
++          g_strcmp0 (node->name, active_source_name) == 0)
++        matched = node;
++
++      owner = node_owner (node);
++      if (node->running)
++        {
++          if (owner == OWNER_KERNEL)
++            running_owned = TRUE;
++          else if (owner == OWNER_NONE)
++            running_unowned = TRUE;
++        }
++
++      if (owner == OWNER_KERNEL)
++        all_owned = TRUE;
++      else if (owner == OWNER_NONE)
++        all_unowned = TRUE;
++    }
++
++  if (running_owned || running_unowned)
++    return running_owned && !running_unowned;
++
++  if (running_only)
++    return FALSE;
++
++  /*
++   * No node of this kind has reached PW_NODE_STATE_RUNNING yet (for example
++   * when Gvc notifies input visibility a few milliseconds ahead of PipeWire's
++   * native node state event). Decide synchronously before first paint:
++   *  - If a specific active source was named, check that node (or its filter
++   *    driver) directly, failing safe to FALSE for an unknown/unmatched name.
++   *  - Otherwise, accept only when every non-ignored device of this kind is
++   *    kernel-owned.
++   */
++  if (active_source_name)
++    {
++      if (!matched)
++        return FALSE;
++
++      switch (node_owner (matched))
++        {
++        case OWNER_KERNEL:
++          return TRUE;
++        case OWNER_NONE:
++          return FALSE;
++        case OWNER_IGNORED:
++          if (matched->filter && matched->driver_id != 0)
++            {
++              Node *driver = find_node_by_id (monitor, matched->driver_id);
++
++              if (driver)
++                return node_owner (driver) == OWNER_KERNEL;
++            }
++          return all_owned && !all_unowned;
++        }
++    }
++
++  return all_owned && !all_unowned;
++}
++
++static void
++set_owned (ShellCameraMonitor *monitor,
++           gboolean           *field,
++           gboolean            value,
++           int                 prop)
++{
++  if (*field == value)
++    return;
++
++  *field = value;
++  g_object_notify_by_pspec (G_OBJECT (monitor), obj_props[prop]);
++}
++
++static void
++shell_camera_monitor_update_ownership (ShellCameraMonitor *monitor)
++{
++  gboolean cameras_only =
++    evaluate_kind_owned (monitor, NODE_CAMERA, NULL, TRUE);
++  gboolean microphones_only =
++    evaluate_kind_owned (monitor, NODE_MICROPHONE, NULL, TRUE);
++
++  set_owned (monitor, &monitor->owned_cameras_only, cameras_only,
++             PROP_OWNED_CAMERAS_ONLY);
++  set_owned (monitor, &monitor->owned_microphones_only, microphones_only,
++             PROP_OWNED_MICROPHONES_ONLY);
++}
++
++static gboolean
++resolve_alsa_card_id (const char *id,
++                      int        *card)
++{
++  g_autofree char *proc = NULL;
++  g_autofree char *link = NULL;
++
++  if (!id || !*id || strchr (id, '/') != NULL)
++    return FALSE;
++
++  proc = g_build_filename ("/proc/asound", id, NULL);
++  link = g_file_read_link (proc, NULL);
++  return link && sscanf (link, "card%d", card) == 1;
++}
++
++/* "hw:1,0", "hw:CARD=AppleJ713Mic,DEV=0", "hw:AppleK114Mic,0" and similar */
++static gboolean
++parse_alsa_path (const char *path,
++                 int        *card,
++                 int        *device)
++{
++  g_autofree char *id = NULL;
++  const char *dev;
++
++  if (!path || !g_str_has_prefix (path, "hw:"))
++    return FALSE;
++  path += 3;
++
++  if (sscanf (path, "%d,%d", card, device) == 2)
++    return TRUE;
++
++  if (g_str_has_prefix (path, "CARD="))
++    {
++      path += 5;
++      dev = strstr (path, ",DEV=");
++      if (!dev || sscanf (dev + 5, "%d", device) != 1)
++        return FALSE;
++
++      id = g_strndup (path, dev - path);
++      return resolve_alsa_card_id (id, card);
++    }
++
++  dev = strchr (path, ',');
++  if (!dev || sscanf (dev + 1, "%d", device) != 1)
++    return FALSE;
++
++  id = g_strndup (path, dev - path);
++  return resolve_alsa_card_id (id, card);
++}
++
++static char *
++v4l2_indicator_path (const char *dev_path)
++{
++  if (!dev_path || !g_str_has_prefix (dev_path, "/dev/video") ||
++      strchr (dev_path + 5, '/'))
++    return NULL;
++
++  return g_strdup_printf ("/sys/class/video4linux/%s/capture_privacy_indicator",
++                          dev_path + 5);
++}
++
++static const char *
++lookup_v4l2_device_path (ShellCameraMonitor *monitor,
++                         const char         *source_name)
++{
++  GHashTableIter iter;
++  gpointer value;
++  g_autofree char *expected = NULL;
++
++  if (!monitor->v4l2_devices || !source_name ||
++      !g_str_has_prefix (source_name, "v4l2_input."))
++    return NULL;
++
++  expected = g_strdup_printf ("v4l2_device.%s",
++                              source_name + strlen ("v4l2_input."));
++
++  g_hash_table_iter_init (&iter, monitor->v4l2_devices);
++  while (g_hash_table_iter_next (&iter, NULL, &value))
++    {
++      V4l2Device *dev = value;
++
++      if (g_strcmp0 (dev->name, expected) == 0)
++        return dev->path;
++    }
++
++  return NULL;
++}
++
++static char *
++indicator_path_for_props (ShellCameraMonitor    *monitor,
++                          NodeKind               kind,
++                          const struct spa_dict *props)
++{
++  const char *str;
++  int card, device;
++
++  if (kind == NODE_CAMERA)
++    {
++      str = spa_dict_lookup (props, "aurora.camera-denoise.source-path");
++      if (!str)
++        str = spa_dict_lookup (props, "api.v4l2.path");
++      if (!str)
++        str = lookup_v4l2_device_path (monitor,
++                                       spa_dict_lookup (props, "aurora.camera-denoise.source"));
++      return v4l2_indicator_path (str);
++    }
++
++  str = spa_dict_lookup (props, "alsa.card");
++  if (str && sscanf (str, "%d", &card) == 1 &&
++      (str = spa_dict_lookup (props, "alsa.device")) && sscanf (str, "%d", &device) == 1)
++    ;
++  else if (!parse_alsa_path (spa_dict_lookup (props, "api.alsa.path"), &card, &device))
++    return NULL;
++
++  if (card < 0 || device < 0)
++    return NULL;
++
++  return g_strdup_printf ("/sys/class/sound/pcmC%dD%dc/capture_privacy_indicator",
++                          card, device);
++}
++
++static void
++node_update_props (Node                  *node,
++                   const struct spa_dict *props)
++{
++  const char *media_class = spa_dict_lookup (props, PW_KEY_MEDIA_CLASS);
++  const char *name = spa_dict_lookup (props, PW_KEY_NODE_NAME);
++  const char *source_name = spa_dict_lookup (props, "aurora.camera-denoise.source");
++  const char *denoise_role = spa_dict_lookup (props, "aurora.camera-denoise");
++  const char *driver_str = spa_dict_lookup (props, PW_KEY_NODE_DRIVER_ID);
++  unsigned int driver_id = 0;
++
++  if (name)
++    {
++      g_free (node->name);
++      node->name = g_strdup (name);
++    }
++
++  g_free (node->source_name);
++  node->source_name = g_strdup (source_name);
++
++  if (driver_str && sscanf (driver_str, "%u", &driver_id) == 1)
++    node->driver_id = driver_id;
++
++  g_clear_pointer (&node->indicator_path, g_free);
++  node->indicator_path = indicator_path_for_props (node->monitor, node->kind, props);
++  node->filter = spa_dict_lookup (props, PW_KEY_NODE_LINK_GROUP) != NULL;
++  node->internal = media_class && strstr (media_class, "/Internal") != NULL;
++  node->consumer = (media_class && g_str_has_prefix (media_class, "Stream/Input/")) ||
++                   g_strcmp0 (denoise_role, "input") == 0;
++}
++
++static void
++refresh_camera_device_links (ShellCameraMonitor *monitor)
++{
++  gboolean changed = FALSE;
++  guint i;
++
++  for (i = 0; i < monitor->node_list->len; i++)
++    {
++      Node *node = pw_proxy_get_user_data (g_ptr_array_index (monitor->node_list, i));
++
++      if (node->kind != NODE_CAMERA || node->indicator_path || !node->source_name)
++        continue;
++
++      node->indicator_path =
++        v4l2_indicator_path (lookup_v4l2_device_path (monitor, node->source_name));
++      if (node->indicator_path)
++        changed = TRUE;
++    }
++
++  if (changed)
++    shell_camera_monitor_update_ownership (monitor);
++}
+ static void shell_camera_monitor_disconnect_core (ShellCameraMonitor *monitor);
+ 
+ static void
+@@ -102,13 +480,15 @@ shell_camera_monitor_update_state (ShellCameraMonitor *monitor)
+       proxy = g_ptr_array_index (monitor->node_list, i);
+       node = pw_proxy_get_user_data (proxy);
+ 
+-      if (node->running)
++      if (node->running && node->kind == NODE_CAMERA)
+         {
+           new_cameras_in_use = TRUE;
+           break;
+         }
+     }
+ 
++  shell_camera_monitor_update_ownership (monitor);
++
+   if (new_cameras_in_use)
+     g_clear_handle_id (&monitor->delayed_disable_id, g_source_remove);
+ 
+@@ -131,6 +511,9 @@ proxy_destroy (void *data)
+ {
+   Node *node = data;
+ 
++  g_clear_pointer (&node->name, g_free);
++  g_clear_pointer (&node->source_name, g_free);
++  g_clear_pointer (&node->indicator_path, g_free);
+   spa_hook_remove (&node->proxy_listener);
+   spa_hook_remove (&node->object_listener);
+ }
+@@ -146,6 +529,9 @@ node_event_info (void                      *data,
+ {
+   Node *node = data;
+ 
++  if ((info->change_mask & PW_NODE_CHANGE_MASK_PROPS) && info->props)
++    node_update_props (node, info->props);
++
+   node->running = (info->state == PW_NODE_STATE_RUNNING);
+ 
+   shell_camera_monitor_update_state (node->monitor);
+@@ -167,13 +553,42 @@ registry_event_global (void                  *data,
+   ShellCameraMonitor *monitor = SHELL_CAMERA_MONITOR (data);
+   struct pw_proxy *proxy;
+   const char *prop_str;
++  NodeKind kind;
+   Node *node;
+ 
+-  if (!props || !(spa_streq (type, PW_TYPE_INTERFACE_Node)))
++  if (!props)
++    return;
++
++  if (spa_streq (type, PW_TYPE_INTERFACE_Device))
++    {
++      const char *dev_name = spa_dict_lookup (props, PW_KEY_DEVICE_NAME);
++      const char *v4l2_path = spa_dict_lookup (props, "api.v4l2.path");
++
++      if (dev_name && g_str_has_prefix (dev_name, "v4l2_device.") &&
++          v4l2_path && g_str_has_prefix (v4l2_path, "/dev/video") &&
++          !strchr (v4l2_path + 5, '/'))
++        {
++          V4l2Device *dev = g_new0 (V4l2Device, 1);
++
++          dev->name = g_strdup (dev_name);
++          dev->path = g_strdup (v4l2_path);
++          g_hash_table_replace (monitor->v4l2_devices,
++                                GUINT_TO_POINTER (id), dev);
++          refresh_camera_device_links (monitor);
++        }
++      return;
++    }
++
++  if (!spa_streq (type, PW_TYPE_INTERFACE_Node))
+     return;
+ 
+   prop_str = spa_dict_lookup (props, PW_KEY_MEDIA_ROLE);
+-  if (!prop_str || (strcmp (prop_str, "Camera") != 0))
++  if (prop_str && strcmp (prop_str, "Camera") == 0)
++    kind = NODE_CAMERA;
++  else if ((prop_str = spa_dict_lookup (props, PW_KEY_MEDIA_CLASS)) &&
++           g_str_has_prefix (prop_str, "Audio/Source"))
++    kind = NODE_MICROPHONE;
++  else
+     return;
+ 
+   proxy = pw_registry_bind (monitor->registry,
+@@ -183,6 +598,9 @@ registry_event_global (void                  *data,
+                             sizeof (Node));
+   node = pw_proxy_get_user_data (proxy);
+   node->monitor = monitor;
++  node->id = id;
++  node->kind = kind;
++  node_update_props (node, props);
+ 
+   pw_proxy_add_listener (proxy,
+                          &node->proxy_listener,
+@@ -205,6 +623,9 @@ registry_event_global_remove (void     *data,
+   struct pw_proxy *proxy_to_remove = NULL;
+   int i;
+ 
++  if (monitor->v4l2_devices)
++    g_hash_table_remove (monitor->v4l2_devices, GUINT_TO_POINTER (id));
++
+   for (i = 0; i < monitor->node_list->len; i++)
+     {
+       struct pw_proxy *proxy;
+@@ -218,7 +639,10 @@ registry_event_global_remove (void     *data,
+     }
+ 
+   if (proxy_to_remove)
+-    g_ptr_array_remove (monitor->node_list, proxy_to_remove);
++    {
++      g_ptr_array_remove (monitor->node_list, proxy_to_remove);
++      shell_camera_monitor_update_state (monitor);
++    }
+ }
+ 
+ static const struct pw_registry_events registry_events = {
+@@ -251,6 +675,7 @@ on_core_error (void       *data,
+       ShellCameraMonitor *monitor = SHELL_CAMERA_MONITOR (data);
+ 
+       shell_camera_monitor_disconnect_core (monitor);
++      shell_camera_monitor_update_ownership (monitor);
+       if (monitor->cameras_in_use)
+         {
+           monitor->cameras_in_use = FALSE;
+@@ -295,6 +720,8 @@ static void
+ shell_camera_monitor_disconnect_core (ShellCameraMonitor *monitor)
+ {
+   g_ptr_array_set_size (monitor->node_list, 0);
++  if (monitor->v4l2_devices)
++    g_hash_table_remove_all (monitor->v4l2_devices);
+   g_clear_handle_id (&monitor->delayed_disable_id, g_source_remove);
+ 
+   spa_hook_remove (&monitor->registry_listener);
+@@ -380,6 +807,7 @@ shell_camera_monitor_finalize (GObject *object)
+ 
+   shell_camera_monitor_disconnect_core (monitor);
+   g_clear_pointer (&monitor->node_list, g_ptr_array_unref);
++  g_clear_pointer (&monitor->v4l2_devices, g_hash_table_unref);
+   g_clear_pointer (&monitor->context, pw_context_destroy);
+   g_clear_pointer (&monitor->pipewire_source, g_source_destroy);
+   g_clear_handle_id (&monitor->reconnect_id, g_source_remove);
+@@ -402,6 +830,12 @@ shell_camera_monitor_get_property (GObject    *object,
+     case PROP_CAMERAS_IN_USE:
+       g_value_set_boolean (value, monitor->cameras_in_use);
+       break;
++    case PROP_OWNED_CAMERAS_ONLY:
++      g_value_set_boolean (value, monitor->owned_cameras_only);
++      break;
++    case PROP_OWNED_MICROPHONES_ONLY:
++      g_value_set_boolean (value, monitor->owned_microphones_only);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -421,6 +855,30 @@ shell_camera_monitor_class_init (ShellCameraMonitorClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * ShellCameraMonitor:owned-cameras-only:
++   *
++   * Every running camera reads from a device whose kernel driver shows
++   * the capture indicator on the built-in panel itself
++   * (capture_privacy_indicator reads "kernel"), and at least one runs.
++   */
++  obj_props[PROP_OWNED_CAMERAS_ONLY] =
++    g_param_spec_boolean ("owned-cameras-only", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++
++  /**
++   * ShellCameraMonitor:owned-microphones-only:
++   *
++   * The same for audio capture: every running source is such a device
++   * (filters and loopbacks count through the nodes they read), and at
++   * least one runs.
++   */
++  obj_props[PROP_OWNED_MICROPHONES_ONLY] =
++    g_param_spec_boolean ("owned-microphones-only", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST, obj_props);
+ }
+ 
+@@ -432,6 +890,8 @@ shell_camera_monitor_init (ShellCameraMonitor *monitor)
+ 
+   monitor->node_list =
+     g_ptr_array_new_full (5, (GDestroyNotify) pw_proxy_destroy);
++  monitor->v4l2_devices =
++    g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, v4l2_device_free);
+ 
+   pw_init (NULL, NULL);
+ 
+@@ -463,3 +923,50 @@ shell_camera_monitor_get_cameras_in_use (ShellCameraMonitor *monitor)
+   g_return_val_if_fail (SHELL_IS_CAMERA_MONITOR (monitor), FALSE);
+   return monitor->cameras_in_use;
+ }
++
++/**
++ * shell_camera_monitor_is_camera_owned:
++ * @monitor: a #ShellCameraMonitor
++ *
++ * Synchronously checks whether active camera capture is covered by the kernel's
++ * built-in privacy indicator (`capture_privacy_indicator` reads `"kernel"`).
++ *
++ * Returns: %TRUE if every active (or, while starting, every registered) camera
++ *   device is owned by the kernel indicator.
++ */
++gboolean
++shell_camera_monitor_is_camera_owned (ShellCameraMonitor *monitor)
++{
++  g_return_val_if_fail (SHELL_IS_CAMERA_MONITOR (monitor), FALSE);
++#ifdef HAVE_PIPEWIRE
++  return evaluate_kind_owned (monitor, NODE_CAMERA, NULL, FALSE);
++#else
++  return FALSE;
++#endif
++}
++
++/**
++ * shell_camera_monitor_is_microphone_owned:
++ * @monitor: a #ShellCameraMonitor
++ * @active_source_name: (nullable): PipeWire node name of the active input
++ *   source reported by Gvc, used to decide before first paint if PipeWire has
++ *   not yet delivered `PW_NODE_STATE_RUNNING`.
++ *
++ * Synchronously checks whether active microphone capture is covered by the
++ * kernel's built-in privacy indicator (`capture_privacy_indicator` reads
++ * `"kernel"`).
++ *
++ * Returns: %TRUE if every active microphone (or the named starting source) is
++ *   owned by the kernel indicator.
++ */
++gboolean
++shell_camera_monitor_is_microphone_owned (ShellCameraMonitor *monitor,
++                                          const char         *active_source_name)
++{
++  g_return_val_if_fail (SHELL_IS_CAMERA_MONITOR (monitor), FALSE);
++#ifdef HAVE_PIPEWIRE
++  return evaluate_kind_owned (monitor, NODE_MICROPHONE, active_source_name, FALSE);
++#else
++  return FALSE;
++#endif
++}
+diff --git a/src/shell-camera-monitor.h b/src/shell-camera-monitor.h
+index 57ab9a7..32481ac 100644
+--- a/src/shell-camera-monitor.h
++++ b/src/shell-camera-monitor.h
+@@ -30,5 +30,8 @@ G_DECLARE_FINAL_TYPE (ShellCameraMonitor, shell_camera_monitor,
+                       SHELL, CAMERA_MONITOR, GObject)
+ 
+ gboolean shell_camera_monitor_get_cameras_in_use (ShellCameraMonitor *monitor);
++gboolean shell_camera_monitor_is_camera_owned (ShellCameraMonitor *monitor);
++gboolean shell_camera_monitor_is_microphone_owned (ShellCameraMonitor *monitor,
++                                                   const char         *active_source_name);
+ 
+ G_END_DECLS
+-- 
+2.54.0
+
