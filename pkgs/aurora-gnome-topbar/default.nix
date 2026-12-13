@@ -23,6 +23,9 @@ stdenvNoCC.mkDerivation {
     install -Dm755 ${./aurora-gnome-topbar-enable} "$out/libexec/aurora-gnome-topbar-enable"
     substituteInPlace "$out/libexec/aurora-gnome-topbar-enable" \
       --replace-fail '#!/usr/bin/python3' '#!${python3}/bin/python3'
+    install -Dm755 ${./aurora-gdm-monitors-sync} "$out/libexec/aurora-gdm-monitors-sync"
+    substituteInPlace "$out/libexec/aurora-gdm-monitors-sync" \
+      --replace-fail '#!/usr/bin/python3' '#!${python3}/bin/python3'
     runHook postInstall
   '';
 
