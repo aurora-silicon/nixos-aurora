@@ -12,6 +12,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GnomeDesktop from 'gi://GnomeDesktop';
 import GObject from 'gi://GObject';
+import GUdev from 'gi://GUdev';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -19,9 +20,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
+    computeIndicatorKeepout,
     computePanelHeight,
     computeSplitLayout,
+    parseCaptureIndicator,
     projectCutout,
+    readCaptureIndicator,
     readCutouts,
     splitClockText,
 } from './geometry.js';
@@ -159,6 +163,8 @@ class SplitClockBox extends St.Widget {
             cutoutLeft: this._geometry.left,
             cutoutRight: this._geometry.right,
             actorGap: this._geometry.actorGap,
+            leftGap: this._geometry.leftGap ?? this._geometry.actorGap,
+            rightGap: this._geometry.rightGap ?? this._geometry.actorGap,
             dateWidth,
             timeWidth,
         });
@@ -228,6 +234,9 @@ export default class AuroraTopBar extends Extension {
         this._savedGeometryReader = null;
         this._connectedDateMenu = null;
         this._dateMenuSignals = [];
+        this._liveIndicators = new Map();
+        this._udevClient = null;
+        this._udevSignalId = 0;
 
         this._settings = this.getSettings();
         this._matchCutoutHeight = this._settings.get_boolean('match-cutout-height');
@@ -252,6 +261,16 @@ export default class AuroraTopBar extends Extension {
             () => this._syncLayout());
         this._connect(this._timeClock, 'notify::clock',
             () => this._updateClockText());
+
+        try {
+            this._udevClient = new GUdev.Client({subsystems: ['drm']});
+            this._udevSignalId = this._udevClient.connect('uevent',
+                (_client, action, device) => this._onDrmUevent(action, device));
+        } catch (e) {
+            console.error(e);
+            this._udevClient = null;
+            this._udevSignalId = 0;
+        }
 
         this._syncHeightMonitoring();
 
@@ -280,6 +299,29 @@ export default class AuroraTopBar extends Extension {
         this._signals.push([obj, id]);
     }
 
+    _onDrmUevent(action, device) {
+        if (action !== 'change' || !device)
+            return;
+        const prop = device.get_property('CAPTURE_INDICATOR');
+        if (prop === null || prop === undefined)
+            return;
+        const name = device.get_name();
+        const match = /^card[0-9]+-(.+)$/.exec(name ?? '');
+        if (!match)
+            return;
+        const connector = match[1];
+        this._liveIndicators.set(connector, parseCaptureIndicator(prop));
+        this._syncLayout();
+    }
+
+    _getLiveIndicator(connector) {
+        if (this._liveIndicators.has(connector))
+            return this._liveIndicators.get(connector);
+        const ind = readCaptureIndicator(Gio, connector);
+        this._liveIndicators.set(connector, ind);
+        return ind;
+    }
+
     _findActiveCutout() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
@@ -304,13 +346,23 @@ export default class AuroraTopBar extends Extension {
             savedGeometryReader: this._savedGeometryReader,
         });
         const cutout = cutouts.get(connector);
-        if (!cutout)
-            return null;
 
         const transform = typeof logical.get_transform === 'function'
             ? logical.get_transform()
             : 0;
-        const projected = projectCutout(cutout, monitor.width, monitor.height, transform);
+        const cutoutProj = cutout
+            ? projectCutout(cutout, monitor.width, monitor.height, transform)
+            : null;
+        const liveIndicator = transform === 0 ? this._getLiveIndicator(connector) : null;
+        const logicalScale = typeof logical.get_scale === 'function' && logical.get_scale() > 0
+            ? 1 / logical.get_scale()
+            : (St.ThemeContext.get_for_stage(global.stage)?.scale_factor > 0
+                ? 1 / St.ThemeContext.get_for_stage(global.stage).scale_factor
+                : 0.5);
+        const projected = computeIndicatorKeepout(cutoutProj, liveIndicator, {
+            scale: logicalScale,
+            panelWidth: monitor.width,
+        });
         if (!projected)
             return null;
 
@@ -609,6 +661,16 @@ export default class AuroraTopBar extends Extension {
             }
         }
         this._signals = [];
+        if (this._udevClient && this._udevSignalId) {
+            try {
+                this._udevClient.disconnect(this._udevSignalId);
+            } catch {
+                // Ignore on shell teardown.
+            }
+        }
+        this._udevSignalId = 0;
+        this._udevClient = null;
+        this._liveIndicators.clear();
         this._deactivateSplit();
         this._matchCutoutHeight = false;
         this._settings = null;
