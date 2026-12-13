@@ -140,6 +140,17 @@
         };
       }
     ];
+    systemd.services.display-manager = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig.ExecStartPre = [
+        "-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync"
+      ];
+    };
+    systemd.services."user@" = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig = {
+        ExecStartPre = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --uid %i" ];
+        ExecStopPost = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i" ];
+      };
+    };
     systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {
       description = "Enable Aurora Top Bar GNOME Shell extension once for existing users";
       wantedBy = [ "graphical-session-pre.target" ];
