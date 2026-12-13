@@ -712,6 +712,18 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
                     result = subprocess.run(['bash', '-euc', script], cwd=root, capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, value == source, result.stderr)
 
+    def test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned(self):
+        pins = json.loads((ROOT / 'sources.json').read_text())['aura']
+        stage1 = pins['extra_sources']['aura-stage1']
+        self.assertNotEqual(pins['commit'], stage1['commit'])
+        self.assertEqual(stage1['commit'], 'faaeed17ca249a81b1a377b64afef770c19c7b6b')
+        recipe = (ROOT / 'pkgs/aura.nix').read_text()
+        self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
+        self.assertIn('tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP"', recipe)
+        self.assertIn('stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"', recipe)
+        for tool in ('fill_stage1_config.py', 'secboot_sign.py', 'macho_boot_object.py', 'recovery/enroll-stage1.sh'):
+            self.assertIn(f'"$stage1/tools/{tool}"', recipe)
+
 
 class BuildCtxrStage2Tests(unittest.TestCase):
     AURA = b'AURA-STAGE2-BINARY'
