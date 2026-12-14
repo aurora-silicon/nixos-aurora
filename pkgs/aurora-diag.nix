@@ -18,6 +18,7 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
+    umask 022
     chmod 0755 "$NIX_BUILD_TOP" "$TMPDIR"
     make check PYTHON=${py.interpreter}
     runHook postCheck

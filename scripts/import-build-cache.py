@@ -24,6 +24,15 @@ EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-
 GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
 
 
+def image_packages(channel, desktop):
+    packages = EDGE_IMAGE_PACKAGES if channel == 'edge' else IMAGE_PACKAGES
+    # Match programs.firefox.enable in modules/aurora.nix. Reuse the dedicated
+    # builder's attested output when available instead of compiling it again.
+    if desktop in ('gnome', 'kde'):
+        return packages + ('firefox',)
+    return packages
+
+
 def validate_run(metadata, commit, ancestor=None):
     if not re.fullmatch('[0-9a-f]{40}', commit):
         raise ValueError('Expected the full image source commit')
@@ -124,9 +133,13 @@ if __name__ == '__main__':
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--packages', nargs='+')
     target.add_argument('--image-channel', choices=('testing', 'stable', 'pinned', 'edge'))
+    parser.add_argument('--desktop', choices=('minimal', 'gnome', 'kde'))
     args = parser.parse_args()
+    if args.desktop and not args.image_channel:
+        parser.error('--desktop requires --image-channel')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    packages = args.packages or (EDGE_IMAGE_PACKAGES if args.image_channel == 'edge' else
-                                 IMAGE_PACKAGES if args.image_channel else ('fex-mesa',))
+    packages = args.packages or ('fex-mesa',)
+    if args.image_channel:
+        packages = image_packages(args.image_channel, args.desktop)
     proof = import_build(commit, packages)
     args.output.write_text(json.dumps(proof, indent=2) + '\n')

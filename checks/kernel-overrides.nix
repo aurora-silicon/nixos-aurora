@@ -109,7 +109,7 @@ let
         prepare)
           mkdir -p "$buildRoot/include/config" "$buildRoot/arch/arm64"
           echo "fixture vmlinux" > "$buildRoot/vmlinux"
-          echo ${lib.escapeShellArg base.version} > "$buildRoot/include/config/kernel.release"
+          echo ${lib.escapeShellArg base.modDirVersion} > "$buildRoot/include/config/kernel.release"
           ;;
         rustavailable|clean) : ;;
         outputmakefile) printf 'KBUILD_OUTPUT=%s\n' "$buildRoot" > "$buildRoot/Makefile" ;;

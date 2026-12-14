@@ -432,3 +432,32 @@ if pathlib.Path(sys.argv[0]).name == "fake nix":
         self.assertEqual(status, 1)
         self.assertIn("must be local", error.getvalue())
         run.assert_not_called()
+
+    def test_channel_edge_is_checked_against_reviewed_history_and_downgrade(self):
+        self.lock.write_text(json.dumps(self.lock_for(self.commits[1], ref="channel-edge")))
+        self.saved = self.lock.read_bytes()
+
+        status, error = self.update(self.lock_for(self.unreviewed, ref="channel-edge"))
+        self.assert_refused(status, error, "not in the reviewed history")
+
+        self.log.unlink()
+        status, error = self.update(self.lock_for(self.commits[2], ref="channel-edge"))
+        self.assertEqual(status, 0, error)
+        self.assertEqual(self.actions(), ["metadata", "update", "eval", "fake rebuild"])
+
+        self.log.unlink()
+        self.lock.write_text(json.dumps(self.lock_for(self.commits[1], ref="channel-edge")))
+        self.saved = self.lock.read_bytes()
+        status, error = self.update(self.lock_for(self.commits[0], ref="channel-edge"))
+        self.assert_refused(status, error, "does not include the installed")
+
+        self.log.unlink()
+        status, error = self.update(self.lock_for(self.commits[0], ref="channel-edge"), "--allow-downgrade")
+        self.assertEqual(status, 0, error)
+        self.assertEqual(self.actions(), ["metadata", "update", "eval", "fake rebuild"])
+
+        self.log.unlink()
+        self.lock.write_text(json.dumps(self.lock_for(self.commits[1], ref="channel-edge")))
+        self.saved = self.lock.read_bytes()
+        status, error = self.update(self.lock_for(self.unreviewed, ref="channel-edge"), "--allow-downgrade")
+        self.assert_refused(status, error, "not in the reviewed history")

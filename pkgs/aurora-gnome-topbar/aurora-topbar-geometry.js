@@ -16,6 +16,18 @@ export const SHELL_PRIVACY_MARGIN_LOGICAL = 6.5;
 // buttons carry outside their inset highlight.
 const PILL_GLOW_GAP = 1;
 const PILL_TRANSPARENT_BORDER = 3;
+// Breathing space between the visible kernel privacy dot bounding box and the
+// visible hover/checked pill edge (logical pixels). Combined with the split
+// button's 6 px inner padding, this places the clock text ~1 dot-width clear
+// of the dot while keeping the hover pill cleanly outside the dot rim.
+const INDICATOR_DOT_GAP = 1;
+const INDICATOR_STATES = new Set(['off', 'camera', 'mic', 'both']);
+const INDICATOR_STYLES = new Set(['none', 'dot', 'outline', 'bar']);
+export const LAYOUT_MODES = Object.freeze(['split', 'right']);
+
+export function normalizeLayoutMode(mode) {
+    return mode === 'right' ? 'right' : 'split';
+}
 
 // Pure aspect-ratio fallback width (width / notchRows) used only on older
 // kernels that expose apple,notch-height in DT without cutout_geometry or
@@ -339,6 +351,255 @@ export function projectCutout(cutout, monitorWidth, monitorHeight, transform = 0
 }
 
 /**
+ * Minimum horizontal inset in native pixels at vertical offset @y from a
+ * rounded corner edge of radius @radius to clear the corner arc (matches
+ * dcp_panel_corner_x_inset in drivers/gpu/drm/apple/dcp-notch.h).
+ */
+export function cornerXInset(radius, y = 0) {
+    if (!Number.isInteger(radius) || radius <= 0)
+        return 0;
+    if (!Number.isInteger(y) || y <= 0)
+        return radius;
+    if (y >= radius)
+        return 0;
+    const v = y * (2 * radius - y);
+    let root = Math.floor(Math.sqrt(v));
+    while ((root + 1) * (root + 1) <= v)
+        root++;
+    while (root * root > v)
+        root--;
+    return Math.max(0, radius - root);
+}
+
+/**
+ * Parse /sys/class/drm/cardN-eDP-M/panel_geometry (linux#6121 + linux#6141 ABI):
+ * key-value lines describing full native panel geometry, outer corner radii,
+ * and derived safe-area top/bottom insets in native full-panel pixels.
+ * Unknown keys are ignored for forward compatibility.
+ */
+export function parsePanelGeometry(text) {
+    if (typeof text !== 'string')
+        return null;
+
+    let panelWidth = 0;
+    let panelHeight = 0;
+    let cornerRadius = null;
+    let cornerExponent = 2000;
+    let notchRows = 0;
+    let scanoutOffsetY = 0;
+    let safeAreaTopInsets = null;
+    let safeAreaBottomInsets = null;
+
+    const parseInts = (parts, count) => {
+        if (parts.length !== count)
+            return null;
+        if (parts.some(item => !/^\d+$/.test(item)))
+            return null;
+        return parts.map(Number);
+    };
+
+    for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line)
+            continue;
+        const [key, ...rest] = line.split(/\s+/);
+        switch (key) {
+        case 'panel_width': {
+            const vals = parseInts(rest, 1);
+            if (!vals || vals[0] <= 0)
+                return null;
+            panelWidth = vals[0];
+            break;
+        }
+        case 'panel_height': {
+            const vals = parseInts(rest, 1);
+            if (!vals || vals[0] <= 0)
+                return null;
+            panelHeight = vals[0];
+            break;
+        }
+        case 'corner_radius': {
+            const vals = parseInts(rest, 4);
+            if (!vals)
+                return null;
+            cornerRadius = {
+                topLeft: vals[0],
+                topRight: vals[1],
+                bottomRight: vals[2],
+                bottomLeft: vals[3],
+            };
+            break;
+        }
+        case 'corner_exponent': {
+            const vals = parseInts(rest, 1);
+            if (!vals || vals[0] < 2000)
+                return null;
+            cornerExponent = vals[0];
+            break;
+        }
+        case 'notch_rows': {
+            const vals = parseInts(rest, 1);
+            if (!vals)
+                return null;
+            notchRows = vals[0];
+            break;
+        }
+        case 'scanout_offset_y': {
+            const vals = parseInts(rest, 1);
+            if (!vals)
+                return null;
+            scanoutOffsetY = vals[0];
+            break;
+        }
+        case 'safe_area_top_insets': {
+            const vals = parseInts(rest, 2);
+            if (!vals)
+                return null;
+            safeAreaTopInsets = {left: vals[0], right: vals[1]};
+            break;
+        }
+        case 'safe_area_bottom_insets': {
+            const vals = parseInts(rest, 2);
+            if (!vals)
+                return null;
+            safeAreaBottomInsets = {left: vals[0], right: vals[1]};
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    if (panelWidth <= 0 || panelHeight <= 0 ||
+        notchRows >= panelHeight || scanoutOffsetY >= panelHeight)
+        return null;
+    if (safeAreaTopInsets &&
+        safeAreaTopInsets.left + safeAreaTopInsets.right >= panelWidth)
+        return null;
+
+    return {
+        panelWidth,
+        panelHeight,
+        cornerRadius,
+        cornerExponent,
+        notchRows,
+        scanoutOffsetY,
+        safeAreaTopInsets,
+        safeAreaBottomInsets,
+    };
+}
+
+/**
+ * Read /sys/class/drm/cardN-<connector>/panel_geometry for a built-in display.
+ * Returns null when the ABI attribute is absent, ambiguous across DRM cards,
+ * or malformed.
+ */
+export function readPanelGeometry(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {
+    if (!connector)
+        return null;
+    const drm = Gio.File.new_for_path(drmPath);
+    let enumerator;
+    let found = null;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            const match = /^card[0-9]+-(.+)$/.exec(name);
+            if (!match || match[1] !== connector)
+                continue;
+            const file = drm.get_child(name).get_child('panel_geometry');
+            if (!file.query_exists(null))
+                continue;
+            const [, bytes] = file.load_contents(null);
+            const parsed = parsePanelGeometry(DECODER.decode(bytes));
+            if (parsed) {
+                if (found)
+                    return null;
+                found = parsed;
+            }
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+        return null;
+    } finally {
+        enumerator?.close(null);
+    }
+    return found;
+}
+
+/**
+ * Project native top-bar safe-area corner insets from panel_geometry into
+ * logical stage pixels.
+ *
+ * Uses kernel safe_area_top_insets directly when exported (linux#6141),
+ * falling back to corner_radius + scanout_offset_y math on linux#6121 kernels,
+ * and returning {left: 0, right: 0} when the ABI is absent, the display is in
+ * notch-hidden mode, rotated, or running a non-matching aspect ratio.
+ */
+export function projectTopBarInsets(panelGeometry, monitorWidth, monitorHeight, transform = 0) {
+    const zero = {left: 0, right: 0};
+    if (!panelGeometry || !monitorWidth || !monitorHeight || transform !== 0)
+        return zero;
+
+    const {
+        panelWidth, panelHeight, cornerRadius, notchRows = 0,
+        scanoutOffsetY = 0, safeAreaTopInsets = null,
+    } = panelGeometry;
+    if (!Number.isInteger(panelWidth) || panelWidth <= 0 ||
+        !Number.isInteger(panelHeight) || panelHeight <= 0)
+        return zero;
+
+    const scale = monitorWidth / panelWidth;
+    if (!Number.isFinite(scale) || scale <= 0)
+        return zero;
+
+    const fullHeight = panelHeight * scale;
+    let hidden = false;
+    if (notchRows > 0) {
+        const hiddenHeight = (panelHeight - notchRows) * scale;
+        hidden = Math.abs(monitorHeight - hiddenHeight) < Math.abs(monitorHeight - fullHeight);
+    }
+
+    const expectedHeight = hidden
+        ? (panelHeight - notchRows) * scale
+        : (panelHeight - scanoutOffsetY) * scale;
+    if (Math.abs(monitorHeight - expectedHeight) > 2 &&
+        Math.abs(monitorHeight - fullHeight) > 2)
+        return zero;
+
+    let nativeLeft = 0;
+    let nativeRight = 0;
+    if (hidden) {
+        const effectiveScanoutY = Math.max(scanoutOffsetY, notchRows);
+        if (safeAreaTopInsets && scanoutOffsetY >= notchRows) {
+            nativeLeft = safeAreaTopInsets.left;
+            nativeRight = safeAreaTopInsets.right;
+        } else if (cornerRadius) {
+            nativeLeft = cornerXInset(cornerRadius.topLeft, effectiveScanoutY);
+            nativeRight = cornerXInset(cornerRadius.topRight, effectiveScanoutY);
+        }
+    } else if (safeAreaTopInsets) {
+        nativeLeft = safeAreaTopInsets.left;
+        nativeRight = safeAreaTopInsets.right;
+    } else if (cornerRadius) {
+        nativeLeft = cornerXInset(cornerRadius.topLeft, scanoutOffsetY);
+        nativeRight = cornerXInset(cornerRadius.topRight, scanoutOffsetY);
+    }
+
+    const maxInset = Math.floor(monitorWidth / 4);
+    const left = nativeLeft > 0
+        ? Math.min(maxInset, Math.ceil(nativeLeft * scale - 1e-6))
+        : 0;
+    const right = nativeRight > 0
+        ? Math.min(maxInset, Math.ceil(nativeRight * scale - 1e-6))
+        : 0;
+
+    return {left, right};
+}
+
+/**
  * Determine whether Main.panel needs an explicit height override to enclose
  * the display cutout/notch band in logical stage pixels. Returns the integer
  * target height when the cutout band exceeds the panel's natural height, or
@@ -355,16 +616,224 @@ export function computePanelHeight(minPanelHeight, naturalPanelHeight = 0) {
 }
 
 /**
+ * Parse /sys/class/drm/cardN-eDP-M/capture_indicator (and its CAPTURE_INDICATOR
+ * KOBJ_CHANGE uevent property):
+ *   state x y w h style
+ * Returns null when off, malformed, or zero-sized.
+ */
+export function parseCaptureIndicator(text) {
+    if (typeof text !== 'string')
+        return null;
+    const items = text.trim().split(/\s+/);
+    if (items.length !== 6)
+        return null;
+    const [state, xStr, yStr, wStr, hStr, style] = items;
+    if (!INDICATOR_STATES.has(state) || !INDICATOR_STYLES.has(style))
+        return null;
+    if (![xStr, yStr, wStr, hStr].every(s => /^\d+$/.test(s)))
+        return null;
+    const [x, y, width, height] = [xStr, yStr, wStr, hStr].map(Number);
+    if (state === 'off' || style === 'none' || width <= 0 || height <= 0)
+        return null;
+    return {state, x, y, width, height, style};
+}
+
+/**
+ * Parse the preferred native panel width from /sys/class/drm/cardN-<conn>/modes
+ * (DRM lists the preferred native mode first).
+ */
+export function parsePreferredPanelWidth(modesText) {
+    if (typeof modesText !== 'string')
+        return 0;
+    const match = /^\s*(\d+)x(\d+)/m.exec(modesText);
+    if (!match)
+        return 0;
+    const width = Number(match[1]);
+    return Number.isInteger(width) && width > 0 ? width : 0;
+}
+
+/**
+ * Read the preferred native panel width for @connector from DRM sysfs.
+ */
+export function readPreferredPanelWidth(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {
+    if (!connector)
+        return 0;
+    const drm = Gio.File.new_for_path(drmPath);
+    let enumerator;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            const match = /^card[0-9]+-(.+)$/.exec(name);
+            if (!match || match[1] !== connector)
+                continue;
+            const file = drm.get_child(name).get_child('modes');
+            if (!file.query_exists(null))
+                continue;
+            const [, bytes] = file.load_contents(null);
+            return parsePreferredPanelWidth(DECODER.decode(bytes));
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+    } finally {
+        enumerator?.close(null);
+    }
+    return 0;
+}
+
+/**
+ * Native-panel-pixel to logical-pixel scale factor for capture_indicator.
+ *
+ * Kernel capture_indicator coordinates are always in native physical scanout
+ * pixels, even under fractional compositor scaling or display-controller
+ * scaled virtual modes (e.g. 3212x2008@2x on a 2408x1506 native panel).
+ * Dividing logical monitor width by native panel width stays exact in both
+ * cases; logicalScale (1 / monitorScale) is used only as a fallback.
+ */
+export function computeNativeIndicatorScale({
+    cutoutProj = null,
+    nativePanelWidth = 0,
+    monitorWidth = 0,
+    logicalScale = 0,
+} = {}) {
+    if (cutoutProj && Number.isFinite(cutoutProj.scale) && cutoutProj.scale > 0)
+        return cutoutProj.scale;
+    if (Number.isFinite(nativePanelWidth) && nativePanelWidth > 0 &&
+        Number.isFinite(monitorWidth) && monitorWidth > 0)
+        return monitorWidth / nativePanelWidth;
+    if (Number.isFinite(logicalScale) && logicalScale > 0)
+        return 1 / logicalScale;
+    return 0.5;
+}
+
+/**
+ * Read the current kernel capture indicator state for @connector from DRM sysfs.
+ */
+export function readCaptureIndicator(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {
+    if (!connector)
+        return null;
+    const drm = Gio.File.new_for_path(drmPath);
+    let enumerator;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            const match = /^card[0-9]+-(.+)$/.exec(name);
+            if (!match || match[1] !== connector)
+                continue;
+            const file = drm.get_child(name).get_child('capture_indicator');
+            if (!file.query_exists(null))
+                continue;
+            const [, bytes] = file.load_contents(null);
+            return parseCaptureIndicator(DECODER.decode(bytes));
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+    } finally {
+        enumerator?.close(null);
+    }
+    return null;
+}
+
+/**
+ * Combine an optional projected cutout with an optional live kernel capture
+ * indicator rect into a single logical-pixel keepout for SplitClockBox.
+ *
+ * - On cutout panels (notch or PROLED pill), keeps the cutout keepout and
+ *   expands whichever side a live indicator (e.g. style=dot right of the
+ *   cutout) extends into so the split clock never overlaps the dot.
+ * - On notchless/basic panels (or cropped mode), leaves the clock centred
+ *   while off or while a thin top-edge bar sits clear above the text, and
+ *   opens a gap around a live dot so the dot sits cleanly between date and time.
+ */
+export function computeIndicatorKeepout(cutoutProj, indicator, {
+    scale = 0,
+    panelWidth = 0,
+} = {}) {
+    const effScale = cutoutProj?.scale ?? scale;
+    let indLeft = null;
+    let indRight = null;
+    let indTop = 0;
+    let indHeight = 0;
+
+    if (indicator && Number.isFinite(effScale) && effScale > 0 && indicator.style !== 'bar') {
+        indLeft = indicator.x * effScale;
+        indRight = (indicator.x + indicator.width) * effScale;
+        indTop = indicator.y * effScale;
+        indHeight = indicator.height * effScale;
+    }
+
+    if (cutoutProj) {
+        let left = cutoutProj.left;
+        let right = cutoutProj.right;
+        let leftGap = cutoutProj.actorGap;
+        let rightGap = cutoutProj.actorGap;
+
+        if (indLeft !== null && indRight !== null) {
+            const dotActorGap = INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER;
+            const curLeftEdge = left - leftGap;
+            const indLeftEdge = indLeft - dotActorGap;
+            if (indLeftEdge < curLeftEdge) {
+                left = indLeft;
+                leftGap = dotActorGap;
+            }
+            const curRightEdge = right + rightGap;
+            const indRightEdge = indRight + dotActorGap;
+            if (indRightEdge > curRightEdge) {
+                right = indRight;
+                rightGap = dotActorGap;
+            }
+        }
+
+        return {
+            ...cutoutProj,
+            left,
+            right,
+            leftGap,
+            rightGap,
+        };
+    }
+
+    if (indLeft === null || indRight === null || panelWidth <= 0)
+        return null;
+
+    const minStandaloneGap = -Math.floor((indRight - indLeft) / 2);
+    const dotActorGap = Math.max(minStandaloneGap, INDICATOR_DOT_GAP - PILL_TRANSPARENT_BORDER);
+    return {
+        left: indLeft,
+        right: indRight,
+        center: (indLeft + indRight) / 2,
+        width: indRight - indLeft,
+        top: indTop,
+        height: indHeight,
+        notchHeight: 0,
+        minPanelHeight: 0,
+        attached: false,
+        scale: effScale,
+        scaleY: effScale,
+        indicatorClearance: INDICATOR_DOT_GAP,
+        visibleClearance: INDICATOR_DOT_GAP,
+        actorGap: dotActorGap,
+        leftGap: dotActorGap,
+        rightGap: dotActorGap,
+    };
+}
+
+/**
  * Compute local allocations for SplitClockBox inside Main.panel._centerBox.
  *
  * Panel.vfunc_allocate places _centerBox at:
  *   x1 = Math.ceil(Math.max(0, (panelWidth - centerWidth + workAreaOffset) / 2))
  *
  * By picking totalWidth = 2 * halfWidth symmetrically around panelCenter,
- * dateBox's right edge lands exactly at cutoutLeft - actorGap and timeBox's
- * left edge lands exactly at cutoutRight + actorGap even when dateWidth and
+ * dateBox's right edge lands exactly at cutoutLeft - leftGap and timeBox's
+ * left edge lands exactly at cutoutRight + rightGap even when dateWidth and
  * timeWidth differ, when a side dock shifts workAreaOffset, or when a cutout
- * is off-centre.
+ * or live indicator is off-centre.
  */
 export function computeSplitLayout({
     panelWidth,
@@ -372,6 +841,8 @@ export function computeSplitLayout({
     cutoutLeft,
     cutoutRight,
     actorGap,
+    leftGap = actorGap,
+    rightGap = actorGap,
     dateWidth,
     timeWidth,
 }) {
@@ -381,11 +852,11 @@ export function computeSplitLayout({
     const panelCenter = (panelWidth + workAreaOffset) / 2;
     const cutoutCenter = (cutoutLeft + cutoutRight) / 2;
 
-    const dateRight = Math.max(0, Math.floor(cutoutLeft - actorGap));
+    const dateRight = Math.max(0, Math.floor(cutoutLeft - leftGap));
     const clampedDateWidth = Math.min(Math.max(0, Math.ceil(dateWidth)), dateRight);
     const dateLeft = dateRight - clampedDateWidth;
 
-    const timeLeft = Math.min(panelWidth, Math.ceil(cutoutRight + actorGap));
+    const timeLeft = Math.min(panelWidth, Math.ceil(cutoutRight + rightGap));
     const clampedTimeWidth = Math.min(Math.max(0, Math.ceil(timeWidth)), panelWidth - timeLeft);
     const timeRight = timeLeft + clampedTimeWidth;
 

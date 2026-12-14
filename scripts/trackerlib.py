@@ -63,16 +63,24 @@ def edit_pins_text(text, pins):
             raise ValueError(f'{key}: the tracker only updates existing pins')
         start = text.index(json.dumps(key) + ':')
         open_at = text.index('{', start)
-        close_at = text.index('}', open_at)
+        # A pin can contain nested extra_sources, including a separately
+        # pinned Stage 1 with the same commit and hashes as Stage 2.
+        close_at = json.JSONDecoder().raw_decode(text, open_at)[1] - 1
         block = text[open_at:close_at]
         for field, value in pin.items():
             if original[key].get(field) == value:
                 continue
             if field in original[key]:
-                pattern = re.compile(re.escape(json.dumps(field)) + r'(\s*:\s*)' + re.escape(json.dumps(original[key][field])))
+                name = re.escape(json.dumps(field))
+                # Keep nested component fields out of the top-level match.
+                indent = re.search(r'\n([ \t]+)"', block)
+                if indent and 'extra_sources' in original[key]:
+                    name = '^' + indent[1] + name
+                old = re.escape(json.dumps(original[key][field]))
+                pattern = re.compile('(' + name + r'\s*:\s*)' + old, re.MULTILINE)
                 if len(pattern.findall(block)) != 1:
                     raise ValueError(f'{key}.{field}: not found exactly once in sources.json')
-                block = pattern.sub(lambda m: json.dumps(field) + m[1] + json.dumps(value), block)
+                block = pattern.sub(lambda m: m[1] + json.dumps(value), block)
             else:
                 indent = re.search(r'\n([ \t]+)"', block)[1]
                 block = block.rstrip() + f',\n{indent}{json.dumps(field)}: {json.dumps(value)}\n' + indent[:-2]

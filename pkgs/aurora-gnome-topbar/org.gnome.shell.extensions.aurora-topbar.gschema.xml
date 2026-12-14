@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.aurora-topbar" path="/org/gnome/shell/extensions/aurora-topbar/">
+    <key name="layout" type="s">
+      <choices>
+        <choice value="split"/>
+        <choice value="right"/>
+      </choices>
+      <default>'split'</default>
+      <summary>Top-bar clock layout on cutout displays</summary>
+      <description>How to place the top-bar clock on built-in displays with a camera notch or cutout: 'split' places the date and time on either side of the cutout (default), while 'right' moves the clock to the far right beside the system icons.</description>
+    </key>
     <key name="match-cutout-height" type="b">
       <default>true</default>
       <summary>Fit top bar around camera cutout</summary>
