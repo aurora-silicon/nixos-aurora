@@ -42,6 +42,26 @@ def validate_run(metadata, commit, ancestor=None):
     cache_inputs.validate_build(metadata, ancestor or (lambda source: source == commit))
 
 
+def candidates_for(package, expected, available):
+    # The cache collector visits artifacts by name within each run. When
+    # both kernel names cover the same outputs, it keeps the first complete
+    # export. Independent builds can have different NARs at those paths.
+    kernels = ('kernel', 'kernel-edge')
+    sources = (package,)
+    if package in kernels and all(name in expected for name in kernels):
+        regular, edge = (expected[name] for name in kernels)
+        if (regular['drvPath'] == edge['drvPath']
+                and set(regular['outputs']) == set(edge['outputs'])):
+            sources = kernels
+    candidates = [(run, artifact, source) for source in sources
+                  for run, artifact in available.get('nix-' + source + '-closure', [])]
+    if len(sources) > 1:
+        # Match the automatic publication plan. A stable sort keeps the
+        # regular export first when both were produced in the same run.
+        candidates.sort(key=lambda item: (item[0].get('created_at', ''), item[0]['id']), reverse=True)
+    return candidates
+
+
 def import_build(commit, packages):
     expected = cache_inputs.expected_outputs()
     if not packages or not set(packages) <= expected.keys():
@@ -84,7 +104,7 @@ def import_build(commit, packages):
     for package in packages:
         if package in guests_available:
             continue
-        candidates = available.get('nix-' + package + '-closure', [])
+        candidates = candidates_for(package, expected, available)
         if not candidates:
             if package in GUEST_PACKAGES:
                 raise ValueError(f'Build and attest {package} for this commit before building its ARM image')
@@ -93,9 +113,9 @@ def import_build(commit, packages):
             print(f'{package}: using standard Nix substitution or source build')
             continue
         imported = False
-        for run_meta, artifact in candidates:
+        for run_meta, artifact, producer in candidates:
             run_id, source_commit = run_meta['id'], run_meta['head_sha']
-            gcp_invocations = cache_inputs.gcp_build_invocations(run_meta, package, api=fetch_jobs)
+            gcp_invocations = cache_inputs.gcp_build_invocations(run_meta, producer, api=fetch_jobs)
             provenance = {}
             auth_kwargs = {'gcp_invocations': gcp_invocations, 'provenance': provenance} if gcp_invocations else {}
             with cache_inputs.authenticated_artifact(artifact, source_commit, **auth_kwargs) as source:
@@ -115,6 +135,8 @@ def import_build(commit, packages):
                 admitted_hashes.update(hashes)
                 record = {'package': package, 'run': run_id, 'source_commit': source_commit, 'artifact': artifact['id'],
                           'artifact_digest': artifact['digest'], 'expected': expected[package]}
+                if producer != package:
+                    record['source_package'] = producer
                 if provenance:
                     record['gcp_provenance'] = {**provenance, 'run_id': run_id}
                 proofs.append(record)
