@@ -26,10 +26,16 @@ Stage 2 goes only to the file this boot's Stage 1 loads and never takes the
 running Stage 2 back to an older aura (fedora-aurora#452). install applies
 them to the direct replacement too.
 
-  nixos_stage2.py install|check|commit|guard
+  nixos_stage2.py [--boot-file boot.bin|boot-ctxr.bin] install|check|commit|guard
 
-All inputs come from the environment (see main()); the shell entry points in
-scripts/install-stage2.sh and modules/installed.nix set them.
+--boot-file (aurora.stage2.bootFile) names the m1n1/ file the enrolled
+Stage 1 loads when that is not the packaged one, such as an older Mach-O
+install that still loads boot.bin. It is a checked destination only: the
+file must exist, boot-ctxr.bin needs a CTXR selection, Stage 1 must trial
+(1.0.0b4 on), so the previous image stays live until the trial commits, and
+bootchain.py's Stage 1 check must show this boot loaded that file.
+Every other input comes from the environment (see main()); the shell entry
+points in scripts/install-stage2.sh and modules/installed.nix set them.
 """
 import argparse
 from dataclasses import dataclass
@@ -88,11 +94,17 @@ class Entry:
 
 
 ALLOW_DOWNGRADE_FLAG = '/var/lib/aurora-stage2/allow-downgrade'
+BOOT_FILES = ('boot.bin', 'boot-ctxr.bin')
 
 
 class NixosUpdate(bootchain.Update):
-    def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
+    def __init__(self, root=Path('/'), env=None, allow_downgrade=False, boot_file=None):
         super().__init__(root, env, allow_downgrade)
+        if boot_file is not None and boot_file not in BOOT_FILES:
+            raise Refused(f'invalid Stage 2 boot filename: {boot_file!r}')
+        # Only the command line names it: an inherited environment variable
+        # must not move installs, trials and commits to another file.
+        self.boot_file = boot_file
         self._generations = None
         # nixos-rebuild runs the bootloader install under systemd-run, which drops
         # the caller's environment, so a one-run downgrade is a flag file that
@@ -116,19 +128,103 @@ class NixosUpdate(bootchain.Update):
             return self.path(self.env['AURORA_STAGE2_DIR']) / 'aura.bin'
         return super().aura_path()
 
-    def boot_file(self, default):
-        name = self.env.get('AURORA_STAGE2_BOOT_FILE', default)
-        if name not in ('boot.bin', 'boot-ctxr.bin'):
-            raise Refused(f'invalid Stage 2 boot filename: {name!r}')
-        return name
+    def boot_name(self, default):
+        """The m1n1/ file the Stage 2 goes to: `default`, or the checked --boot-file."""
+        if self.boot_file is None:
+            return default
+        if self.boot_file == 'boot-ctxr.bin' and not self.ctxr_board():
+            raise Refused('--boot-file boot-ctxr.bin needs a CTXR selection (an aura without the monitor '
+                          'on a Mach-O Mac), and this Mac has none: its Stage 1 loads the combined '
+                          'boot.bin, which would no longer be refreshed')
+        return self.boot_file
 
     def target(self):
-        if 'AURORA_STAGE2_BOOT_FILE' not in self.env:
+        if self.boot_file is None:
             return super().target()
         name = self.env.get('TARGET')
         if not name:
             raise Refused('the entry point has not mounted a target ESP')
-        return self.path(name).with_name(self.boot_file('boot.bin'))
+        return self.path(name).with_name(self.boot_name(None))
+
+    def check_boot_file(self, target):
+        """Refuse an explicit --boot-file this boot cannot vouch for, before any write.
+
+        bootchain.py's stage1_hold() then decides whether this boot shows
+        that Stage 1 loads it; a hold keeps the ESP as it is.
+        """
+        if self.boot_file is None:
+            return
+        relative = self.esp_relative(target)
+        if target.is_symlink() or not target.is_file():
+            raise Refused(f'--boot-file {self.boot_file}: {relative} does not exist, so the enrolled '
+                          'Stage 1 does not load it')
+        if not self.supports_trial():
+            version = self.stage1_version()[0] or 'of unknown version'
+            raise Refused(f'--boot-file {self.boot_file} needs aura Stage 1 1.0.0b4 or later, which '
+                          'trials the new image and keeps the previous one live until the trial commits; '
+                          f'Stage 1 {version} would have {relative} replaced directly')
+
+    def stage1_hold(self, target):
+        hold = super().stage1_hold(target)
+        if hold is not None or self.boot_file is None:
+            return hold
+        # For an explicit --boot-file on Stage 1 b4-b11 (which does not record a
+        # loaded-image digest), require positive matching version evidence rather
+        # than letting a missing running version or untagged/empty target pass.
+        version, aura = self.stage1_version()
+        release = bootchain.aura_release(version, aura)
+        if not self.stage1_loaded() and release is not None and bootchain.TRIAL_STAGE1 <= release < bootchain.RECORDING_STAGE1:
+            relative = self.esp_relative(target)
+            running, built = self.stage2_version()[0], bootchain.aura_tag(target.read_bytes())
+            if not running:
+                return (f'Stage 1 {version} does not record what it loaded and this boot has no '
+                        f'running Stage 2 version, so it cannot be shown to load {relative}')
+            if not built:
+                return (f'Stage 1 {version} does not record what it loaded and {relative} has no '
+                        f'aura version tag, so it cannot be shown to load {relative}')
+            if running != built:
+                return (f'Stage 2 {running} booted, but {relative} holds aura {built}, '
+                        f'so Stage 1 {version} loads another file')
+        return None
+
+    def check_other_trial(self, target):
+        """Refuse switching Stage 2 destinations while an updater-owned trial for another destination is active."""
+        esp = self.path(self.env.get('ESP_ROOT', '/boot/efi'))
+        marker = esp / 'aura-try'
+        if not marker.exists() and not marker.is_symlink():
+            return
+        try:
+            current = self.marker(marker)
+        except Refused:
+            return
+        if not current:
+            return
+        state, marked = current
+        def rel(path):
+            return path.relative_to(esp).as_posix() if path.is_relative_to(esp) else str(path)
+        target_relative = rel(target.with_name(target.name + '.next'))
+        if marked == target_relative:
+            return
+        for name in BOOT_FILES:
+            other_candidate = target.with_name(name + '.next')
+            other_relative = rel(other_candidate)
+            if marked != other_relative:
+                continue
+            other_receipt = other_candidate.with_name(other_candidate.name + '.json')
+            if not (other_receipt.is_file() or self.has_pending_attempt(other_candidate, other_relative)):
+                return
+            if state == 'armed':
+                raise Refused(
+                    f'a Stage 2 trial for {other_relative} is armed on the ESP; '
+                    f'reboot to finish it or withdraw it under its current bootFile '
+                    f'before switching Stage 2 to {rel(target)}'
+                )
+            if state == 'spent' and self.chosen('aurora,trial') == other_relative:
+                raise Refused(
+                    f'a Stage 2 trial for {other_relative} is running and uncommitted; '
+                    f'wait for it to commit or reboot before switching Stage 2 to {rel(target)}'
+                )
+            return
 
     # Generations the active bootloader lists, matching install-grub.pl or
     # systemd-boot-builder.py.
@@ -316,15 +412,17 @@ class NixosUpdate(bootchain.Update):
         directory = self.path(self.env['AURORA_STAGE2_DIR'])
         board = self.ctxr_board()
         if board:
-            return directory / 'ctxr' / f'boot-ctxr-{board.removeprefix("apple,")}.bin', self.boot_file('boot-ctxr.bin')
-        return directory / 'boot.bin', self.boot_file('boot.bin')
+            return directory / 'ctxr' / f'boot-ctxr-{board.removeprefix("apple,")}.bin', self.boot_name('boot-ctxr.bin')
+        return directory / 'boot.bin', self.boot_name('boot.bin')
 
     def check(self):
         """Before a switch: refuse a Stage 2 change the listed generations cannot boot."""
         source, name = self.selected_source()
+        target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
+        self.check_other_trial(target)
         if not source.is_file():
             return  # The installer only warns; nothing is written.
-        target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
+        self.check_boot_file(target)
         payload = source.read_bytes()
         try:
             # The bytes install would write; a signing failure is install's to report.
@@ -352,6 +450,8 @@ class NixosUpdate(bootchain.Update):
         target = self.target()
         if target.is_symlink():
             raise Refused('Stage 2 target is a symlink')
+        self.check_boot_file(target)
+        self.check_other_trial(target)
         previous = target.read_bytes() if target.exists() else None
         if previous == payload:
             # Back to the live image: a newer candidate must not boot instead.
@@ -376,6 +476,8 @@ class NixosUpdate(bootchain.Update):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--boot-file', choices=BOOT_FILES,
+                        help='the m1n1/ file the enrolled Stage 1 loads, when it is not the packaged one')
     parser.add_argument('mode', choices=('install', 'check', 'commit', 'guard'))
     args = parser.parse_args(argv)
     env = dict(os.environ)
@@ -396,7 +498,7 @@ def main(argv=None):
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open('a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
-            update = NixosUpdate(Path(env.get('AURORA_STAGE2_ROOT', '/')), env)
+            update = NixosUpdate(Path(env.get('AURORA_STAGE2_ROOT', '/')), env, boot_file=args.boot_file)
             getattr(update, args.mode)()
     except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f'aurora-stage2 {args.mode}: {error}; {kept}', file=sys.stderr)

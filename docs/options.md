@@ -1025,6 +1025,17 @@ ESP Stage 2 filename configured in the enrolled Stage 1, relative to
 m1n1/. Null uses the packaged layout. Existing Mach-O installations
 may still load boot.bin and must select it explicitly. This changes
 the update and trial target, not the board-specific image or Stage 1.
+It is a checked destination: the file must exist, "boot-ctxr.bin"
+needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+previous image stays live until the trial commits), and the boot must
+show that Stage 1 loaded this file. Stage 1 b12 and later verify the
+recorded image digest. Versions b4 through b11 compare the aura version
+tag, so they cannot distinguish two builds with the same tag.
+
+With an explicit filename, a failed check blocks `nixos-rebuild switch`
+and `nixos-rebuild boot` before the bootloader menu changes. The install
+hook checks again before writing Stage 2. Correct the filename or remove
+the override to return to packaged-layout handling.
 
 **Type:** null or one of "boot.bin", "boot-ctxr.bin"
 
