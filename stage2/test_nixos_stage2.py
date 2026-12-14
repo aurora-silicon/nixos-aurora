@@ -309,6 +309,8 @@ class NixosTrialTests(unittest.TestCase):
 
     def test_explicit_boot_bin_is_trialled_and_committed_on_macho(self):
         ctxr = self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.target.read_bytes())
         payload = self.stage2(image(dtb('j614s', 't6040')))
         self.explicit().install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
@@ -323,6 +325,8 @@ class NixosTrialTests(unittest.TestCase):
 
     def test_explicit_boot_file_fallback_keeps_the_previous_image(self):
         ctxr = self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        self.loaded(self.target.read_bytes())
         self.stage2(image(dtb('j614s', 't6040')))
         self.explicit().install()
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')  # Stage 1 fell back.
@@ -392,6 +396,82 @@ class NixosTrialTests(unittest.TestCase):
         self.assertIn('Stage 2 1.0.0b5 booted, but m1n1/boot.bin holds aura 1.0.0b10',
                       ''.join(call.args[0] for call in stderr.write.call_args_list))
         self.assertEqual(ctxr.read_bytes(), b'UNUSED-CTXR')
+
+    def test_explicit_boot_file_on_b5_requires_positive_enrollment_evidence(self):
+        self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b5\0')
+        self.put('/stage2/aura.bin', b'AURA##aura_ver##1.0.0b10\0')
+        self.stage2(image(dtb('j614s', 't6040'), aura=b'AURA##aura_ver##1.0.0b10\0'))
+        stage2_ver = self.root / 'proc/device-tree/chosen/asahi,m1n1-stage2-version'
+        cases = (
+            ('missing running Stage 2 version', None, b'AURA##aura_ver##1.0.0b5\0GOOD-STAGE2', 'no running Stage 2 version'),
+            ('untagged target file', b'1.0.0b5\0', b'GOOD-STAGE2', 'has no aura version tag'),
+            ('empty target file', b'1.0.0b5\0', b'', 'has no aura version tag'),
+        )
+        for label, running, target_bytes, expected in cases:
+            with self.subTest(label):
+                if running is None:
+                    stage2_ver.unlink(missing_ok=True)
+                else:
+                    self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', running)
+                self.target.write_bytes(target_bytes)
+                before = self.esp()
+                with patch('sys.stderr') as stderr:
+                    self.explicit().install()
+                self.assertEqual(self.esp(), before)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertFalse(self.attempts.exists() and list(self.attempts.iterdir()))
+                self.assertIn(expected, ''.join(call.args[0] for call in stderr.write.call_args_list))
+
+        # Default (non---boot-file) behavior on Stage 1 b5 with missing evidence is preserved.
+        stage2_ver.unlink(missing_ok=True)
+        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
+        self.install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+
+    def test_switching_destination_refuses_while_other_trial_is_active(self):
+        ctxr = self.macho()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
+        payload = self.stage2(image(dtb('j614s', 't6040')))
+        self.put('/stage2/ctxr/boot-ctxr-j614s.bin', payload)
+        ctxr.write_bytes(payload)  # Default boot-ctxr.bin is already live.
+        self.loaded(self.target.read_bytes())
+        self.explicit('boot.bin').install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+        # Removing --boot-file before reboot must be refused by both check and install.
+        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
+        self.env['AURORA_STAGE2_SOURCE'] = '/stage2/ctxr/boot-ctxr-j614s.bin'
+        for mode in ('check', 'install'):
+            with self.subTest(state='armed', mode=mode), self.assertRaisesRegex(Refused, r'm1n1/boot\.bin\.next is armed'):
+                getattr(self.update(), mode)()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+        # An uncommitted running trial for the other destination is also refused.
+        self.trial_boot('m1n1/boot.bin.next')
+        for mode in ('check', 'install'):
+            with self.subTest(state='spent', mode=mode), self.assertRaisesRegex(Refused, r'm1n1/boot\.bin\.next is running'):
+                getattr(self.update(), mode)()
+
+        # A foreign / hand-written marker without updater receipt or pending attempt is left alone.
+        self.marker.write_bytes(b'armed\nm1n1/boot.bin.next\n')
+        self.target.with_name('boot.bin.next.json').unlink()
+        for p in self.attempts.iterdir():
+            p.unlink()
+        self.update().check()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+        # Reverse direction: arm boot-ctxr.bin.next, then switch to --boot-file boot.bin while boot.bin is live.
+        self.marker.unlink()
+        ctxr.write_bytes(b'UNUSED-CTXR')
+        self.target.write_bytes(payload)
+        self.loaded(ctxr.read_bytes())
+        self.update().install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        for mode in ('check', 'install'):
+            with self.subTest(direction='reverse', mode=mode), self.assertRaisesRegex(Refused, r'm1n1/boot-ctxr\.bin\.next is armed'):
+                getattr(self.explicit('boot.bin'), mode)()
 
     def test_explicit_boot_file_stage1_did_not_load_is_held(self):
         # With #352's check: the name must be the bytes /chosen/aurora,boot-security records.
