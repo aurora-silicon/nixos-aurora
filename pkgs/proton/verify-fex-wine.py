@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check both FEX Wine pairs against the unmodified GE Wine tree."""
+"""Check WinePulse and both FEX Wine pairs against the unmodified GE Wine tree."""
 import argparse
 import os
 from pathlib import Path
@@ -79,7 +79,8 @@ def verify_elf(original, replacement):
         raise ValueError(f"{replacement}: runtime paths differ: {paths} -> {new_paths}")
 
 
-def verify(original, replacement):
+def verify(original, replacement, winepulse):
+    verify_elf(original / "aarch64-unix/winepulse.so", winepulse)
     for name in ("libarm64ecfex", "libwow64fex"):
         dll = Path("aarch64-windows") / f"{name}.dll"
         so = Path("aarch64-unix") / f"{name}.so"
@@ -92,5 +93,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
     parser.add_argument("replacement", type=Path)
+    parser.add_argument("winepulse", type=Path)
     args = parser.parse_args()
-    verify(args.original, args.replacement)
+    verify(args.original, args.replacement, args.winepulse)
