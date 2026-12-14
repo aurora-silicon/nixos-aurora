@@ -64,6 +64,12 @@ let
             config.services.udev.packages
           && config.systemd.services.aurora-accel-permissions.enable
           && lib.elem "multi-user.target" config.systemd.services.aurora-accel-permissions.wantedBy;
+        "16 KiB kernels demote 32 MiB PMD THP to madvise, enable 2 MiB contpte mTHP, and cap khugepaged max_ptes_none at 256, as on Fedora, ALARM and Debian" =
+          lib.any (package: (package.name or "") == "aurora-mthp-2m"
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/hugepages-32768kB/enabled - - - - madvise" (package.text or "")
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled - - - - always" (package.text or "")
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none - - - - 256" (package.text or ""))
+            config.systemd.tmpfiles.packages;
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
