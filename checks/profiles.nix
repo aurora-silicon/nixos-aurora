@@ -25,6 +25,9 @@ let
 in
 assert lib.assertMsg (lib.all (desktop: matches desktop "" false && matches desktop "-edge" true)
   [ "kde" "gnome" "minimal" ]) "Image profiles must boot the selected kernel and matching graphics packages";
+assert lib.assertMsg (lib.all (profile:
+  profile.config.services.fwupd.enable == (profile.config.aurora.desktop != "minimal"))
+  (builtins.attrValues self.nixosConfigurations)) "Only desktop images should enable fwupd by default";
 assert usesDesktopZram kde && usesDesktopZram gnome;
 assert !minimal.config.zramSwap.enable;
 assert !withDiskSwap.zramSwap.enable && (builtins.head withDiskSwap.swapDevices).device == "/dev/disk/by-label/swap";

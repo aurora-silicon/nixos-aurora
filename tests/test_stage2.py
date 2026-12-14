@@ -36,6 +36,7 @@ def load(name, path):
     return module
 
 
+stage2_parser = load('stage2', ROOT / 'scripts/stage2.py')
 check_stage2 = load('check_stage2', ROOT / 'scripts/check-stage2.py')
 prepare_stage2 = load('prepare_stage2', ROOT / 'scripts/prepare-stage2.py')
 prepare_ctxr = load('prepare_ctxr_stage2', ROOT / 'scripts/prepare-ctxr-stage2.py')
@@ -197,7 +198,17 @@ class InstallStage2Tests(unittest.TestCase):
         self.profiles = root / 'profiles'
         self.profiles.mkdir()
         self.lock = root / 'lock'
-        self.stub('aurora-stage2', f'exec {sys.executable} -I {HELPER} "$@"\n')
+        # The shell needs real paths, but the Python helper resolves paths
+        # beneath its root, including /proc/device-tree. Strip the fixture
+        # prefix at this boundary so it is applied exactly once.
+        self.stub('aurora-stage2', f"""
+export AURORA_STAGE2_ROOT={shlex.quote(str(root))}
+for key in AURORA_STAGE2_DIR AURORA_STAGE2_SOURCE AURORA_TOPLEVEL AURORA_SYSTEM_PROFILES \\
+           AURORA_DEVICE_TREE_COMPATIBLE TARGET ESP_ROOT; do
+    export "$key=${{!key#"$AURORA_STAGE2_ROOT"}}"
+done
+exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
+""")
 
     def write_source(self, data):
         (self.source / 'boot.bin').write_bytes(data)
@@ -217,16 +228,17 @@ class InstallStage2Tests(unittest.TestCase):
         path.write_text('#!/usr/bin/env bash\n' + script)
         path.chmod(0o755)
 
-    def run_install(self, *extra, device_tree=None, compatible=None):
+    def run_install(self, *extra, device_tree=None, compatible=None, options=()):
         state = self.state
         self.stub('mountpoint', f'exit {0 if state["mounted"] == "1" else 1}\n')
         self.stub('findmnt', 'case " $* " in *FSTYPE*) echo ' + state['fstype'] + ';; *SOURCE*) echo /dev/fake1;; esac\n')
         self.stub('lsblk', f'echo {state["partuuid"]}\n')
         env = dict(os.environ, PATH=f'{self.stubs}:{os.environ["PATH"]}',
+                   AURORA_STAGE2_HELPER=str(self.stubs / 'aurora-stage2'),
                    AURORA_DEVICE_TREE_ESP=str(device_tree or self.device_tree),
                    AURORA_DEVICE_TREE_COMPATIBLE=str(compatible or self.compatible),
                    AURORA_SYSTEM_PROFILES=str(self.profiles), AURORA_STAGE2_LOCK=str(self.lock))
-        return subprocess.run(['bash', str(INSTALL), str(self.source), str(self.esp), *extra], env=env,
+        return subprocess.run(['bash', str(INSTALL), *options, str(self.source), str(self.esp), *extra], env=env,
                               capture_output=True, text=True)
 
     def assert_untouched(self, result):
@@ -286,6 +298,7 @@ class InstallStage2Tests(unittest.TestCase):
                 self.stub('findmnt', 'case " $* " in *FSTYPE*) echo vfat;; *SOURCE*) echo /dev/fake1;; esac\n')
                 self.stub('lsblk', f'echo {uuid_str}\n')
                 env = dict(os.environ, PATH=f'{self.stubs}:{os.environ["PATH"]}',
+                           AURORA_STAGE2_HELPER=str(self.stubs / 'aurora-stage2'),
                            AURORA_DEVICE_TREE_CHOSEN=str(chosen),
                            AURORA_DEVICE_TREE_COMPATIBLE=str(self.compatible),
                            AURORA_SYSTEM_PROFILES=str(self.profiles), AURORA_STAGE2_LOCK=str(self.lock))
@@ -410,6 +423,85 @@ class InstallStage2Tests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_frozen()
                 self.assertEqual(self.ctxr.read_bytes(), stage2(boards=('j700',)))
+
+    # --boot-file (aurora.stage2.bootFile, nixos-aurora#282).
+
+    def test_explicit_boot_bin_goes_to_the_helper_as_an_argument(self):
+        self.compatible.write_bytes(compatible_file('j614s', 't6040'))
+        payload = stage2(boards=('j614s',))
+        self.write_ctxr_source('j614s', payload)
+        record = self.stubs / 'record'
+        self.stub('aurora-stage2', f'env > {record}\necho "$@" >> {record}\n')
+        self.device_tree.write_bytes(b'ffff-0000\0')
+        wrong_esp = self.run_install(options=('--boot-file', 'boot.bin'))
+        self.assert_untouched(wrong_esp)
+        self.assertIn('is not the ESP this Mac booted from', wrong_esp.stderr)
+        self.assertFalse(record.exists())
+
+        self.device_tree.write_bytes(self.state['partuuid'].encode() + b'\0')
+        result = self.run_install(options=('--boot-file', 'boot.bin'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = record.read_text().splitlines()
+        # The board's own image, written where the enrolled Stage 1 loads it.
+        self.assertIn(f'TARGET={self.target}', lines)
+        self.assertIn(f'AURORA_STAGE2_SOURCE={self.source}/ctxr/boot-ctxr-j614s.bin', lines)
+        self.assertEqual(lines[-1], '--boot-file boot.bin install')
+        self.assert_frozen()
+
+    def test_explicit_boot_bin_needs_a_stage1_that_trials(self):
+        # No aura Stage 1 version in the fixture: a direct replacement would drop
+        # the previous image before any boot proved the new one.
+        self.compatible.write_bytes(compatible_file('j614s', 't6040'))
+        self.write_ctxr_source('j614s', stage2(boards=('j614s',)))
+        self.ctxr.write_bytes(b'not the configured boot file')
+        result = self.run_install(options=('--boot-file', 'boot.bin'))
+        self.assert_untouched(result)
+        self.assertIn('needs aura Stage 1 1.0.0b4 or later', result.stderr)
+        self.assertEqual(self.ctxr.read_bytes(), b'not the configured boot file')
+
+        chosen = Path(self.temp.name) / 'proc/device-tree/chosen'
+        chosen.mkdir(parents=True)
+        (chosen / 'aura,stage1-version').write_bytes(b'1.0.0b3\0')
+        result = self.run_install(options=('--boot-file', 'boot.bin'))
+        self.assert_untouched(result)
+        self.assertIn('Stage 1 1.0.0b3 would have', result.stderr)
+
+    def test_explicit_boot_ctxr_without_a_ctxr_selection_is_refused(self):
+        self.compatible.write_bytes(compatible_file('j614s', 't6040'))
+        for marker in (False, True):
+            with self.subTest(marker=marker):
+                # Without the marker, or on a chip that boots no Mach-O Stage 1.
+                if marker:
+                    self.write_ctxr_source('j274', stage2(boards=('j274',)))
+                    self.compatible.write_bytes(compatible_file('j274', 't8103'))
+                result = self.run_install(options=('--boot-file', 'boot-ctxr.bin'))
+                self.assert_untouched(result)
+                self.assertIn('needs a CTXR selection', result.stderr)
+                self.assertFalse(self.ctxr.exists())
+
+    def test_invalid_explicit_boot_file_changes_nothing(self):
+        record = self.stubs / 'record'
+        self.stub('aurora-stage2', f'echo "$@" >> {record}\n')
+        refusals = {('--boot-file', '../elsewhere'): "invalid Stage 2 boot filename: '../elsewhere'",
+                    ('--boot-file', ''): "invalid Stage 2 boot filename: ''",
+                    # It takes the next word, here STAGE2_DIR.
+                    ('--boot-file',): "invalid Stage 2 boot filename: '",
+                    ('--other',): 'unknown option --other'}
+        for options, message in refusals.items():
+            with self.subTest(options=options):
+                result = self.run_install(options=options)
+                self.assert_untouched(result)
+                # Refused while parsing, before the ESP checks or the helper.
+                self.assertTrue(result.stderr.startswith(f'aurora-install-stage2: {message}'), result.stderr)
+                self.assertEqual(result.stderr.count('\n'), 1, result.stderr)
+        self.assertFalse(record.exists())
+
+    def test_an_inherited_boot_file_variable_is_ignored(self):
+        with patch.dict(os.environ, {'AURORA_STAGE2_BOOT_FILE': 'boot-ctxr.bin'}):
+            result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.target.read_bytes(), stage2())
+        self.assertFalse(self.ctxr.exists())
 
     def test_macho_with_the_marker_says_where_the_update_went_and_warns_nothing(self):
         self.compatible.write_bytes(compatible_file('j700', 't8140'))
@@ -616,7 +708,9 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
     def run_combined(self, dtbs, options=''):
         """Run the installed module's combined Stage 2 recipe on a kernel's dtbs/apple."""
         text = (ROOT / 'modules/installed.nix').read_text()
-        recipe = re.search(r"(?ms)^  combined = pkgs\.runCommand \"boot\.bin\" \{ \} ''\n(.*?)^  '';$", text)[1]
+        recipe = re.search(
+            r"(?ms)^  combined = pkgs\.runCommand \"boot\.bin\" \{ nativeBuildInputs = \[ pkgs\.dtc \]; \} ''\n(.*?)^  '';$",
+            text)[1]
         extra = re.search(r'(?ms)^    \$\{lib\.optionalString .*?\}\n', recipe)[0]
         recipe = recipe.replace(extra, f'echo {shlex.quote(options)} >> $out\n' if options else '')
         root = Path(self.recipe_dir.name)
@@ -627,11 +721,13 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         apple = root / 'dtbs/apple'
         shutil.rmtree(apple, ignore_errors=True)
         apple.mkdir(parents=True)
-        for name, (board, chip) in dtbs.items():
-            (apple / name).write_bytes(full_device_tree(board, chip))
+        for name, spec in dtbs.items():
+            blob = spec if isinstance(spec, (bytes, bytearray)) else full_device_tree(*spec)
+            (apple / name).write_bytes(blob)
         for name, value in (('aura', root / 'aura'), ('dtbs', apple), ('uboot', root / 'uboot')):
             recipe = recipe.replace('${' + name + '}', str(value))
-        self.assertNotIn('${', recipe)
+        self.assertNotIn('${', recipe.replace("''${", ''))
+        recipe = recipe.replace("''${", '${')
         out = root / 'boot.bin'
         result = subprocess.run(['bash', '-euc', recipe], capture_output=True, text=True,
                                 env=dict(os.environ, out=str(out), LC_ALL='C'))
@@ -656,6 +752,52 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
                          + b''.join(full_device_tree(*macs[name]) for name in sorted(macs))
                          + gzip.compress(b'u-boot', mtime=0))
         self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
+
+    def test_the_combined_stage2_strips_dtb_symbols_and_keeps_trees_valid(self):
+        # Nixpkgs compiles DTBs with DTC_FLAGS=-@, adding a populated /__symbols__
+        # table to every tree. Emptying /__symbols__ (leaving an empty /__symbols__
+        # node) keeps boot.bin within the 16 MiB CTXR slot while preserving every
+        # board tree, its properties, and built-in -@ overlay compatibility.
+        self.recipe_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.recipe_dir.cleanup)
+        dts_dir = Path(self.recipe_dir.name) / 'src'
+        dts_dir.mkdir()
+        dts = dts_dir / 't8152-j804.dts'
+        nodes = '\n'.join(f'    sym_{i}: dev@{i:x} {{ reg = <0x{i:x}>; status = "okay"; }};' for i in range(40))
+        dts.write_text('/dts-v1/;\n/ {\n'
+                       '    compatible = "apple,j804", "apple,t8152", "apple,arm-platform";\n'
+                       f'{nodes}\n'
+                       '};\n')
+        with_symbols = subprocess.run(
+            ['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-@', str(dts)],
+            check=True, capture_output=True).stdout
+        orig_path = dts_dir / 'j804-orig.dtb'
+        orig_path.write_bytes(with_symbols)
+        orig_syms = subprocess.run(['fdtget', '-p', str(orig_path), '/__symbols__'],
+                                   check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(len(orig_syms), 40)
+        image = self.run_combined({
+            't6040-j614s.dtb': ('j614s', 't6040'),
+            't6040-j616s.dtb': ('j616s', 't6040'),
+            't8140-j700.dtb': ('j700', 't8140'),
+            't8152-j804.dtb': with_symbols,
+        })
+        found = check_stage2.check(image, b'AURA-STAGE2-BINARY', ['j700', 'j616s', 'j614s', 'j804'])
+        self.assertEqual(found['boards'], ['apple,j614s', 'apple,j616s', 'apple,j700', 'apple,j804'])
+        parsed = stage2_parser.parse(image, b'AURA-STAGE2-BINARY')
+        stripped = dict(parsed['trees'])['apple,j804']
+        self.assertLess(len(stripped), len(with_symbols))
+        self.assertEqual(len(stripped) % 8, 0)
+        dtb_path = dts_dir / 'j804-stripped.dtb'
+        dtb_path.write_bytes(stripped)
+        subnodes = subprocess.run(['fdtget', '-l', str(dtb_path), '/'],
+                                  check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertIn('__symbols__', subnodes)
+        self.assertIn('dev@0', subnodes)
+        self.assertIn('dev@27', subnodes)
+        stripped_syms = subprocess.run(['fdtget', '-p', str(dtb_path), '/__symbols__'],
+                                       check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(stripped_syms, [])
 
     def flag(self, name):
         return re.search(rf'(?m)^  {name} = (true|false);$', (ROOT / 'overlay.nix').read_text())[1] == 'true'
