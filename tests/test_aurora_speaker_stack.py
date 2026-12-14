@@ -470,6 +470,29 @@ class SpeakerStackTests(unittest.TestCase):
         self.assertEqual(dropin.read_text(), "# before\n")
         self.assertEqual([c.args[0] for c in run_mock.call_args_list], [["nixos-rebuild", "switch"]] * 2)
 
+    def test_nixos_flake_hint_names_owner_nix_and_aurora_selector(self):
+        dropin = self.root / "etc/nixos/aurora-speaker-stack.nix"
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        real_is_file = Path.is_file
+        err = io.StringIO()
+
+        def fake_is_file(path_obj):
+            if str(path_obj) == "/etc/nixos/configuration.nix":
+                return False
+            if str(path_obj) == "/etc/nixos/flake.nix":
+                return True
+            return real_is_file(path_obj)
+
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "NIXOS_DROPIN", dropin), \
+             mock.patch.object(self.mod, "find_speaker_cards", return_value=[]), \
+             mock.patch.object(Path, "is_file", fake_is_file), \
+             mock.patch("sys.stderr", err):
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "nixos", "select", "speakersafetyd"])
+        self.assertEqual(rc, 0)
+        self.assertIn("/etc/nixos/owner.nix", err.getvalue())
+        self.assertIn("nixos-rebuild switch --flake /etc/nixos#aurora", err.getvalue())
+
     def test_interlock_apply_refuses_without_legacy_dsp(self):
         # Boot-time gate: an opted-out install whose speaker DSP is missing
         # (removed later, or selected offline) never releases the interlock.

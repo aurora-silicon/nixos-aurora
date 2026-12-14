@@ -128,6 +128,21 @@ def restore_lock(path, saved, metadata):
         Path(temporary).unlink(missing_ok=True)
 
 
+def channel_published(channel, git="git", url=HISTORY_URL):
+    """Return False if `refs/heads/<channel>` is confirmed absent on `url`, True if present, None on lookup error."""
+    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
+    try:
+        listed = subprocess.run(
+            [git, "ls-remote", "--heads", url, f"refs/heads/{channel}"],
+            env=environment, capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if listed.returncode != 0:
+        return None
+    return bool(listed.stdout.strip())
+
+
 def check_channel(channel, previous, revision, allow_downgrade, git="git", url=HISTORY_URL):
     """Refuse a channel commit outside reviewed history, or older than `previous` (None: no check).
 
@@ -241,7 +256,16 @@ def main(argv=None, *, state_dir=Path("/var/lib/aurora/update"),
         if following is not None and lock is None:
             raise ValueError(f"the {input_name} input follows {following}, so its consumer flake must be local")
         try:
-            subprocess.run([nix, "flake", "update", input_name, "--flake", reference, *flags], check=True)
+            try:
+                subprocess.run([nix, "flake", "update", input_name, "--flake", reference, *flags], check=True)
+            except subprocess.CalledProcessError:
+                if following is not None and channel_published(following, git=git, url=history_url) is False:
+                    edge_hint = " (and remove `aurora.edge.enable = true;` from machine.nix if leaving Edge)" if following == "channel-edge" else ""
+                    raise ValueError(
+                        f"{following} is not published yet on {OWNER}/{REPO}; wait for it to be published, "
+                        f"or switch `{input_name}` in flake.nix to github:{OWNER}/{REPO}/channel-testing{edge_hint}"
+                    )
+                raise
             if lock is not None:
                 # The channel ref is only a pointer: build what it names only from
                 # reviewed history, and never older than what was installed. The
