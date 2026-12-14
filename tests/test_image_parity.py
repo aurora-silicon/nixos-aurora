@@ -40,6 +40,8 @@ class ImageParityTests(unittest.TestCase):
             self.write(f'/nix/store/fexMesa/usr/{arch}/libvulkan_asahi.so', b'ELF')
         self.write('/nix/store/alsaUtils/bin/alsactl', b'ELF')
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf',
+                   'Include.arraymic.File "/conf.d/aop_audio/ArrayMic.conf"\n')
+        self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/ArrayMic.conf',
                    'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"\n')
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf',
                    'True.SectionDevice."Mic".Value.JackControl "Internal Mic Jack"\n')
@@ -132,6 +134,12 @@ class ImageParityTests(unittest.TestCase):
     def test_truncated_cpio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'truncated initrd'):
             list(module.cpio_names(io.BytesIO(cpio('module')[:-2])))
+
+    def test_host_mesa_ships_vulkan_device_select_layer(self):
+        text = (ROOT / 'mesa.nix').read_text()
+        self.assertIn('${lib.optionalString (!guest) "-Dvulkan-layers=device-select"}', text)
+        self.assertIn('share/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json', text)
+        self.assertIn('libVkLayer_MESA_device_select.so', text)
 
 
 if __name__ == '__main__':

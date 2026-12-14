@@ -15,9 +15,13 @@ class FirefoxTests(unittest.TestCase):
                                   r'\s+enablePGO = false;\n'
                                   r'\s+enableLTO = false;\n'
                                   r'\s+\}\)\.overrideAttrs \(old: \{\n'
-                                  r'\s+patches = \(old\.patches or \[ \]\) \+\+ '
-                                  r'\[ \(stableFile \./patches/firefox-rdd-v4l2-request\.patch\) \];')
-        self.assertIn('programs.firefox.enable', (ROOT / 'modules' / 'aurora.nix').read_text())
+                                  r'\s+patches = \(old\.patches or \[ \]\) \+\+ \[\n'
+                                  r'\s+\(stableFile \./patches/firefox-rdd-v4l2-request\.patch\)\n'
+                                  r'\s+\(stableFile \./patches/firefox-v4l2m2m-hw-encode\.patch\)\n'
+                                  r'\s+\];')
+        aurora_mod = (ROOT / 'modules' / 'aurora.nix').read_text()
+        self.assertIn('programs.firefox.enable', aurora_mod)
+        self.assertIn('programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;', aurora_mod)
 
     def test_ci_builds_and_caches_it(self):
         self.assertRegex((ROOT / 'flake.nix').read_text(), r'(?m)^\s+firefox = pkgs\.firefox-unwrapped;$')
@@ -37,6 +41,15 @@ class FirefoxTests(unittest.TestCase):
     def test_rdd_allows_sysinfo_for_mesa(self):
         self.assertIn('+      case __NR_sysinfo:\n+        return Allow();\n', PATCH.read_text())
 
+
+    def test_v4l2m2m_hw_encode_probes_and_configures_nv12(self):
+        patch = (ROOT / 'patches' / 'firefox-v4l2m2m-hw-encode.patch').read_text()
+        self.assertIn('HasV4L2M2MEncoder(AV_CODEC_ID_H264)', patch)
+        self.assertIn('HasV4L2M2MEncoder(AV_CODEC_ID_HEVC)', patch)
+        self.assertIn('"h264_v4l2m2m"', patch)
+        self.assertIn('"hevc_v4l2m2m"', patch)
+        self.assertIn('V4L2_PIX_FMT_NV12', patch)
+        self.assertIn('isV4L2M2M ? ffmpeg::FFMPEG_PIX_FMT_NV12 : ffmpeg::FFMPEG_PIX_FMT_YUV420P', patch)
 
 if __name__ == '__main__':
     unittest.main()

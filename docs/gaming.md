@@ -18,7 +18,7 @@ Games that Steam starts run under GameMode: Aurora's `steam` starts a watcher th
 
 ## Native Proton
 
-Steam includes `pkgs.aurora-proton`, also available as `packages.aarch64-linux.proton`. This is pinned ARM64 GE-Proton with Aurora's Wine SME signal-frame fix. Select `Aurora-Proton11-9` in a game's Steam Compatibility settings.
+Steam includes `pkgs.aurora-proton`, also available as `packages.aarch64-linux.proton`. This is pinned ARM64 GE-Proton with Aurora's Wine SME signal-frame fix. Its ARM64EC and WOW64 DLLs and Unix libraries are built from the same FEX revision as `pkgs.fex`. Select `Aurora-Proton11-9` in a game's Steam Compatibility settings.
 
 The launcher creates a writable copy under `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<package-revision>`. Updates retain older copies and user settings. A nonempty `STEAM_EXTRA_COMPAT_TOOLS_PATHS` environment value takes precedence. To disable the bundled tool:
 

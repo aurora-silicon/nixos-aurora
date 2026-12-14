@@ -86,8 +86,11 @@ jobs:
           [[ $advance_testing != true ]] || flags+=(--advance-testing)
           if [[ $ADVANCE_EDGE == true ]]; then
             # Every distribution's Edge moves with the adopted aurora-distributions train.
-            gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
-              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/edge-train.json"
+            if ! gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
+              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/edge-train.json"; then
+              echo '::error::Adopted Edge train record aurora-silicon/aurora-distributions:site/installer/edge-train.json is not published on main yet; adopt the Edge train before advancing channel-edge.' >&2
+              exit 1
+            fi
             flags+=(--advance-edge --edge-train "$RUNNER_TEMP/edge-train.json")
           fi
           [[ $ALLOW_DOWNGRADE != true ]] || flags+=(--allow-downgrade)

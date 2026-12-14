@@ -7,7 +7,7 @@
   fileSystems."/home" = { device = "/dev/disk/by-label/AURORA_ROOT"; fsType = "btrfs"; options = [ "subvol=home" "compress=zstd:1" ]; };
   fileSystems."/boot" = { device = "/dev/disk/by-label/AURORA_BOOT"; fsType = "ext4"; };
   fileSystems."/boot/efi" = { device = "/dev/disk/by-label/AURORA_EFI"; fsType = "vfat"; };
-  boot.loader.efi.efiSysMountPoint = "/boot/efi";
+  boot.loader.efi.efiSysMountPoint = lib.mkDefault "/boot/efi";
   # The shared first-boot adapter creates the Linux account; images carry no password.
-  users.mutableUsers = true;
+  users.mutableUsers = lib.mkDefault true;
 }

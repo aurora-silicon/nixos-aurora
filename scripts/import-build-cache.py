@@ -24,6 +24,15 @@ EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-
 GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
 
 
+def image_packages(channel, desktop):
+    packages = EDGE_IMAGE_PACKAGES if channel == 'edge' else IMAGE_PACKAGES
+    # Match programs.firefox.enable in modules/aurora.nix. Reuse the dedicated
+    # builder's attested output when available instead of compiling it again.
+    if desktop in ('gnome', 'kde'):
+        return packages + ('firefox',)
+    return packages
+
+
 def validate_run(metadata, commit, ancestor=None):
     if not re.fullmatch('[0-9a-f]{40}', commit):
         raise ValueError('Expected the full image source commit')
@@ -31,6 +40,26 @@ def validate_run(metadata, commit, ancestor=None):
     # successful-run gates. A candidate image may reuse its own history,
     # but every imported derivation must still equal the current one below.
     cache_inputs.validate_build(metadata, ancestor or (lambda source: source == commit))
+
+
+def candidates_for(package, expected, available):
+    # The cache collector visits artifacts by name within each run. When
+    # both kernel names cover the same outputs, it keeps the first complete
+    # export. Independent builds can have different NARs at those paths.
+    kernels = ('kernel', 'kernel-edge')
+    sources = (package,)
+    if package in kernels and all(name in expected for name in kernels):
+        regular, edge = (expected[name] for name in kernels)
+        if (regular['drvPath'] == edge['drvPath']
+                and set(regular['outputs']) == set(edge['outputs'])):
+            sources = kernels
+    candidates = [(run, artifact, source) for source in sources
+                  for run, artifact in available.get('nix-' + source + '-closure', [])]
+    if len(sources) > 1:
+        # Match the automatic publication plan. A stable sort keeps the
+        # regular export first when both were produced in the same run.
+        candidates.sort(key=lambda item: (item[0].get('created_at', ''), item[0]['id']), reverse=True)
+    return candidates
 
 
 def import_build(commit, packages):
@@ -75,7 +104,7 @@ def import_build(commit, packages):
     for package in packages:
         if package in guests_available:
             continue
-        candidates = available.get('nix-' + package + '-closure', [])
+        candidates = candidates_for(package, expected, available)
         if not candidates:
             if package in GUEST_PACKAGES:
                 raise ValueError(f'Build and attest {package} for this commit before building its ARM image')
@@ -84,9 +113,9 @@ def import_build(commit, packages):
             print(f'{package}: using standard Nix substitution or source build')
             continue
         imported = False
-        for run_meta, artifact in candidates:
+        for run_meta, artifact, producer in candidates:
             run_id, source_commit = run_meta['id'], run_meta['head_sha']
-            gcp_invocations = cache_inputs.gcp_build_invocations(run_meta, package, api=fetch_jobs)
+            gcp_invocations = cache_inputs.gcp_build_invocations(run_meta, producer, api=fetch_jobs)
             provenance = {}
             auth_kwargs = {'gcp_invocations': gcp_invocations, 'provenance': provenance} if gcp_invocations else {}
             with cache_inputs.authenticated_artifact(artifact, source_commit, **auth_kwargs) as source:
@@ -106,6 +135,8 @@ def import_build(commit, packages):
                 admitted_hashes.update(hashes)
                 record = {'package': package, 'run': run_id, 'source_commit': source_commit, 'artifact': artifact['id'],
                           'artifact_digest': artifact['digest'], 'expected': expected[package]}
+                if producer != package:
+                    record['source_package'] = producer
                 if provenance:
                     record['gcp_provenance'] = {**provenance, 'run_id': run_id}
                 proofs.append(record)
@@ -124,9 +155,13 @@ if __name__ == '__main__':
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--packages', nargs='+')
     target.add_argument('--image-channel', choices=('testing', 'stable', 'pinned', 'edge'))
+    parser.add_argument('--desktop', choices=('minimal', 'gnome', 'kde'))
     args = parser.parse_args()
+    if args.desktop and not args.image_channel:
+        parser.error('--desktop requires --image-channel')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    packages = args.packages or (EDGE_IMAGE_PACKAGES if args.image_channel == 'edge' else
-                                 IMAGE_PACKAGES if args.image_channel else ('fex-mesa',))
+    packages = args.packages or ('fex-mesa',)
+    if args.image_channel:
+        packages = image_packages(args.image_channel, args.desktop)
     proof = import_build(commit, packages)
     args.output.write_text(json.dumps(proof, indent=2) + '\n')

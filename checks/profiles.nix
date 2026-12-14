@@ -12,6 +12,14 @@ let
 in
 assert lib.assertMsg (lib.all (desktop: matches desktop "" false && matches desktop "-edge" true)
   [ "kde" "gnome" "minimal" ]) "Image profiles must boot the selected kernel and matching graphics packages";
+assert lib.assertMsg (lib.all (profile:
+  profile.config.aurora.speakerguardd.v2.package.outPath == packages.speakerguardd-v2.outPath
+  && profile.pkgs.aurora-speaker-upgrade.outPath == packages.speaker-upgrade.outPath
+  && profile.pkgs.aurora-speaker-stack.outPath == packages.speaker-stack.outPath)
+  (builtins.attrValues self.nixosConfigurations)) "Image speaker packages must match the cache exports";
+assert lib.assertMsg (lib.all (profile:
+  profile.config.services.fwupd.enable == (profile.config.aurora.desktop != "minimal"))
+  (builtins.attrValues self.nixosConfigurations)) "Only desktop images should enable fwupd by default";
 pkgs.runCommand "aurora-profile-evaluation" {
   profiles = builtins.toJSON (lib.mapAttrs (_: value: {
     kernel = value.config.boot.kernelPackages.kernel.version;

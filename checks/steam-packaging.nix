@@ -74,6 +74,15 @@ let
   test -f ${pkgs.aurora-proton}/files/bin/wine
   cmp ${pkgs.aurora-proton.patchedNtdll}/lib/ntdll.so \
     ${pkgs.aurora-proton}/files/lib/wine/aarch64-unix/ntdll.so
+  cmp ${pkgs.aurora-proton.patchedNtdll}/lib/winepulse.so \
+    ${pkgs.aurora-proton}/files/lib/wine/aarch64-unix/winepulse.so
+  for name in libarm64ecfex libwow64fex; do
+    for path in "aarch64-windows/$name.dll" "aarch64-unix/$name.so"; do
+      cmp "${pkgs.aurora-proton.fexWine}/lib/wine/$path" "${pkgs.aurora-proton}/files/lib/wine/$path"
+    done
+  done
+  cmp ${pkgs.aurora-proton.fexWine}/share/licenses/FEX-LICENSE ${pkgs.aurora-proton}/aurora-fex-LICENSE
+  test -s ${pkgs.aurora-proton}/aurora-wine-LGPL-2.1
   grep -q 'Aurora-Proton${pkgs.aurora-proton.version}' ${pkgs.aurora-proton}/compatibilitytool.vdf
   ${pkgs.python3}/bin/python3 ${../steam/test-play.py} \
     ${pkgs.steam-unwrapped}/lib/aurora-steam-native/bin/.aurora-play-wrapped ${pkgs.aurora-proton}

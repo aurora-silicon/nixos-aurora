@@ -69,16 +69,14 @@ Create awdl0 at boot (awdl0.service), idle until a window opens.
 
 ## `aurora.awdl.enable`
 
-Install the userspace for AirDrop over AWDL, the Wi-Fi link AirDrop
-runs over, on Macs with Broadcom Wi-Fi (BCM4378, BCM4387, BCM4388;
-not the Neo's MediaTek). The firmware implements AWDL and the kernel's
-brcmfmac exposes it as awdl0. Enabling this installs the tools, the
-airdrop-receiver user unit and the sleep hook, and keeps awdl0 out of
-NetworkManager. It does not create awdl0 or make the Mac
-discoverable: run `sudo awdl-up`, then
+Install the userspace tools for AirDrop over AWDL on Macs with
+Broadcom Wi-Fi (BCM4378, BCM4387, BCM4388; not the MacBook Neo's
+MediaTek radio). Enables the tools, the `airdrop-receiver` user unit,
+and the suspend/resume sleep hook, and keeps `awdl0` unmanaged by
+NetworkManager. It does not create `awdl0` or make the Mac
+discoverable automatically: run `sudo awdl-up`, then
 `pkexec omdrop-discoverable start 600` for a ten-minute window, and
-`systemctl --user start airdrop-receiver` to receive. See
-share/doc/omdrop-awdl/README.md. Off by default.
+`systemctl --user start airdrop-receiver` to receive.
 
 **Type:** boolean
 
@@ -124,7 +122,8 @@ The aurora-btsync package to use.
 Start the denoise filter with each user's PipeWire service and enable
 PipeWire by default. It publishes filtered camera nodes while retaining
 the originals. False omits this integration, its settings and its
-default PipeWire enablement; PipeWire then follows other configuration.
+default PipeWire enablement. It also disables the WirePlumber rules that
+remove the `(V4L2)` suffix and hide the raw camera.
 
 CPU filtering is built in. Additional backends must be installed in
 the selected package's `lib/aurora-camera-denoise` directory.
@@ -273,12 +272,10 @@ enabled in all three profiles.
 
 ## `aurora.diag.enable`
 
-Install aurora-diag, the bring-up and regression tool: sensors,
-clocks, hardware blocks, services and GPU APIs with what works and
-what does not, `check`, `snapshot`, `diff` and `report` for
-comparing kernels, and `aurora-panic-log` for the last panic iBoot
-kept. Fedora and ALARM ship the same commit as the opt-in
-`aurora-diag` package. Off by default.
+Install `aurora-diag` for hardware inspection and regression checks
+(sensors, clocks, hardware blocks, services, GPU APIs, plus `check`,
+`snapshot`, `diff`, and `report`), along with `aurora-panic-log` to
+read the last panic recorded by iBoot.
 
 **Type:** boolean
 
@@ -349,13 +346,12 @@ because this path is an overlay mount's lower layer.
 
 ## `aurora.fido.enable`
 
-Run aurora-fidod, which makes this Mac's Secure Enclave and Touch ID a
-FIDO2/U2F security key: WebAuthn and passkeys in browsers, SSH
-ecdsa-sk keys, pam_u2f and systemd-cryptenroll --fido2-device. Keys
-live in the Secure Enclave, which checks the Touch ID match inside
-every signature itself, so root cannot sign without a finger. The
-service does not start on a kernel without /dev/sep-key. Off by
-default. Needs an enrolled Touch ID finger.
+Run `aurora-fidod`, exposing this Mac's Secure Enclave and Touch ID as
+a FIDO2/U2F security key (WebAuthn/passkeys, SSH `ecdsa-sk` keys,
+`pam_u2f`, and `systemd-cryptenroll --fido2-device`). Keys remain in
+the Secure Enclave, which enforces Touch ID verification on every
+signature. Requires an enrolled Touch ID finger and a kernel exposing
+`/dev/sep-key`.
 
 **Type:** boolean
 
@@ -375,13 +371,12 @@ The aurora-fido package to use.
 
 ## `aurora.fido.settings`
 
-/etc/aurora-fido/aurora-fido.conf, by section ([touchid],
-[authenticator], [keys]). Unset keys keep the daemon's defaults; see
-docs/fido.md in aurora-sep-userspace. touchid.policy picks who may
-approve new credentials, enforced by the Secure Enclave: "auto"
-(default: touchid-or-password where the enclave can check your
-password, else touchid-any), "touchid-any" or "touchid-current"
-(the latter retires a credential when the enrolled fingers change).
+INI settings written to `/etc/aurora-fido/aurora-fido.conf`, grouped by
+section (`[touchid]`, `[authenticator]`, `[keys]`). Unset keys keep the
+daemon's defaults. `touchid.policy` selects how new credentials are
+approved by the Secure Enclave: `"auto"` (default: `touchid-or-password`
+where supported, else `touchid-any`), `"touchid-any"`, or
+`"touchid-current"` (retires credentials when enrolled fingers change).
 
 **Type:** attribute set of attribute set of (string or signed integer or boolean)
 
@@ -503,10 +498,12 @@ subvolumes. Use the filesystem UUID, not the GPT partition or LUKS UUID.
 
 ## `aurora.kbdLight.enable`
 
-Start the keyboard-backlight service at boot. It follows ambient light,
+Start the ambient-light keyboard backlight service (`aurora-kbd-light`)
+at boot and the display ambient-light user service (`aurora-display-light`)
+with graphical sessions. The keyboard backlight follows ambient light,
 turns off with the lid closed or displays asleep, and respects manual
-desktop adjustments. Without a keyboard backlight the service is skipped.
-False removes the service integration and its environment settings.
+desktop adjustments; machines without a keyboard backlight skip it.
+False removes both service integrations and their environment settings.
 
 **Type:** boolean
 
@@ -551,7 +548,7 @@ file remains supported and takes precedence over these values.
 
 Lux at or below which the maximum level is used; positive and below onLux. The default package uses 2. Null leaves the selected package's default.
 
-**Type:** null or unsigned integer, meaning >=0, or floating point number
+**Type:** null or (nonnegative integer or floating point number, meaning >=0)
 
 **Default:** `null`
 
@@ -561,7 +558,7 @@ Lux at or below which the maximum level is used; positive and below onLux. The d
 
 Automatic level in darkness, capped at 100 percent by the daemon. The default package uses 50. Null leaves the selected package's default.
 
-**Type:** null or unsigned integer, meaning >=0, or floating point number
+**Type:** null or (nonnegative integer or floating point number, meaning >=0)
 
 **Default:** `null`
 
@@ -571,7 +568,7 @@ Automatic level in darkness, capped at 100 percent by the daemon. The default pa
 
 Initial automatic level in percent; the daemon limits it to maxPercent. The default package uses 10. Null leaves the selected package's default.
 
-**Type:** null or unsigned integer, meaning >=0, or floating point number
+**Type:** null or (nonnegative integer or floating point number, meaning >=0)
 
 **Default:** `null`
 
@@ -581,7 +578,7 @@ Initial automatic level in percent; the daemon limits it to maxPercent. The defa
 
 Lux above which the backlight turns off; at least onLux. The default package uses 120. Null leaves the selected package's default.
 
-**Type:** null or unsigned integer, meaning >=0, or floating point number
+**Type:** null or (nonnegative integer or floating point number, meaning >=0)
 
 **Default:** `null`
 
@@ -591,7 +588,7 @@ Lux above which the backlight turns off; at least onLux. The default package use
 
 Lux below which the backlight turns on; above fullLux and at most offLux. The default package uses 60. Null leaves the selected package's default.
 
-**Type:** null or unsigned integer, meaning >=0, or floating point number
+**Type:** null or (nonnegative integer or floating point number, meaning >=0)
 
 **Default:** `null`
 
@@ -648,22 +645,21 @@ integration without disabling KDE or removing existing accounts.
 
 ## `aurora.powerBudget.enable`
 
-Give the Power Saver profile a CPU power budget, as macOS Low Power Mode
-does: every 100 ms the budget is split across the CPU clusters from the
-device tree energy model and each cluster is capped to its share.
-Balanced and Performance are not capped. Where the kernel budgets Power
-Saver itself (an apple-clpc platform profile), the profile is handed to
-it instead.
+Give the Power Saver profile a CPU power budget, similar to macOS Low
+Power Mode: every 100 ms the budget is split across the CPU clusters
+from the device tree energy model and each cluster is capped to its
+share. Balanced and Performance are not capped. Where the kernel
+budgets Power Saver itself (an `apple-clpc` platform profile), the
+profile is handed to it instead.
 
-Also runs aurora-power-modes for the other legs of each profile: in
-Power Saver the realtime threads lose their top-clock floor and the
-PCIe links use L1.1/L1.2, and every kernel platform-profile handler
-follows the profile unless power-profiles-daemon drives the class
-itself. `/etc/aurora/power-modes.conf` has macOS's optional "Low Power
-Mode on battery" setting (default: never); set
-`environment.etc."aurora/power-modes.conf".text` to change it.
-`systemd.services.aurora-power-modes.enable = false` keeps the budget
-without these legs.
+Also runs `aurora-power-modes` to propagate the active profile to
+kernel platform-profile handlers and apply optional battery Low Power
+Mode scheduling (plus RT floor and PCIe ASPM toggles if
+`aurora-power-defaults` is disabled). `/etc/aurora/power-modes.conf`
+controls "Low Power Mode on battery" (default: `never`); set
+`environment.etc."aurora/power-modes.conf".text` to change it. Set
+`systemd.services.aurora-power-modes.enable = false` to keep the CPU
+budget without `aurora-power-modes`.
 
 **Type:** boolean
 
@@ -965,26 +961,31 @@ follow a change of an expired password at login.
 
 ## `aurora.speakerguardd.upgrade.enable`
 
-Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). A refused Mac keeps its speakers at the kernel's floor (speakersafetyd and speakerguardd 0.1 are no longer shipped). The Aurora platform turns it on.
+Install `aurora-speaker-upgrade` and run it at boot to migrate speakers to
+speakerguardd v2 once this Mac's tuning passes the silent self-check
+(requires `aurora.speakerguardd.v2.enable`). A refused Mac keeps its
+speakers at the kernel's safe floor. Set
+`aurora.speakers.stack = "speakersafetyd"` to opt into speakersafetyd
+instead.
 
 **Type:** boolean
 
-**Default:** `false`
+**Default:** `config.aurora.speakers.stack == "sgv2"`
 
 **Declared in:** [speaker-upgrade.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/speaker-upgrade.nix)
 
 ## `aurora.speakerguardd.v2.enable`
 
-Install speakerguardd 1.0, the only speaker protection. Its gate
-starts it on a qualified board once aurora-speaker-upgrade
-(aurora.speakerguardd.upgrade.enable) has verified this Mac's own
-tuning and switched the dual-interface kernel to v2's lease; without
-it the kernel holds the speakers at its floor. The Aurora platform
-turns it on.
+Install speakerguardd 1.0, Aurora's default speaker protection daemon.
+Its gate starts it on a qualified board once `aurora-speaker-upgrade`
+(`aurora.speakerguardd.upgrade.enable`) has verified this Mac's tuning
+and switched the dual-interface kernel to v2's lease; without it the
+kernel holds the speakers at its safe floor. To use the legacy
+speakersafetyd stack instead, set `aurora.speakers.stack = "speakersafetyd"`.
 
 **Type:** boolean
 
-**Default:** `false`
+**Default:** `config.aurora.speakers.stack == "sgv2"`
 
 **Declared in:** [speakerguardd-v2.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/speakerguardd-v2.nix)
 
@@ -1017,6 +1018,32 @@ Asahi speaker graph.
 **Default:** `"sgv2"`
 
 **Declared in:** [audio.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/audio.nix)
+
+## `aurora.stage2.bootFile`
+
+ESP Stage 2 filename configured in the enrolled Stage 1, relative to
+m1n1/. Null uses the packaged layout. Existing Mach-O installations
+may still load boot.bin and must select it explicitly. This changes
+the update and trial target, not the board-specific image or Stage 1.
+It is a checked destination: the file must exist, "boot-ctxr.bin"
+needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+previous image stays live until the trial commits), and the boot must
+show that Stage 1 loaded this file. Stage 1 b12 and later verify the
+recorded image digest. Versions b4 through b11 compare the aura version
+tag, so they cannot distinguish two builds with the same tag.
+
+With an explicit filename, a failed check blocks `nixos-rebuild switch`
+and `nixos-rebuild boot` before the bootloader menu changes. The install
+hook checks again before writing Stage 2. Correct the filename or remove
+the override to return to packaged-layout handling.
+
+**Type:** null or one of "boot.bin", "boot-ctxr.bin"
+
+**Default:** `null`
+
+**Example:** `"boot.bin"`
+
+**Declared in:** [installed.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/installed.nix)
 
 ## `aurora.stage2.enable`
 
@@ -1150,7 +1177,9 @@ plugin and nothing else. False leaves both unchanged.
 
 ## `aurora.wifiFirmware.followMacOS`
 
-Keep the ESP's Wi-Fi firmware on the installed macOS's, as macOS does (aurora-wifi-firmware).
+Keep the ESP's Broadcom Wi-Fi firmware synced with the installed macOS
+system volume at boot (`aurora-wifi-firmware`), with automatic rollback
+if `brcmfmac` fails to initialize. Macs without Broadcom Wi-Fi skip it.
 
 **Type:** boolean
 

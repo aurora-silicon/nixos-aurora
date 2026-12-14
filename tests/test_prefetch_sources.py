@@ -17,7 +17,8 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.pins = json.loads((ROOT / 'sources.json').read_text())
 
     def test_vendored_helpers_and_patched_nixpkgs_packages_need_no_aurora_archives(self):
-        self.assertEqual(module.select_sources(['sep', 'plymouth', 'docker'], self.archives), [])
+        self.assertEqual(module.select_sources(['sep', 'plymouth', 'docker', 'power-profiles-daemon'], self.archives), [])
+        self.assertEqual(module.select_sources(['fwupd', 'gnome-control-center'], self.archives), [])
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
@@ -63,10 +64,38 @@ class PrefetchSourcesTests(unittest.TestCase):
         for key in ('mil-hwx-compiler', 'omarchy-ane-tools'):
             self.assertEqual(self.archives[key][1], [self.pins[key]['source_url']])
 
-    def test_proton_prefetches_exact_manifest_archives(self):
+    def test_aura_prefetches_stage2_and_pinned_stage1_archives(self):
+        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1'])
+        aura = self.pins['aura']
+        stage1 = aura['extra_sources']['aura-stage1']
+        name, urls, digest = self.archives['aura']
+        self.assertEqual(name, f'aura-{aura["commit"]}.tar.gz')
+        self.assertEqual(urls[-1], aura['source_url'])
+        self.assertEqual(digest, aura['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(digest), aura['nix_hash'])
+        s1_name, s1_urls, s1_digest = self.archives['aura/aura-stage1']
+        self.assertEqual(s1_name, f'aura-stage1-{stage1["commit"]}.tar.gz')
+        self.assertEqual(s1_urls, [stage1['source_url']])
+        self.assertEqual(s1_digest, stage1['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
+
+    def test_proton_build_uses_host_fex_source(self):
+        recipe = (ROOT / 'pkgs/proton/fex-wine.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json)).fex-emu', recipe)
+        self.assertIn('inherit (fex) src;', recipe)
+        self.assertIn('fex.commit == pin.commit', recipe)
+        self.assertNotIn(self.pins['fex-emu']['commit'], recipe)
+
+    def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
         selected = module.select_sources(['proton'], self.archives)
-        self.assertEqual(selected, sorted('proton/' + key for key in manifest['archives']))
+        expected = {'proton/' + key for key in manifest['archives']}
+        expected.add('fex-emu')
+        expected.update('fex-emu/' + key for key in self.pins['fex-emu']['extra_sources'])
+        self.assertEqual(selected, sorted(expected))
+        self.assertEqual({key for key in manifest['archives'] if key.startswith('fex-')},
+                         {'fex-fmt', 'fex-xxhash'})
+        self.assertIn('llvm-mingw', manifest['archives'])
         for key, record in manifest['archives'].items():
             name, urls, digest = self.archives['proton/' + key]
             self.assertEqual((name, urls), (record['name'], [record['url']]))

@@ -1,15 +1,22 @@
 { config, lib, pkgs, ... }:
 {
-  # aurora-speaker-upgrade moves a Mac's speakers to speakerguardd v2, the only
-  # speaker stack, with its own tuning. The option
-  # defaults to false; the Aurora platform turns it on (modules/platform.nix).
-  # Enabled, its unit runs at every boot (run --at-boot): it switches only on
-  # a passing self-check and does not retry a refusal until the kernel,
-  # speakerguardd or the tool changes.
+  # aurora-speaker-upgrade moves a Mac's speakers to speakerguardd v2 using its
+  # own tuning. Enabled by default whenever `aurora.speakers.stack == "sgv2"`,
+  # its unit runs at boot (`run --at-boot`): it switches only on a passing
+  # self-check and does not retry a refusal until the kernel, speakerguardd, or
+  # the tool changes.
   options.aurora.speakerguardd.upgrade.enable = lib.mkOption {
     type = lib.types.bool;
-    default = false;
-    description = "Install aurora-speaker-upgrade and run it at boot: it moves the speakers to speakerguardd v2 when this Mac's own tuning passes the silent self-check (needs aurora.speakerguardd.v2.enable). A refused Mac keeps its speakers at the kernel's floor (speakersafetyd and speakerguardd 0.1 are no longer shipped). The Aurora platform turns it on.";
+    default = config.aurora.speakers.stack == "sgv2";
+    defaultText = lib.literalExpression ''config.aurora.speakers.stack == "sgv2"'';
+    description = ''
+      Install `aurora-speaker-upgrade` and run it at boot to migrate speakers to
+      speakerguardd v2 once this Mac's tuning passes the silent self-check
+      (requires `aurora.speakerguardd.v2.enable`). A refused Mac keeps its
+      speakers at the kernel's safe floor. Set
+      `aurora.speakers.stack = "speakersafetyd"` to opt into speakersafetyd
+      instead.
+    '';
   };
   config = lib.mkIf config.aurora.speakerguardd.upgrade.enable {
     assertions = [{

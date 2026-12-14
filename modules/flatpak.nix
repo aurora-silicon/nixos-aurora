@@ -32,7 +32,7 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [ {
       assertion = config.services.flatpak.enable;
-      message = "aurora.flatpak.enable requires services.flatpak.enable.";
+      message = "aurora.flatpak.enable requires services.flatpak.enable; set aurora.flatpak.enable = false to disable Aurora's Flatpak integration too.";
     } {
       assertion = (cfg.package.commit or null) == (pkgs.mesa.auroraCommit or "missing-host-commit");
       message = "Aurora Flatpak GL must use the same Mesa commit as the host driver.";
@@ -49,6 +49,20 @@ in {
     environment.etc."environment.d/60-aurora-flatpak-gl.conf".text = ''
       FLATPAK_GL_DRIVERS=''${FLATPAK_GL_DRIVERS:-aurora:default:host}
     '';
+    systemd.user.services.aurora-flatpak-gl-user = {
+      description = "Aurora graphics drivers for user-installed Flatpaks";
+      wantedBy = [ "default.target" ];
+      before = [ "graphical-session-pre.target" ];
+      after = [ "basic.target" ];
+      unitConfig.ConditionUser = "!@system";
+      path = [ config.services.flatpak.package ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.python3}/bin/python3 ${../flatpak-gl/user-gl.py} start";
+        ExecStop = "${pkgs.python3}/bin/python3 ${../flatpak-gl/user-gl.py} stop";
+      };
+    };
     systemd.services.aurora-flatpak-gl = {
       description = "Aurora Mesa for Flatpak applications";
       wantedBy = [ "multi-user.target" ];

@@ -36,6 +36,21 @@
       "name": "video.xml",
       "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Docs/v1.4.357/xml/video.xml",
       "hash": "sha256-0Bi5FAFMBmBeNno7kpZwUR5vbeLyJcQFqLXi2RJAi3Y="
+    },
+    "llvm-mingw": {
+      "name": "llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64.tar.xz",
+      "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64.tar.xz",
+      "hash": "sha256-bZRC6tms47Pkwzib/vafk/hzMF4HBebMYJeKyJUyCHI="
+    },
+    "fex-fmt": {
+      "name": "fmt-c07e2aa4b130b4fd359a1c6455a5201b17af01fa.tar.gz",
+      "url": "https://codeload.github.com/fmtlib/fmt/tar.gz/c07e2aa4b130b4fd359a1c6455a5201b17af01fa",
+      "hash": "sha256-4AmakDVSGylSORX64uXxs4Ip34lhkeSgRvew1VpFx9I="
+    },
+    "fex-xxhash": {
+      "name": "xxHash-e626a72bc2321cd320e953a0ccf1584cad60f363.tar.gz",
+      "url": "https://codeload.github.com/Cyan4973/xxHash/tar.gz/e626a72bc2321cd320e953a0ccf1584cad60f363",
+      "hash": "sha256-NOccCFY2+8FyZIKZbZJxnQoW5qYJeXDs8pkKJ7OCEWI="
     }
   }
 }
