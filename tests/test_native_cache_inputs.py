@@ -570,6 +570,66 @@ class NativeCacheInputsTests(unittest.TestCase):
         spec.loader.exec_module(planner)
         self.assertEqual(planner.POOL_PACKAGES, module.GCP_PACKAGES)
 
+    def test_collect_stops_after_all_needed_outputs_are_collected(self):
+        from contextlib import contextmanager
+        import importlib.util
+        from unittest.mock import MagicMock
+
+        spec = importlib.util.spec_from_file_location(
+            'collect_cache_inputs_early_stop', Path(__file__).resolve().parents[1] / 'scripts/collect-cache-inputs.py')
+        collector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collector)
+
+        output_path = '/nix/store/' + 'k' * 32 + '-aurora-demo'
+        expected = {'demo': {'drvPath': '/nix/store/' + 'd' * 32 + '-demo.drv', 'outputs': [output_path]}}
+        nar = 'n' * 32 + '.nar.zst'
+        metadata = {
+            'id': 1, 'conclusion': 'success', 'event': 'push', 'head_branch': 'main',
+            'head_repository': {'full_name': module.REPOSITORY},
+            'path': module.WORKFLOW, 'head_sha': 'a' * 40, 'status': 'completed',
+            'workflow_id': module.WORKFLOW_ID,
+        }
+        queried_runs = []
+
+        def fake_gh(route, *, paginate=False):
+            if route == f'repos/{module.REPOSITORY}/actions/runs/1':
+                queried_runs.append(1)
+                return metadata
+            if route == f'repos/{module.REPOSITORY}/actions/runs/1/artifacts?per_page=100':
+                return {'total_count': 1, 'artifacts': [
+                    {'id': 11, 'name': 'nix-demo-closure', 'expired': False,
+                     'digest': 'sha256:0', 'created_at': '2026-12-14T00:00:00Z'}]}
+            raise AssertionError('Should not query older runs once needed outputs are satisfied: ' + route)
+
+        def fake_auth(artifact, commit, **kwargs):
+            @contextmanager
+            def manager():
+                source = Path(tempfile.mkdtemp(dir=self.temporary.name))
+                (source / 'cache/nar').mkdir(parents=True)
+                (source / 'cache/nix-cache-info').write_text('StoreDir: /nix/store\n')
+                (source / 'cache' / (Path(output_path).name.split('-', 1)[0] + '.narinfo')).write_text(
+                    f'StorePath: {output_path}\nURL: nar/{nar}\nCompression: zstd\n'
+                    'FileHash: sha256:0\nFileSize: 4\nNarHash: sha256:1\nNarSize: 4\nReferences: \n')
+                (source / 'cache/nar' / nar).write_bytes(b'demo')
+                (source / 'build.json').write_text(json.dumps([{
+                    'drvPath': expected['demo']['drvPath'], 'outputs': {'out': output_path},
+                }]))
+                yield source
+
+            return manager()
+
+        candidate = Path(self.temporary.name) / 'early-stop-candidate'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=fake_gh), \
+             patch.object(collector, 'attests', return_value=False), \
+             patch.object(collector, 'authenticated_artifact', side_effect=fake_auth), \
+             patch.object(collector, 'gcp_build_invocations', return_value={}), \
+             patch.object(collector.subprocess, 'run', return_value=MagicMock(returncode=0)), \
+             patch.object(collector.subprocess, 'check_output', return_value='a' * 40):
+            proof = collector.collect(['1', '2', '3'], candidate, None)
+        self.assertEqual(queried_runs, [1])
+        self.assertEqual([item['package'] for item in proof['native_inputs']], ['demo'])
+
 
 if __name__ == '__main__':
     unittest.main()

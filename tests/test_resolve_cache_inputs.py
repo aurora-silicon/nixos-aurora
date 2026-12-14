@@ -1,3 +1,4 @@
+import datetime
 import importlib.util
 import json
 from pathlib import Path
@@ -66,6 +67,36 @@ class PublicationPlanTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         evaluate.assert_not_called()
         search.assert_not_called()
+
+    def test_candidate_runs_filters_by_event_without_pull_request_noise(self):
+        now = datetime.datetime(2026, 12, 14, 12, 0, tzinfo=datetime.timezone.utc)
+        seen_routes = []
+
+        def fake_api(route):
+            seen_routes.append(route)
+            if 'event=push&branch=main' in route:
+                return {'workflow_runs': [
+                    {'id': 20, 'event': 'push', 'head_branch': 'main', 'head_sha': 'a' * 40,
+                     'created_at': '2026-12-14T10:00:00Z'},
+                    {'id': 10, 'event': 'push', 'head_branch': 'main', 'head_sha': 'b' * 40,
+                     'created_at': '2026-08-01T00:00:00Z'},
+                ]}
+            if 'event=workflow_dispatch' in route:
+                return {'workflow_runs': [
+                    {'id': 30, 'event': 'workflow_dispatch', 'head_branch': 'main', 'head_sha': 'c' * 40,
+                     'created_at': '2026-12-14T11:00:00Z'},
+                    {'id': 25, 'event': 'workflow_dispatch', 'head_branch': 'feature', 'head_sha': 'd' * 40,
+                     'created_at': '2026-12-14T10:30:00Z'},
+                    {'id': 20, 'event': 'push', 'head_branch': 'main', 'head_sha': 'a' * 40,
+                     'created_at': '2026-12-14T10:00:00Z'},
+                ]}
+            raise AssertionError('Unexpected route: ' + route)
+
+        with patch.object(module.lib, 'is_ancestor', side_effect=lambda _root, sha: sha != 'd' * 40):
+            runs = module.candidate_runs('aurora-silicon/nixos-aurora', now=now, api=fake_api)
+        self.assertEqual([run['id'] for run in runs], [30, 20])
+        self.assertTrue(any('event=push&branch=main' in route for route in seen_routes))
+        self.assertTrue(any('event=workflow_dispatch' in route for route in seen_routes))
 
 
 if __name__ == '__main__':
