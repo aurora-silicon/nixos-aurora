@@ -9,14 +9,25 @@
       -Dllvm=enabled -Dbuild-tests=false
   '';
   buildPhase = ''
+    # Mesa moves the AGX sources from src/asahi to src/aurora; the tool keeps its name.
+    if [ -d src/aurora/clc ]; then
+      asahi_clc=src/aurora/clc/asahi_clc
+    else
+      asahi_clc=src/asahi/clc/asahi_clc
+    fi
     ninja -C tools -j "$NIX_BUILD_CORES" src/compiler/clc/mesa_clc \
-      src/compiler/spirv/vtn_bindgen2 src/asahi/clc/asahi_clc
+      src/compiler/spirv/vtn_bindgen2 "$asahi_clc"
   '';
   doCheck = false;
   installPhase = ''
     mkdir -p $out/bin
+    if [ -d src/aurora/clc ]; then
+      asahi_clc=src/aurora/clc/asahi_clc
+    else
+      asahi_clc=src/asahi/clc/asahi_clc
+    fi
     cp tools/src/compiler/clc/mesa_clc tools/src/compiler/spirv/vtn_bindgen2 \
-      tools/src/asahi/clc/asahi_clc $out/bin/
+      "tools/$asahi_clc" $out/bin/
   '';
   postFixup = "";
   postInstall = "";
