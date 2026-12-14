@@ -12,6 +12,16 @@ let
     destination = "/lib/udev/rules.d/70-aurora-accel.rules";
     text = builtins.readFile ./70-aurora-accel.rules;
   };
+  # Apple Silicon 16 KiB page kernels: demote 32 MiB PMD THP to madvise,
+  # enable 2 MiB contpte mTHP unconditionally, and cap khugepaged empty-PTE
+  # collapse at 256 (leaving global THP and 64 KiB mTHP untouched for user4k).
+  # Same drop-in as Fedora's aurora-platform-core, ALARM's aurora-system-fixes,
+  # and Debian's aurora-system-fixes.
+  mthp2mTmpfiles = pkgs.writeTextFile {
+    name = "aurora-mthp-2m";
+    destination = "/lib/tmpfiles.d/99-aurora-mthp-2m.conf";
+    text = builtins.readFile ./99-aurora-mthp-2m.conf;
+  };
   udevadm = "${config.systemd.package}/bin/udevadm";
 in {
   hardware.bluetooth.enable = true;
@@ -85,6 +95,7 @@ in {
     })
     accelRules
   ];
+  systemd.tmpfiles.packages = [ mthp2mTmpfiles ];
   users.groups.accel = { };
   # A switch gives an existing /dev/accel node the rule's group and mode, not
   # only the next boot: NixOS restarts udevd when the rules change but replays
