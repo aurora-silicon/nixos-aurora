@@ -390,6 +390,76 @@ export function parseCaptureIndicator(text) {
 }
 
 /**
+ * Parse the preferred native panel width from /sys/class/drm/cardN-<conn>/modes
+ * (DRM lists the preferred native mode first).
+ */
+export function parsePreferredPanelWidth(modesText) {
+    if (typeof modesText !== 'string')
+        return 0;
+    const match = /^\s*(\d+)x(\d+)/m.exec(modesText);
+    if (!match)
+        return 0;
+    const width = Number(match[1]);
+    return Number.isInteger(width) && width > 0 ? width : 0;
+}
+
+/**
+ * Read the preferred native panel width for @connector from DRM sysfs.
+ */
+export function readPreferredPanelWidth(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {
+    if (!connector)
+        return 0;
+    const drm = Gio.File.new_for_path(drmPath);
+    let enumerator;
+    try {
+        enumerator = drm.enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        const suffix = `-${connector}`;
+        for (let info; (info = enumerator.next_file(null)); ) {
+            const name = info.get_name();
+            if (!name.startsWith('card') || !name.endsWith(suffix))
+                continue;
+            const file = drm.get_child(name).get_child('modes');
+            if (!file.query_exists(null))
+                continue;
+            const [, bytes] = file.load_contents(null);
+            return parsePreferredPanelWidth(DECODER.decode(bytes));
+        }
+    } catch (e) {
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            console.error(e);
+    } finally {
+        enumerator?.close(null);
+    }
+    return 0;
+}
+
+/**
+ * Native-panel-pixel to logical-pixel scale factor for capture_indicator.
+ *
+ * Kernel capture_indicator coordinates are always in native physical scanout
+ * pixels, even under fractional compositor scaling or display-controller
+ * scaled virtual modes (e.g. 3212x2008@2x on a 2408x1506 native panel).
+ * Dividing logical monitor width by native panel width stays exact in both
+ * cases; logicalScale (1 / monitorScale) is used only as a fallback.
+ */
+export function computeNativeIndicatorScale({
+    cutoutProj = null,
+    nativePanelWidth = 0,
+    monitorWidth = 0,
+    logicalScale = 0,
+} = {}) {
+    if (cutoutProj && Number.isFinite(cutoutProj.scale) && cutoutProj.scale > 0)
+        return cutoutProj.scale;
+    if (Number.isFinite(nativePanelWidth) && nativePanelWidth > 0 &&
+        Number.isFinite(monitorWidth) && monitorWidth > 0)
+        return monitorWidth / nativePanelWidth;
+    if (Number.isFinite(logicalScale) && logicalScale > 0)
+        return 1 / logicalScale;
+    return 0.5;
+}
+
+/**
  * Read the current kernel capture indicator state for @connector from DRM sysfs.
  */
 export function readCaptureIndicator(Gio, connector, {drmPath = '/sys/class/drm'} = {}) {

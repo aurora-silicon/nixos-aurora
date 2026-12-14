@@ -21,6 +21,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
     computeIndicatorKeepout,
+    computeNativeIndicatorScale,
     computePanelHeight,
     computeSplitLayout,
     normalizeLayoutMode,
@@ -28,6 +29,7 @@ import {
     projectCutout,
     readCaptureIndicator,
     readCutouts,
+    readPreferredPanelWidth,
     splitClockText,
 } from './geometry.js';
 
@@ -373,13 +375,27 @@ export default class AuroraTopBar extends Extension {
             ? projectCutout(cutout, monitor.width, monitor.height, transform)
             : null;
         const liveIndicator = transform === 0 ? this._getLiveIndicator(connector) : null;
-        const logicalScale = typeof logical.get_scale === 'function' && logical.get_scale() > 0
-            ? 1 / logical.get_scale()
+        let nativePanelWidth = 0;
+        if (!cutoutProj && liveIndicator) {
+            const prefMode = physicalMonitors[0].get_preferred_mode?.();
+            const prefRes = prefMode?.get_resolution?.();
+            nativePanelWidth = Array.isArray(prefRes) && prefRes[0] > 0
+                ? prefRes[0]
+                : readPreferredPanelWidth(Gio, connector);
+        }
+        const rawLogicalScale = typeof logical.get_scale === 'function' && logical.get_scale() > 0
+            ? logical.get_scale()
             : (St.ThemeContext.get_for_stage(global.stage)?.scale_factor > 0
-                ? 1 / St.ThemeContext.get_for_stage(global.stage).scale_factor
-                : 0.5);
+                ? St.ThemeContext.get_for_stage(global.stage).scale_factor
+                : 2);
+        const indicatorScale = computeNativeIndicatorScale({
+            cutoutProj,
+            nativePanelWidth,
+            monitorWidth: monitor.width,
+            logicalScale: rawLogicalScale,
+        });
         const projected = computeIndicatorKeepout(cutoutProj, liveIndicator, {
-            scale: logicalScale,
+            scale: indicatorScale,
             panelWidth: monitor.width,
         });
         if (!projected)
