@@ -1,23 +1,23 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
+    "commit": "488bd03352d9604fe7fc4d70fd19891f556ecb0a",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
-    "archive_root": "linux-9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
-    "sha256": "5d4ce8cae03dfb6edaffbc2a79a78e7a9876856eb5de31857353c060b15fd638",
-    "nix_hash": "sha256-XUzoyuA9+27a/7wqeaeOeph2hW613jGFc1PAYLFf1jg="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "archive_root": "linux-488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "sha256": "4e3c0d9a2768ff095fb9654d741cd2c901dbf4955e56a25e765cb7bac9ac0739",
+    "nix_hash": "sha256-TjwNmido/wlfuWVNdBzSyQHb9JVeVqJedly3usmsBzk="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
-    "commit": "9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
-    "tree": "3abe7ac19ee87cd86281af9c6b502de54ba9a680",
+    "commit": "488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "tree": "1e314e87578e3867074365d839a98f1d509878a5",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
-    "archive_root": "linux-9fe3fa47c6fa5ad3dceeafc46f846db234854b4d",
-    "sha256": "5d4ce8cae03dfb6edaffbc2a79a78e7a9876856eb5de31857353c060b15fd638",
-    "nix_hash": "sha256-XUzoyuA9+27a/7wqeaeOeph2hW613jGFc1PAYLFf1jg="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "archive_root": "linux-488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "sha256": "4e3c0d9a2768ff095fb9654d741cd2c901dbf4955e56a25e765cb7bac9ac0739",
+    "nix_hash": "sha256-TjwNmido/wlfuWVNdBzSyQHb9JVeVqJedly3usmsBzk="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
