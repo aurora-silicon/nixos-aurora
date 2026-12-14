@@ -453,7 +453,7 @@ index 8f85ff2..5c02e06 100644
  	if (!fu_linux_swap_get_enabled(swap)) {
  		fwupd_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
 diff --git a/plugins/linux-swap/fu-linux-swap.c b/plugins/linux-swap/fu-linux-swap.c
-index 8425668..848f62f 100644
+index 8425668..f750e55 100644
 --- a/plugins/linux-swap/fu-linux-swap.c
 +++ b/plugins/linux-swap/fu-linux-swap.c
 @@ -17,6 +17,8 @@
@@ -488,7 +488,7 @@ index 8425668..848f62f 100644
  		return TRUE;
  	}
  
-@@ -319,7 +329,19 @@ gboolean
+@@ -319,7 +329,22 @@ gboolean
  fu_linux_swap_get_encrypted(FuLinuxSwap *self)
  {
  	g_return_val_if_fail(FU_IS_LINUX_SWAP(self), FALSE);
@@ -505,7 +505,10 @@ index 8425668..848f62f 100644
 +gboolean
 +fu_linux_swap_get_unknown(FuLinuxSwap *self)
 +{
-+	return self->unknown_cnt > 0;
++	/* A plaintext member already settles the result, even when a different
++	 * device has an unknown backing store. */
++	return self->unknown_cnt > 0 &&
++	       self->enabled_cnt == self->encrypted_cnt + self->ram_cnt + self->unknown_cnt;
  }
  
  gboolean
@@ -521,6 +524,55 @@ index 134ce57..72a0c04 100644
 +fu_linux_swap_get_ram_only(FuLinuxSwap *self);
 +gboolean
 +fu_linux_swap_get_unknown(FuLinuxSwap *self);
+diff --git a/plugins/linux-swap/fu-self-test.c b/plugins/linux-swap/fu-self-test.c
+index da60743..3396b0e 100644
+--- a/plugins/linux-swap/fu-self-test.c
++++ b/plugins/linux-swap/fu-self-test.c
+@@ -174,12 +174,44 @@ fu_linux_swap_dm_walker_plain_func(void)
+ 	g_assert_false(encrypted);
+ }
+ 
++static void
++fu_linux_swap_mixed_func(void)
++{
++	g_autofree gchar *testdir = NULL;
++	g_autoptr(FuPathStore) pstore = fu_path_store_new();
++	g_autoptr(GError) error = NULL;
++	const gchar *header = "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n";
++	const gchar *zram = "/dev/zram1                              partition\t512\t0\t100\n";
++	const gchar *plain = "/dev/sda1                               partition\t512\t0\t-2\n";
++	g_autofree gchar *unknown = g_strconcat(header, zram, NULL);
++	g_autofree gchar *mixed = g_strconcat(header, zram, plain, NULL);
++	g_autofree gchar *reversed = g_strconcat(header, plain, zram, NULL);
++	const gchar *cases[] = {unknown, mixed, reversed};
++
++	testdir = g_test_build_filename(G_TEST_DIST, "tests", "plain", "sys", NULL);
++	if (!g_file_test(testdir, G_FILE_TEST_IS_DIR)) {
++		g_test_skip("missing fake-sysfs fixture");
++		return;
++	}
++	fu_path_store_set_path(pstore, FU_PATH_KIND_SYSFSDIR, testdir);
++	for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
++		g_autoptr(FuLinuxSwap) swap = fu_linux_swap_new(pstore, cases[i], 0, &error);
++		g_assert_no_error(error);
++		g_assert_nonnull(swap);
++		g_assert_true(fu_linux_swap_get_enabled(swap));
++		g_assert_false(fu_linux_swap_get_encrypted(swap));
++		g_assert_false(fu_linux_swap_get_ram_only(swap));
++		g_assert_cmpint(fu_linux_swap_get_unknown(swap), ==, i == 0);
++	}
++}
++
+ int
+ main(int argc, char **argv)
+ {
+ 	(void)g_setenv("G_TEST_SRCDIR", SRCDIR, FALSE);
+ 	g_test_init(&argc, &argv, NULL);
+ 	g_test_add_func("/linux-swap/none", fu_linux_swap_none_func);
++	g_test_add_func("/linux-swap/mixed", fu_linux_swap_mixed_func);
+ 	g_test_add_func("/linux-swap/plain", fu_linux_swap_plain_func);
+ 	g_test_add_func("/linux-swap/encrypted", fu_linux_swap_encrypted_func);
+ 	g_test_add_func("/linux-swap/dm-mapper-partition", fu_linux_swap_dm_mapper_partition_func);
 diff --git a/plugins/linux-swap/tests/lvm-on-luks/sys/class/block/zram0/backing_dev b/plugins/linux-swap/tests/lvm-on-luks/sys/class/block/zram0/backing_dev
 new file mode 100644
 index 0000000..621e94f
@@ -528,6 +580,13 @@ index 0000000..621e94f
 +++ b/plugins/linux-swap/tests/lvm-on-luks/sys/class/block/zram0/backing_dev
 @@ -0,0 +1 @@
 +none
+diff --git a/plugins/linux-swap/tests/plain/sys/class/block/zram1/backing_dev b/plugins/linux-swap/tests/plain/sys/class/block/zram1/backing_dev
+new file mode 100644
+index 0000000..5a03f8b
+--- /dev/null
++++ b/plugins/linux-swap/tests/plain/sys/class/block/zram1/backing_dev
+@@ -0,0 +1 @@
++/dev/sdb1
 diff --git a/plugins/meson.build b/plugins/meson.build
 index e7fc980..eb8e14a 100644
 --- a/plugins/meson.build
