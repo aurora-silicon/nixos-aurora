@@ -67,10 +67,12 @@ covers that commit's hardware outputs, so installed systems can substitute them.
 
 `nixosModules.installed` (`modules/installed.nix`) refreshes the ESP Stage 2 on every bootloader install
 (`nixos-rebuild switch` or `boot`), exactly as `update-m1n1` does on ALARM and Fedora: aura, every Mac
-device tree of the system's kernel (`t6*.dtb` and `t81*.dtb`, as `update-m1n1` selects them) and U-Boot in
-one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo. The Apple Silicon module's
-own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees, and with the symbols Nixpkgs
-builds into every tree it no longer fits aura's 16 MiB slot on Mach-O Macs, so it is not used.
+device tree of the system's kernel (`t6*.dtb` and `t81*.dtb`, as `update-m1n1` selects them, with the
+`/__symbols__` entries added by Nixpkgs' `DTC_FLAGS=-@` emptied while retaining an empty `/__symbols__`
+node so built-in `-@` overlays still apply and the combined image stays within aura's 16 MiB CTXR slot)
+and U-Boot in one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo. The Apple
+Silicon module's own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees and keeps
+populated `/__symbols__` tables, so it is not used.
 
 - At build time `scripts/check-stage2.py` requires the file to start with the system's aura build, carry
   only device trees, one gzip U-Boot member and m1n1 option lines, and include the device trees of
@@ -113,6 +115,14 @@ builds into every tree it no longer fits aura's 16 MiB slot on Mach-O Macs, so i
   Mach-O Macs, so no Mac gets a `boot-ctxr.bin` that rebuilds don't refresh.
 - Stage 1 (`aurora/stage1.bin`, `aurora/stage1.macho` and the boot object) is never written; it belongs
   to the installer.
+- Existing Mach-O installations may still have Stage 1 configured to load `m1n1/boot.bin`.
+  After verifying that filename from the installed boot chain, set `aurora.stage2.bootFile = "boot.bin";`.
+  This selects the destination for updates, checks and trial commits while retaining the board-specific
+  image; every entry point gets it as `--boot-file`, never from the environment. It is a checked destination:
+  the file must already exist, `"boot-ctxr.bin"` is refused without a CTXR selection, Stage 1 must be aura
+  1.0.0b4 or later so the previous image stays live until the trial commits (an older Stage 1 is refused,
+  not replaced directly), and the Stage 1 check (below) must show that this boot loaded that file, else the
+  ESP is kept. It does not rewrite Stage 1. The default `null` keeps the packaged layout.
 - The Apple Silicon module's own copy (`boot.loader.grub.extraFiles`, an unchecked overwrite with no
   backup) is removed on installed systems. `aurora.stage2.enable = false` stops Stage 2 updates, the trial
   units and the pre-switch check entirely.

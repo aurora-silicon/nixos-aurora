@@ -19,3 +19,19 @@ nix build .#kernel .#mesa .#steam
 ```
 
 Firmware and calibration are read from the installed Mac; builds do not include per-device firmware. Images remain development releases; build checks alone do not establish device or game compatibility.
+
+## Flatpak graphics
+
+The Aurora Flatpak extension for Freedesktop 25.08 and 26.08 puts only
+Mesa's EGL, GLX, GBM and Gallium libraries ahead of bundled copies in
+`/app/lib`. Applications keep their other libraries and existing device
+permissions. A launcher that sets its own search path or loads a library
+by absolute path can still bypass these defaults.
+
+Flatpak ignores system overrides for user-installed apps. At login,
+`aurora-flatpak-gl-user.service` copies the four graphics defaults into
+the user's global Flatpak overrides. These apply to both install scopes.
+Explicit user settings and unsets take precedence. The service removes
+only unchanged values it added when the user manager stops. After an
+upgrade, start a fresh login session and restart apps. To opt out of the
+user defaults, run `systemctl --user mask --now aurora-flatpak-gl-user.service`.

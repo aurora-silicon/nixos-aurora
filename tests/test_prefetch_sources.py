@@ -17,7 +17,7 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.pins = json.loads((ROOT / 'sources.json').read_text())
 
     def test_vendored_helpers_and_patched_nixpkgs_packages_need_no_aurora_archives(self):
-        self.assertEqual(module.select_sources(['sep', 'plymouth', 'docker'], self.archives), [])
+        self.assertEqual(module.select_sources(['sep', 'plymouth', 'docker', 'power-profiles-daemon'], self.archives), [])
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
@@ -62,6 +62,21 @@ class PrefetchSourcesTests(unittest.TestCase):
                          ['mil-hwx-compiler', 'mil-hwx-compiler/gnustep-base'])
         for key in ('mil-hwx-compiler', 'omarchy-ane-tools'):
             self.assertEqual(self.archives[key][1], [self.pins[key]['source_url']])
+
+    def test_aura_prefetches_stage2_and_pinned_stage1_archives(self):
+        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1'])
+        aura = self.pins['aura']
+        stage1 = aura['extra_sources']['aura-stage1']
+        name, urls, digest = self.archives['aura']
+        self.assertEqual(name, f'aura-{aura["commit"]}.tar.gz')
+        self.assertEqual(urls[-1], aura['source_url'])
+        self.assertEqual(digest, aura['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(digest), aura['nix_hash'])
+        s1_name, s1_urls, s1_digest = self.archives['aura/aura-stage1']
+        self.assertEqual(s1_name, f'aura-stage1-{stage1["commit"]}.tar.gz')
+        self.assertEqual(s1_urls, [stage1['source_url']])
+        self.assertEqual(s1_digest, stage1['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
 
     def test_proton_prefetches_exact_manifest_archives(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())

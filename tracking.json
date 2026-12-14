@@ -36,6 +36,11 @@
       "repository": "aurora-silicon/speakerguardd",
       "branch": "main",
       "merge": "manual"
+    },
+    "camera-denoise": {
+      "repository": "aurora-silicon/camera-denoise",
+      "branch": "main",
+      "merge": "manual"
     }
   }
 }

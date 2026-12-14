@@ -133,6 +133,12 @@ class ImageParityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'truncated initrd'):
             list(module.cpio_names(io.BytesIO(cpio('module')[:-2])))
 
+    def test_host_mesa_ships_vulkan_device_select_layer(self):
+        text = (ROOT / 'mesa.nix').read_text()
+        self.assertIn('${lib.optionalString (!guest) "-Dvulkan-layers=device-select"}', text)
+        self.assertIn('share/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json', text)
+        self.assertIn('libVkLayer_MESA_device_select.so', text)
+
 
 if __name__ == '__main__':
     unittest.main()

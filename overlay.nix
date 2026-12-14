@@ -224,11 +224,17 @@ in {
       runHook postCheck
     '';
   });
+  fwupd = prev.fwupd.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/fwupd-arm-hsi.patch) ];
+    mesonFlags = builtins.filter (flag: !(prev.lib.hasPrefix "-Dhsi=" flag)) (old.mesonFlags or [ ])
+      ++ [ "-Dhsi=enabled" ];
+  });
   # Settings switch for the ambient white point on the Night Light page, shown
   # where a light sensor reports colour. The same patch is in fedora-aurora's
   # and alarm-aurora's gnome-control-center packages.
   gnome-control-center = prev.gnome-control-center.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/device-security.patch)
       (stableFile ./patches/gnome-control-center-ambient-white-point-switch.patch)
     ];
   });
@@ -251,6 +257,17 @@ in {
       meson test --no-rebuild --print-errorlogs gcm-self-test ambient-policy ambient-service
       runHook postCheck
     '';
+  });
+  aurora-gnome-topbar = final.callPackage ./pkgs/aurora-gnome-topbar { };
+  # Leave top bar camera and microphone icons to the kernel's panel indicator
+  # while every active capture of that kind reads "kernel" in
+  # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored
+  # built-in panel as the primary display. The same patch is in fedora-aurora's
+  # and alarm-aurora's gnome-shell packages.
+  gnome-shell = prev.gnome-shell.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
+    ];
   });
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
     mesonFlags = map (flag: if final.lib.hasPrefix "-Dvendor-conf-file=" flag
@@ -421,10 +438,12 @@ in {
   # /sys/firmware/acpi/platform_profile. A device tree boot (Apple silicon)
   # has a platform profile only as a class device, such as the M5 Pro/Max
   # CLPC's apple-clpc: fall back to the first /sys/class/platform-profile
-  # device when the ACPI file is missing. ACPI machines are unchanged.
+  # device when the ACPI file is missing. Use low-power and balanced
+  # even when the class device has no performance mode.
   power-profiles-daemon = prev.power-profiles-daemon.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/power-profiles-daemon-platform-profile-class.patch)
+      (stableFile ./patches/power-profiles-daemon-two-class-profiles.patch)
     ];
   });
   # Drive.Size for NVMe controllers that leave TNVMCAP at zero, such as the
@@ -521,11 +540,19 @@ in {
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
+    let
+      stage1Pin = pins.aura.extra_sources.aura-stage1;
+    in
     import ./pkgs/aura.nix {
     inherit (final) lib rustPlatform buildPackages;
     inherit (prev) m1n1;
-    inherit auraMonitorFree;
+    inherit auraMonitorFree stage1Pin;
     src = source "aura";
+    stage1Src = final.fetchurl {
+      name = "aura-stage1-${stage1Pin.commit}.tar.gz";
+      url = stage1Pin.source_url;
+      hash = stage1Pin.nix_hash;
+    };
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
@@ -698,7 +725,10 @@ in {
       enablePGO = false;
       enableLTO = false;
     }).overrideAttrs (old: {
-      patches = (old.patches or [ ]) ++ [ (stableFile ./patches/firefox-rdd-v4l2-request.patch) ];
+      patches = (old.patches or [ ]) ++ [
+        (stableFile ./patches/firefox-rdd-v4l2-request.patch)
+        (stableFile ./patches/firefox-v4l2m2m-hw-encode.patch)
+      ];
     });
   # nixpkgs exposes a symlink join here: overriding its src does not replace
   # the inner model derivation. Build the pinned models explicitly, then merge

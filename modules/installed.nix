@@ -39,18 +39,38 @@ let
   # Stage 2 goes through its stage2 hook before it is compared or written.
   signer = config.system.build.auroraStage2Signer or null;
   signerEnv = lib.optionalString (signer != null) "AURORA_STAGE2_SIGNER=${signer} ";
+  # aurora.stage2.bootFile reaches every entry point as a command-line
+  # argument, never through the environment, so an inherited variable cannot
+  # move an install, check, commit or guard to another file.
+  bootFileArg = lib.optionalString (cfg.bootFile != null)
+    "--boot-file ${lib.escapeShellArg cfg.bootFile} ";
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
   # The combined Stage 2, built as the Apple Silicon module builds
   # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
-  # the ones update-m1n1 takes on Fedora and ALARM. The module's own copy also
-  # carries every iPhone, iPad and T2 tree the kernel builds, which no Mac
-  # boots; with the -@ symbols Nixpkgs adds to every tree, that no longer fits
-  # the 16 MiB slot aura has on a Mac that boots a Mach-O Stage 1.
+  # the ones update-m1n1 takes on Fedora and ALARM. Nixpkgs also compiles every
+  # tree with DTC_FLAGS=-@, adding a large /__symbols__ table. Emptying
+  # /__symbols__ (deleting and recreating an empty /__symbols__ node) restores
+  # ~2.36 MiB of headroom under the 16 MiB CTXR slot without changing the
+  # kernel build, while keeping /__symbols__ present so built-in overlays
+  # compiled with -@ (e.g. T6030 PMP overlays) still apply in of/overlay.c.
   uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
   dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
-  combined = pkgs.runCommand "boot.bin" { } ''
-    cat ${aura}/lib/m1n1/m1n1.bin ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb \
-      ${uboot}/u-boot-nodtb.bin.gz > $out
+  combined = pkgs.runCommand "boot.bin" { nativeBuildInputs = [ pkgs.dtc ]; } ''
+    cat ${aura}/lib/m1n1/m1n1.bin > $out
+    tmp=$(mktemp)
+    for dtb in ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb; do
+      subnodes=$(fdtget -l "$dtb" /)
+      if printf '%s\n' "$subnodes" | grep -qx '__symbols__'; then
+        cat "$dtb" > "$tmp"
+        fdtput -r "$tmp" /__symbols__
+        fdtput -c "$tmp" /__symbols__
+        dtc -q -a 8 -I dtb -O dtb "$tmp" >> $out
+      else
+        cat "$dtb" >> $out
+      fi
+    done
+    rm -f -- "''${tmp:?}"
+    cat ${uboot}/u-boot-nodtb.bin.gz >> $out
     ${lib.optionalString (config.boot.m1n1ExtraOptions != "")
       "echo ${lib.escapeShellArg config.boot.m1n1ExtraOptions} >> $out"}
   '';
@@ -100,7 +120,7 @@ let
       AURORA_BOOTLOADER=${bootloader}
       AURORA_CONFIGURATION_LIMIT=${configurationLimit}
       export ESP_ROOT ESP_DEVICE ESP_FSTYPE TARGET AURORA_MONITOR_FREE_MARKER AURORA_BOOTLOADER AURORA_CONFIGURATION_LIMIT
-      exec aurora-stage2 "$mode"
+      exec aurora-stage2 ${bootFileArg}"$mode"
     '';
   };
   update = pkgs.writeShellApplication {
@@ -127,6 +147,28 @@ in {
     apply = files: builtins.removeAttrs files [ "m1n1/boot.bin" ];
   };
   options.aurora.stage2 = {
+    bootFile = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "boot.bin" "boot-ctxr.bin" ]);
+      default = null;
+      example = "boot.bin";
+      description = ''
+        ESP Stage 2 filename configured in the enrolled Stage 1, relative to
+        m1n1/. Null uses the packaged layout. Existing Mach-O installations
+        may still load boot.bin and must select it explicitly. This changes
+        the update and trial target, not the board-specific image or Stage 1.
+        It is a checked destination: the file must exist, "boot-ctxr.bin"
+        needs a CTXR selection, Stage 1 must be aura 1.0.0b4 or later (the
+        previous image stays live until the trial commits), and the boot must
+        show that Stage 1 loaded this file. Stage 1 b12 and later verify the
+        recorded image digest. Versions b4 through b11 compare the aura version
+        tag, so they cannot distinguish two builds with the same tag.
+
+        With an explicit filename, a failed check blocks `nixos-rebuild switch`
+        and `nixos-rebuild boot` before the bootloader menu changes. The install
+        hook checks again before writing Stage 2. Correct the filename or remove
+        the override to return to packaged-layout handling.
+      '';
+    };
     enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -186,11 +228,11 @@ in {
     # Both install-grub.sh and install-systemd-boot.sh pass the default configuration as $1.
     boot.loader.grub.extraInstallCommands = lib.mkIf cfg.enable ''
       ${signerEnv}AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
-        ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
+        ${installStage2}/bin/aurora-install-stage2 ${bootFileArg}${stage2} ${lib.escapeShellArg esp} "''${1:-}"
     '';
     boot.loader.systemd-boot.extraInstallCommands = lib.mkIf cfg.enable ''
       ${signerEnv}AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} \
-        ${installStage2}/bin/aurora-install-stage2 ${stage2} ${lib.escapeShellArg esp} "''${1:-}"
+        ${installStage2}/bin/aurora-install-stage2 ${bootFileArg}${stage2} ${lib.escapeShellArg esp} "''${1:-}"
     '';
     # Refuse device trees a listed configuration cannot boot before the boot
     # menu changes; the install step checks again.
@@ -198,7 +240,7 @@ in {
       case "$2" in
         switch|boot)
           ${signerEnv}AURORA_STAGE2_DIR=${stage2} ESP_ROOT=${lib.escapeShellArg esp} AURORA_TOPLEVEL="$1" \
-            AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 check
+            AURORA_BOOTLOADER=${bootloader} AURORA_CONFIGURATION_LIMIT=${configurationLimit} ${pkgs.aurora-stage2}/bin/aurora-stage2 ${bootFileArg}check
           ;;
       esac
     '';
