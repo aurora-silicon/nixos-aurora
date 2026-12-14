@@ -224,11 +224,17 @@ in {
       runHook postCheck
     '';
   });
+  fwupd = prev.fwupd.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/fwupd-arm-hsi.patch) ];
+    mesonFlags = builtins.filter (flag: !(prev.lib.hasPrefix "-Dhsi=" flag)) (old.mesonFlags or [ ])
+      ++ [ "-Dhsi=enabled" ];
+  });
   # Settings switch for the ambient white point on the Night Light page, shown
   # where a light sensor reports colour. The same patch is in fedora-aurora's
   # and alarm-aurora's gnome-control-center packages.
   gnome-control-center = prev.gnome-control-center.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/device-security.patch)
       (stableFile ./patches/gnome-control-center-ambient-white-point-switch.patch)
     ];
   });

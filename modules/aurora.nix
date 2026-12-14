@@ -110,6 +110,7 @@
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = config.aurora.desktop == "kde";
+    services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = config.aurora.desktop == "gnome";
     services.displayManager.gdm.enable = config.aurora.desktop == "gnome";
     # USB4 and Thunderbolt devices get their PCIe tunnel only once userspace
