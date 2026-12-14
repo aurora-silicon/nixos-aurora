@@ -230,10 +230,7 @@ settings; they do not need separate imports. Full option details are in the
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Apple SoC reboot/kexec watchdog timeouts (2 min), Wake-on-LAN/WLAN policy (`aurora.systemFixes.wakeForNetwork`), malcontent signal drop-ins (`aurora.systemFixes.malcontentSignal`), Plasma `drkonqi` ordering, persistent `NetworkManager-dispatcher` with WoL keep-activated patch, and secondary Btrfs swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
-<<<<<<< HEAD
 | `video.nix` | ProRes through the ProRes engine's V4L2 nodes for applications: installs aurora-ffmpeg (`prores_v4l2m2m`) and puts aurora-gst-plugins-good's `video4linux2` plugin (`v4l2proresdec`, `v4l2proresenc`) on `GST_PLUGIN_PATH_1_0`, ahead of an application's own copy. `aurora.video.proresV4l2`; default on. |
-| `wifi-firmware.nix` | Broadcom Wi-Fi firmware that follows the installed macOS, as on macOS: at every boot aurora-wifi-firmware reads the macOS system volume read only and, when its Wi-Fi firmware differs from the ESP's, puts it on the ESP for the next boot with a backup; the next boot checks brcmfmac came up with it and restores the backup if not. `aurora.wifiFirmware.followMacOS` (on by default). Macs without a Broadcom radio skip it. |
-=======
 | `wifi-firmware.nix` | Syncs Broadcom Wi-Fi firmware from the installed macOS system volume to the ESP on boot, restoring a backup automatically if `brcmfmac` fails to come up (`aurora.wifiFirmware.followMacOS`, default on; skipped without Broadcom Wi-Fi). See the [option reference](options.md). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 
@@ -244,4 +241,3 @@ settings; they do not need separate imports. Full option details are in the
 - **Speakers quiet or stuck at floor**: check `sudo aurora-speaker-upgrade status` and `aurora-speaker-stack status` (see [speakerguardd v2](speakerguardd-v2.md)).
 - **USB4 / Thunderbolt devices**: list enrolled devices with `boltctl list`.
 - **Bad configuration or kernel**: press `Esc` at boot to choose a previous generation in GRUB, or run `sudo nixos-rebuild switch --rollback`.
->>>>>>> origin/main
