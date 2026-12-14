@@ -1,0 +1,192 @@
+diff --git a/panels/privacy/firmware-security/cc-firmware-security-dialog.c b/panels/privacy/firmware-security/cc-firmware-security-dialog.c
+index 03a7c8b..6bb5dbd 100644
+--- a/panels/privacy/firmware-security/cc-firmware-security-dialog.c
++++ b/panels/privacy/firmware-security/cc-firmware-security-dialog.c
+@@ -141,10 +141,9 @@ update_dialog (CcFirmwareSecurityDialog *self)
+     default:
+       set_dialog_item_layer1 (self,
+                               "dialog-question-symbolic",
+-                              _("Checks Unavailable"),
++                              _("Security Checks"),
+                               /* TRANSLATORS: When the security result is unavailable, this description is shown. */
+-                              _("Device security checks are not available for this device. "
+-                                "It is not possible to tell whether it meets hardware security requirements."));
++                              _("Individual checks are available, but this device has no overall security rating."));
+     }
+ }
+ 
+diff --git a/panels/privacy/firmware-security/cc-firmware-security-page.blp b/panels/privacy/firmware-security/cc-firmware-security-page.blp
+index 4712fee..e194a58 100644
+--- a/panels/privacy/firmware-security/cc-firmware-security-page.blp
++++ b/panels/privacy/firmware-security/cc-firmware-security-page.blp
+@@ -35,7 +35,7 @@ template $CcFirmwareSecurityPage: Adw.NavigationPage {
+         child: Adw.StatusPage {
+           title: _("Device Security Unavailable");
+           icon-name: "security-high-symbolic";
+-          description: _("Device Security is only available on physical hardware. No physical hardware has been detected.");
++          description: _("Settings could not get security information for this device.");
+         };
+       }
+ 
+@@ -158,6 +158,10 @@ template $CcFirmwareSecurityPage: Adw.NavigationPage {
+             }
+           }
+ 
++          Adw.PreferencesGroup security_checks {
++            title: _("Security Checks");
++          }
++
+           Adw.PreferencesGroup firmware_security_log_pgroup {
+             title: _("Security Events");
+ 
+diff --git a/panels/privacy/firmware-security/cc-firmware-security-page.c b/panels/privacy/firmware-security/cc-firmware-security-page.c
+index ee9a449..9fd8f2c 100644
+--- a/panels/privacy/firmware-security/cc-firmware-security-page.c
++++ b/panels/privacy/firmware-security/cc-firmware-security-page.c
+@@ -61,6 +61,7 @@ struct _CcFirmwareSecurityPage
+ 
+   /* event listbox */
+   GtkWidget        *firmware_security_log_listbox;
++  AdwPreferencesGroup *security_checks;
+   GtkWidget        *firmware_security_log_pgroup;
+   GtkWidget        *no_events_box;
+ 
+@@ -95,9 +96,13 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+ 
+   /* get HSI-1 flags if set */
+   attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT);
+-  if (attr != NULL)
++  if (attr == NULL || (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA) ||
++        (attr->result != FWUPD_SECURITY_ATTR_RESULT_ENABLED && attr->result != FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED)) {
++        gtk_widget_set_visible (GTK_WIDGET (self->secure_boot_button), FALSE);
++        return;
++    }
+     sb_flags = attr->flags;
+-  attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_PK);
++    attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_PK);
+   if (attr != NULL)
+     pk_flags = attr->flags;
+ 
+@@ -107,7 +112,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+     {
+       self->secure_boot_state = SECURE_BOOT_STATE_ACTIVE;
+     }
+-  else if ((sb_flags & FWUPD_SECURITY_ATTR_RESULT_ENABLED) > 0)
++  else if ((sb_flags & FWUPD_SECURITY_ATTR_FLAG_SUCCESS) > 0)
+     {
+       self->secure_boot_state = SECURE_BOOT_STATE_PROBLEMS;
+     }
+@@ -133,7 +138,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+   else
+     {
+       gtk_label_set_text (GTK_LABEL (self->secure_boot_label), _("Secure Boot is Off"));
+-      gtk_label_set_text (GTK_LABEL (self->secure_boot_description), _("No protection when the device is started."));
++      gtk_label_set_text (GTK_LABEL (self->secure_boot_description), _("UEFI Secure Boot is disabled."));
+       gtk_widget_add_css_class (self->secure_boot_icon, "error");
+     }
+ }
+@@ -266,14 +271,28 @@ parse_variant_iter (CcFirmwareSecurityPage *self,
+   /* in fwupd <= 1.8.3 org.fwupd.hsi.Uefi.SecureBoot was incorrectly marked as HSI-0,
+    * so lower the HSI number forcefully if this attribute failed -- the correct thing
+    * to do of course is to update fwupd to a newer build */
+-  if (g_strcmp0 (attr->appstream_id, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT) == 0 &&
++  if (self->hsi_number != G_MAXUINT &&
++      g_strcmp0 (attr->appstream_id, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT) == 0 &&
+       (attr->flags & FWUPD_SECURITY_ATTR_FLAG_SUCCESS) == 0)
+     {
+       self->hsi_number = 0;
+       set_hsi_button_view (self);
+     }
+ 
+-  /* insert into correct hash table */
++  /* A platform without an HSI rating can still provide individual checks. */
++    if (attr->title != NULL) {
++        AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
++        const char *result = fwupd_security_attr_result_to_string (attr->result);
++
++        if (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA || result == NULL)
++            result = _("Unknown");
++        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), attr->title);
++        adw_action_row_add_suffix (row, gtk_label_new (result));
++        adw_preferences_group_add (self->security_checks, GTK_WIDGET (row));
++    }
++
++    /* insert into correct hash table */
+   switch (attr->hsi_level)
+     {
+       case 1:
+@@ -414,7 +433,12 @@ on_bus_done (GObject      *source,
+       return;
+     }
+ 
+-  parse_array_from_variant (self, val, FALSE);
++  g_autoptr(GVariant) checks = g_variant_get_child_value (val, 0);
++  if (g_variant_n_children (checks) == 0) {
++        show_loading_page (self, "unavailable-page");
++        return;
++    }
++    parse_array_from_variant (self, val, FALSE);
+   set_secure_boot_button_view (self);
+   self->timeout_id = g_timeout_add (1500, on_timeout_cb, self);
+ }
+@@ -523,6 +547,8 @@ set_hsi_button_view_contain (CcFirmwareSecurityPage *self,
+ static void
+ set_hsi_button_view (CcFirmwareSecurityPage *self)
+ {
++  gtk_widget_set_visible (GTK_WIDGET (self->security_checks), self->hsi_number == G_MAXUINT);
++
+   switch (self->hsi_number)
+     {
+       case 0:
+@@ -553,8 +579,8 @@ set_hsi_button_view (CcFirmwareSecurityPage *self)
+         set_hsi_button_view_contain (self,
+                                      self->hsi_number,
+                                      /* TRANSLATORS: in reference to firmware protection: ??? stars */
+-                                     _("Security Checks Unavailable"),
+-                                     _("Security levels are not available for this device."));
++                                     _("Security Checks"),
++                                     _("No overall security rating is available."));
+         break;
+       default:
+         g_warning ("incorrect HSI number %u", self->hsi_number);
+@@ -579,7 +605,9 @@ on_properties_bus_done_cb (GObject      *source,
+     }
+ 
+   /* parse value */
+-  hsi_str = g_variant_get_data (val);
++  g_autoptr(GVariant) inner = NULL;
++  g_variant_get (val, "(v)", &inner);
++  hsi_str = g_variant_get_string (inner, NULL);
+   if (hsi_str != NULL && g_str_has_prefix (hsi_str, "HSI:INVALID"))
+     {
+       self->hsi_number = G_MAXUINT;
+@@ -673,6 +701,7 @@ cc_firmware_security_page_class_init (CcFirmwareSecurityPageClass *klass)
+ 
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/control-center/privacy/firmware-security/cc-firmware-security-page.ui");
+ 
++  gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, security_checks);
+   gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, firmware_security_log_pgroup);
+   gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, no_events_box);
+   gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, hsi_button);
+@@ -696,6 +725,8 @@ cc_firmware_security_page_init (CcFirmwareSecurityPage *self)
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
+   update_page_visibility (self);
++  self->hsi_number = G_MAXUINT;
++  set_hsi_button_view (self);
+ 
+   self->hsi1_dict = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) fu_security_attr_free);
+   self->hsi2_dict = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) fu_security_attr_free);
+diff --git a/panels/privacy/firmware-security/cc-firmware-security-utils.h b/panels/privacy/firmware-security/cc-firmware-security-utils.h
+index 7edaebc..b3d71bb 100644
+--- a/panels/privacy/firmware-security/cc-firmware-security-utils.h
++++ b/panels/privacy/firmware-security/cc-firmware-security-utils.h
+@@ -81,6 +81,7 @@ typedef enum {
+   FWUPD_SECURITY_ATTR_FLAG_NONE = 0,
+   FWUPD_SECURITY_ATTR_FLAG_SUCCESS = 1 << 0,
+   FWUPD_SECURITY_ATTR_FLAG_OBSOLETED = 1 << 1,
++  FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA = 1 << 2,
+   FWUPD_SECURITY_ATTR_FLAG_RUNTIME_UPDATES = 1 << 8,
+   FWUPD_SECURITY_ATTR_FLAG_RUNTIME_ATTESTATION = 1 << 9,
+   FWUPD_SECURITY_ATTR_FLAG_RUNTIME_ISSUE = 1 << 10,
