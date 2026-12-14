@@ -27,6 +27,8 @@ def collect(runs, output, previous):
     served = {}
     superseded = []
     for run in runs:
+        if not needed:
+            break
         metadata = gh_json(f'repos/{REPOSITORY}/actions/runs/{run}')
         validate_build(metadata, lambda commit: subprocess.run(
             ['git', 'merge-base', '--is-ancestor', commit, 'HEAD'], cwd=ROOT).returncode == 0)
@@ -134,6 +136,8 @@ def collect(runs, output, previous):
                     record['gcp_provenance'] = {**provenance, 'run_id': metadata['id']}
                 records.append(record)
                 needed = {name for name in needed if not set(expected[name]['outputs']) <= covered}
+                if not needed:
+                    break
     if needed:
         raise MissingOutputs(sorted(needed))
     if not records:

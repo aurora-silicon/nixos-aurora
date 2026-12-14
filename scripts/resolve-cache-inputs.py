@@ -22,26 +22,38 @@ import updatelib as lib  # noqa: E402
 import cache_inputs as collector  # noqa: E402
 
 RETENTION_DAYS = 90
-MAX_RUNS = 60
+MAX_RUNS = 120
 
 
 def candidate_runs(repository, now=None, api=lib.gh_api):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     oldest = now - datetime.timedelta(days=RETENTION_DAYS)
     runs = []
-    for page in range(1, 4):
-        batch = api(f'repos/{repository}/actions/workflows/checks.yml/runs?status=success&per_page=100'
-                    f'&page={page}').get('workflow_runs', [])
-        for run in batch:
-            created = datetime.datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
-            if created < oldest or run['event'] not in ('push', 'workflow_dispatch'):
-                continue
-            if run['event'] == 'push' and run['head_branch'] != 'main':
-                continue
-            if lib.is_ancestor(ROOT, run['head_sha']):
-                runs.append(run)
-        if len(batch) < 100:
-            break
+    seen = set()
+    queries = (
+        f'repos/{repository}/actions/workflows/checks.yml/runs?status=success&event=push&branch=main&per_page=100',
+        f'repos/{repository}/actions/workflows/checks.yml/runs?status=success&event=workflow_dispatch&per_page=100',
+    )
+    for base in queries:
+        for page in range(1, 4):
+            batch = api(f'{base}&page={page}').get('workflow_runs', [])
+            reached_oldest = False
+            for run in batch:
+                if run['id'] in seen:
+                    continue
+                created = datetime.datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
+                if created < oldest:
+                    reached_oldest = True
+                    continue
+                if run['event'] not in ('push', 'workflow_dispatch'):
+                    continue
+                if run['event'] == 'push' and run['head_branch'] != 'main':
+                    continue
+                if lib.is_ancestor(ROOT, run['head_sha']):
+                    seen.add(run['id'])
+                    runs.append(run)
+            if len(batch) < 100 or reached_oldest:
+                break
     runs.sort(key=lambda run: (run['created_at'], run['id']), reverse=True)
     return runs[:MAX_RUNS]
 
