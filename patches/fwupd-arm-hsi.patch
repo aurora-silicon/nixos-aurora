@@ -1066,7 +1066,7 @@ index 8f85ff2..5c02e06 100644
  	if (!fu_linux_swap_get_enabled(swap)) {
  		fwupd_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
 diff --git a/plugins/linux-swap/fu-linux-swap.c b/plugins/linux-swap/fu-linux-swap.c
-index 8425668..f750e55 100644
+index 8425668..d0274bf 100644
 --- a/plugins/linux-swap/fu-linux-swap.c
 +++ b/plugins/linux-swap/fu-linux-swap.c
 @@ -17,6 +17,8 @@
@@ -1101,7 +1101,7 @@ index 8425668..f750e55 100644
  		return TRUE;
  	}
  
-@@ -319,7 +329,22 @@ gboolean
+@@ -319,7 +329,24 @@ gboolean
  fu_linux_swap_get_encrypted(FuLinuxSwap *self)
  {
  	g_return_val_if_fail(FU_IS_LINUX_SWAP(self), FALSE);
@@ -1112,12 +1112,14 @@ index 8425668..f750e55 100644
 +gboolean
 +fu_linux_swap_get_ram_only(FuLinuxSwap *self)
 +{
++	g_return_val_if_fail(FU_IS_LINUX_SWAP(self), FALSE);
 +	return self->ram_cnt > 0 && self->ram_cnt == self->enabled_cnt;
 +}
 +
 +gboolean
 +fu_linux_swap_get_unknown(FuLinuxSwap *self)
 +{
++	g_return_val_if_fail(FU_IS_LINUX_SWAP(self), FALSE);
 +	/* A plaintext member already settles the result, even when a different
 +	 * device has an unknown backing store. */
 +	return self->unknown_cnt > 0 &&
