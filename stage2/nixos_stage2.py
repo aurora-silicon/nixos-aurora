@@ -111,6 +111,11 @@ class NixosUpdate(bootchain.Update):
         if self.downgrade_flag.is_file():
             self.downgrade_flag.unlink()
 
+    def aura_path(self):
+        if self.env.get('AURORA_STAGE2_DIR'):
+            return self.path(self.env['AURORA_STAGE2_DIR']) / 'aura.bin'
+        return super().aura_path()
+
     # Generations the active bootloader lists, matching install-grub.pl or
     # systemd-boot-builder.py.
 
@@ -361,8 +366,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     env = dict(os.environ)
     if env.get('AURORA_STAGE2_DIR'):
+        aura_bin = env['AURORA_STAGE2_DIR'] + '/aura.bin'
         env.setdefault('AURORA_MONITOR_FREE_MARKER', env['AURORA_STAGE2_DIR'] + '/monitor-free')
-        env.setdefault('M1N1', env['AURORA_STAGE2_DIR'] + '/aura.bin')
+        env['AURA'] = aura_bin
+        env['M1N1'] = aura_bin
     kept = {
         'install': 'the ESP Stage 2 was left unchanged',
         'check': 'the boot menu and Stage 2 were left unchanged',

@@ -592,6 +592,30 @@ class NixosTrialTests(unittest.TestCase):
             self.assertEqual(nixos_stage2.main(['check']), 0)
         self.assertEqual(self.esp(), before)
 
+    def test_inherited_aura_env_does_not_override_checked_stage2_aura(self):
+        # An inherited AURA env var (preferred over M1N1 in bootchain.py) must
+        # never override the checked build's AURORA_STAGE2_DIR/aura.bin, or
+        # install would fail after withdrawing an already-armed trial.
+        self.install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        second = self.stage2(self.payload + b'chosen.bootargs=quiet\n')
+        self.put('/other/aura.bin', b'DIFFERENT-LENGTH-AURA')
+        env = dict(self.env, AURA='/other/aura.bin', AURORA_STAGE2_ROOT=str(self.root),
+                   AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+        env.pop('M1N1', None)
+        self.assertEqual(
+            nixos_stage2.NixosUpdate(self.root, env).aura_path(),
+            self.root / 'stage2/aura.bin',
+        )
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(nixos_stage2.main(['check']), 0)
+            self.assertEqual(nixos_stage2.main(['install']), 0)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), second)
+        receipt = json.loads(self.target.with_name('boot.bin.next.json').read_text())
+        self.assertEqual(receipt['sha256'], hashlib.sha256(second).hexdigest())
+        self.assertEqual(receipt['dtb_offset'], len(b'AURA'))
+
     # fedora-aurora#452: only the file this boot's Stage 1 loads, never an older aura.
 
     def loaded(self, data):
