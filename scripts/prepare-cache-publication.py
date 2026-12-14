@@ -12,29 +12,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cache_inputs import expected_outputs, require_coverage, store_paths
+from cache_inputs import (TRANSPORT_FIELDS, cache_fields, expected_outputs, require_coverage,
+                          signed_identity, store_paths)
 
 BASE = r'https://github\.com/aurora-silicon/nixos-aurora/releases/download/cache-[A-Za-z0-9._-]+'
-SIGNED_FIELDS = ('StorePath', 'NarHash', 'NarSize', 'References')
-TRANSPORT_FIELDS = ('Compression', 'FileHash', 'FileSize')
-
-
-def fields(text):
-    result = {}
-    for line in text.splitlines():
-        name, value = line.split(': ', 1)
-        if name != 'Sig' and name in result:
-            raise ValueError('duplicate cache metadata field: ' + name)
-        if name != 'Sig':
-            result[name] = value
-    for name in (*SIGNED_FIELDS, *TRANSPORT_FIELDS, 'URL'):
-        if name not in result:
-            raise ValueError('missing cache metadata field: ' + name)
-    return result
-
-
-def identity(values):
-    return tuple(values[name] for name in SIGNED_FIELDS)
 
 
 def prepare(source, destination, asset_base, previous_metadata=None, *, commit=None, expected=None):
@@ -49,7 +30,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
         for previous in sorted(previous_metadata.glob('*.narinfo')):
             if previous.is_symlink() or not re.fullmatch(r'[a-z0-9]{32}\.narinfo', previous.name):
                 raise ValueError('unsafe previous cache metadata')
-            previous_entries[previous.name] = (previous, fields(previous.read_text()))
+            previous_entries[previous.name] = (previous, cache_fields(previous.read_text()))
     site, assets = destination / 'site/cache', destination / 'assets'
     site.mkdir(parents=True)
     assets.mkdir()
@@ -58,7 +39,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
         if info.is_symlink() or not re.fullmatch(r'[a-z0-9]{32}\.narinfo', info.name):
             raise ValueError('unsafe cache metadata path')
         text = info.read_text()
-        values = fields(text)
+        values = cache_fields(text)
         nar = values['URL']
         if not re.fullmatch(r'nar/[a-z0-9]+\.nar\.(zst|xz)', nar):
             raise ValueError('unexpected local NAR path')
@@ -70,7 +51,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
         reused = None
         if info.name in previous_entries:
             previous = previous_entries[info.name][1]
-            if identity(previous) != identity(values):
+            if signed_identity(previous) != signed_identity(values):
                 raise ValueError('conflicting signed store identity: ' + info.name)
             # Reuse a byte-identical immutable transport, retaining the current
             # NAR signature. The deploy gate still verifies every HTTP NAR.
@@ -101,7 +82,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
         for previous, previous_fields in previous_entries.values():
             target = site / previous.name
             if target.exists():
-                if identity(previous_fields) != identity(fields(target.read_text())):
+                if signed_identity(previous_fields) != signed_identity(cache_fields(target.read_text())):
                     raise ValueError('conflicting signed store identity: ' + previous.name)
             else:
                 # Keep each older immutable transport URL. Deployment verifies
