@@ -152,6 +152,9 @@ class ImageClosuresTests(unittest.TestCase):
         self.assertNotIn('image_closures.py', workflow)
         self.assertNotIn('  closures:', workflow)
         job = workflow.split('  image:\n', 1)[1]
+        importer = job.split('Import this commit', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('DESKTOP: ${{ inputs.desktop }}', importer)
+        self.assertIn('--image-channel "$IMAGE_CHANNEL" --desktop "$DESKTOP"', importer)
         steps = [job.index(marker) for marker in (
             'scripts/import-build-cache.py --output build-import.json --image-channel',
             'scripts/verify-image-closure.py --proof build-import.json',
