@@ -51,6 +51,23 @@ _spec.loader.exec_module(bootchain)
 Refused = bootchain.Refused
 
 
+def _bootchain_print(message, *args, **kwargs):
+    # Fedora hardcodes a retry instruction around retry_command in both
+    # commit() and stage_trial(). NixOS records attempts by image digest
+    # and has no retry mode. Only adapt those two suffixes in our private
+    # bootchain module, leaving the vendored transaction logic untouched.
+    retry = f"stopped before unlocking the disk, run {bootchain.Update.retry_command!r} to try it once more"
+    for suffix in (f" (if the trial {retry})", f"; if that trial {retry}"):
+        if isinstance(message, str) and message.endswith(suffix):
+            message = (message.removesuffix(suffix) + ". A new trial requires a different Stage 2 image. "
+                       "Check the logs with 'journalctl -u aurora-stage2-commit -u aurora-stage2-guard'.")
+            break
+    print(message, *args, **kwargs)
+
+
+bootchain.print = _bootchain_print
+
+
 def read_generation(path):
     """A declared DT ABI generation, in bootchain's format; None if undeclared."""
     try:
@@ -93,6 +110,11 @@ class NixosUpdate(bootchain.Update):
     def consume_downgrade_flag(self):
         if self.downgrade_flag.is_file():
             self.downgrade_flag.unlink()
+
+    def aura_path(self):
+        if self.env.get('AURORA_STAGE2_DIR'):
+            return self.path(self.env['AURORA_STAGE2_DIR']) / 'aura.bin'
+        return super().aura_path()
 
     # Generations the active bootloader lists, matching install-grub.pl or
     # systemd-boot-builder.py.
@@ -344,8 +366,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     env = dict(os.environ)
     if env.get('AURORA_STAGE2_DIR'):
+        aura_bin = env['AURORA_STAGE2_DIR'] + '/aura.bin'
         env.setdefault('AURORA_MONITOR_FREE_MARKER', env['AURORA_STAGE2_DIR'] + '/monitor-free')
-        env.setdefault('M1N1', env['AURORA_STAGE2_DIR'] + '/aura.bin')
+        env['AURA'] = aura_bin
+        env['M1N1'] = aura_bin
     kept = {
         'install': 'the ESP Stage 2 was left unchanged',
         'check': 'the boot menu and Stage 2 were left unchanged',
