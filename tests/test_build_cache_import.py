@@ -101,6 +101,27 @@ class BuildImportTests(unittest.TestCase):
             self.assertTrue(any(call.args[0][:3] == ['nix', 'copy', '--no-check-sigs']
                                 for call in run.call_args_list))
 
+    def test_shared_kernel_prefers_newest_run_then_collector_order(self):
+        shared = {'drvPath': 'linux.drv', 'outputs': ['out', 'modules', 'dev']}
+        expected = {'kernel': shared, 'kernel-edge': {**shared, 'outputs': ['modules', 'dev', 'out']}}
+        available = {
+            'nix-kernel-edge-closure': [({'id': 5}, 'edge5'), ({'id': 4}, 'edge4')],
+            'nix-kernel-closure': [({'id': 4}, 'regular4')],
+        }
+        for name in expected:
+            with self.subTest(name=name):
+                candidates = module.candidates_for(name, expected, available)
+                self.assertEqual([artifact for _, artifact, _ in candidates], ['edge5', 'regular4', 'edge4'])
+
+    def test_distinct_derivation_or_partial_outputs_never_supply_the_other_kernel(self):
+        shared = {'drvPath': 'linux.drv', 'outputs': ['out', 'modules', 'dev']}
+        for other in ({**shared, 'drvPath': 'edge.drv'}, {**shared, 'outputs': ['out', 'modules']}):
+            expected = {'kernel': shared, 'kernel-edge': other}
+            for name, alias in (('kernel', 'kernel-edge'), ('kernel-edge', 'kernel')):
+                with self.subTest(name=name, other=other):
+                    available = {f'nix-{alias}-closure': [({'id': 4}, 'other')]}
+                    self.assertEqual(module.candidates_for(name, expected, available), [])
+
     def test_gcp_built_kernel_passes_gcp_invocations_and_records_provenance(self):
         path = '/nix/store/' + 'b' * 32 + '-kernel'
         expected = {'kernel': {'drvPath': '/nix/store/current-kernel.drv', 'outputs': [path]}}
@@ -149,7 +170,13 @@ class BuildImportTests(unittest.TestCase):
                  patch.object(module.subprocess, 'check_output', return_value=json.dumps({
                      path: {'narHash': 'sha256-' + 'B' * 43 + '='}})):
                 proof = module.import_build(self.commit, ['kernel'])
-            self.assertEqual(seen_invocations, [{uri: 73}])
+                expected['kernel-edge'] = expected['kernel']
+                edge = module.import_build(self.commit, ['kernel-edge'])
+            self.assertEqual(seen_invocations, [{uri: 73}, {uri: 73}])
+            self.assertEqual(edge['inputs'][0], {
+                **proof['inputs'][0], 'package': 'kernel-edge', 'source_package': 'kernel',
+            })
+            self.assertEqual(edge['narHashes'], proof['narHashes'])
             self.assertEqual(proof['inputs'][0]['gcp_provenance'], {
                 'schema': 1, 'source_sha': self.commit, 'run_id': 42,
                 'invocation_uri': uri, 'job_id': 73,
