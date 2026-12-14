@@ -601,7 +601,8 @@ class NixosTrialTests(unittest.TestCase):
         second = self.stage2(self.payload + b'chosen.bootargs=quiet\n')
         self.put('/other/aura.bin', b'DIFFERENT-LENGTH-AURA')
         env = dict(self.env, AURA='/other/aura.bin', AURORA_STAGE2_ROOT=str(self.root),
-                   AURORA_STAGE2_LOCK=str(self.root / 'lock'))
+                   AURORA_STAGE2_LOCK=str(self.root / 'lock'),
+                   PATH=os.environ.get('PATH', ''))
         env.pop('M1N1', None)
         self.assertEqual(
             nixos_stage2.NixosUpdate(self.root, env).aura_path(),
