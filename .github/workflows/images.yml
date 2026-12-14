@@ -69,9 +69,10 @@ jobs:
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Import this commit's verified hardware builds
         env:
+          DESKTOP: ${{ inputs.desktop }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL"
+          python3 scripts/import-build-cache.py --output build-import.json --image-channel "$IMAGE_CHANNEL" --desktop "$DESKTOP"
       # Kernel-derived tools (cpupower and others) are not in the Aurora cache
       # and need the kernel archive; take every pinned archive from the source
       # cache (or codeload with Retry-After backoff), verified against

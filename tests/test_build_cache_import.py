@@ -20,6 +20,22 @@ class BuildImportTests(unittest.TestCase):
                     'head_repository': {'full_name': module.REPOSITORY},
                     'path': '.github/workflows/checks.yml', 'event': 'workflow_dispatch'}
 
+    def test_firefox_import_matches_desktop_profiles_on_each_channel(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            base = module.EDGE_IMAGE_PACKAGES if channel == 'edge' else module.IMAGE_PACKAGES
+            self.assertNotIn('firefox', base)
+            for desktop in (None, 'minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    extra = ('firefox',) if desktop in ('gnome', 'kde') else ()
+                    self.assertEqual(module.image_packages(channel, desktop), base + extra)
+
+    def test_firefox_still_allows_normal_substitution_without_a_candidate(self):
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}}), \
+             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}):
+            proof = module.import_build(self.commit, ['firefox'])
+        self.assertEqual(proof['inputs'], [])
+        self.assertEqual(proof['narHashes'], {})
+
     def test_image_import_accepts_only_the_explicit_commit(self):
         module.validate_run(self.run, self.commit)
         with self.assertRaises(ValueError):
