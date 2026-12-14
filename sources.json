@@ -1,23 +1,23 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "commit": "240a807d22a510d62d15d565683de1136839c2eb",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ea11026018dbb891671fe65c12443f7c299e1ab6",
-    "archive_root": "linux-ea11026018dbb891671fe65c12443f7c299e1ab6",
-    "sha256": "c7c386815dca7daab0c43cd79c2d32f1869b24340c8b38499a5923db242b623c",
-    "nix_hash": "sha256-x8OGgV3KfaqwxDzXnC0y8YabJDQMizhJmlkj2yQrYjw="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/240a807d22a510d62d15d565683de1136839c2eb",
+    "archive_root": "linux-240a807d22a510d62d15d565683de1136839c2eb",
+    "sha256": "cacf5107f77206d1a50371df435563cea50ef7016bd73e7b435eb3c84c6c0963",
+    "nix_hash": "sha256-ys9RB/dyBtGlA3HfQ1VjzqUO9wFr1z57Q16zyExsCWM="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
-    "commit": "ea11026018dbb891671fe65c12443f7c299e1ab6",
-    "tree": "ff74bd664e2e240508dd5e8d60b05563d8835ec9",
+    "commit": "240a807d22a510d62d15d565683de1136839c2eb",
+    "tree": "87f624f363a3c970e2505a8013dfa04ecb6dec2c",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ea11026018dbb891671fe65c12443f7c299e1ab6",
-    "archive_root": "linux-ea11026018dbb891671fe65c12443f7c299e1ab6",
-    "sha256": "c7c386815dca7daab0c43cd79c2d32f1869b24340c8b38499a5923db242b623c",
-    "nix_hash": "sha256-x8OGgV3KfaqwxDzXnC0y8YabJDQMizhJmlkj2yQrYjw="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/240a807d22a510d62d15d565683de1136839c2eb",
+    "archive_root": "linux-240a807d22a510d62d15d565683de1136839c2eb",
+    "sha256": "cacf5107f77206d1a50371df435563cea50ef7016bd73e7b435eb3c84c6c0963",
+    "nix_hash": "sha256-ys9RB/dyBtGlA3HfQ1VjzqUO9wFr1z57Q16zyExsCWM="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -49,12 +49,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "53d0ae50e04548032bc649f8d0fae3baca530808",
+    "commit": "b1866b40098ce17927a7673756095c72dc4e79dd",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/53d0ae50e04548032bc649f8d0fae3baca530808",
-    "archive_root": "mesa-53d0ae50e04548032bc649f8d0fae3baca530808",
-    "sha256": "3678286ca6f815082915e2a533a8cfe46a1919353143dee0dd28b1d68f50f5bd",
-    "nix_hash": "sha256-NngobKb4FQgpFeKlM6jP5GoZGTUxQ97g3Six1o9Q9b0=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/b1866b40098ce17927a7673756095c72dc4e79dd",
+    "archive_root": "mesa-b1866b40098ce17927a7673756095c72dc4e79dd",
+    "sha256": "afcdc5b434977463ef8a7a9aa86a91c7476e3ec14e9fd8d5d402b44242403910",
+    "nix_hash": "sha256-r83FtDSXdGPvinqaqGqRx0duPsFOn9jV1AK0QkJAORA=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -97,13 +97,13 @@
   "mesa-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/mesa",
     "branch": "aurora-wip",
-    "commit": "53d0ae50e04548032bc649f8d0fae3baca530808",
-    "tree": "67794fd7463034dfe99d4e5f7d90c0e2bad4c2b2",
+    "commit": "b1866b40098ce17927a7673756095c72dc4e79dd",
+    "tree": "e6d6b6cfd3e7b166d3f3ef199f2b94161b7d8eb1",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/53d0ae50e04548032bc649f8d0fae3baca530808",
-    "archive_root": "mesa-53d0ae50e04548032bc649f8d0fae3baca530808",
-    "sha256": "3678286ca6f815082915e2a533a8cfe46a1919353143dee0dd28b1d68f50f5bd",
-    "nix_hash": "sha256-NngobKb4FQgpFeKlM6jP5GoZGTUxQ97g3Six1o9Q9b0=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/b1866b40098ce17927a7673756095c72dc4e79dd",
+    "archive_root": "mesa-b1866b40098ce17927a7673756095c72dc4e79dd",
+    "sha256": "afcdc5b434977463ef8a7a9aa86a91c7476e3ec14e9fd8d5d402b44242403910",
+    "nix_hash": "sha256-r83FtDSXdGPvinqaqGqRx0duPsFOn9jV1AK0QkJAORA=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -330,13 +330,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "83f95809e5bab652de97389456ef5e6d21c2c297",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/83f95809e5bab652de97389456ef5e6d21c2c297",
-    "archive_root": "fex-83f95809e5bab652de97389456ef5e6d21c2c297",
-    "sha256": "13df684027082df804bc79c0c1c312ebcad6a0e168b6a0d0383cad734439cfc4",
+    "commit": "5c4878c282216b257dfb6abf541c895973fe99b8",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/5c4878c282216b257dfb6abf541c895973fe99b8",
+    "archive_root": "fex-5c4878c282216b257dfb6abf541c895973fe99b8",
+    "sha256": "e650760a18189af443e4a831b1f4875e096362b9528cdd5b2eee37ca5969173b",
     "version": "2610",
-    "nix_hash": "sha256-E99oQCcILfgEvHnAwcMS68rWoOFotqDQODytc0Q5z8Q=",
-    "submodules_commit": "83f95809e5bab652de97389456ef5e6d21c2c297",
+    "nix_hash": "sha256-5lB2ChgYmvRD5KgxsfSHXgljYrlSjN1bLu43yllpFzs=",
+    "submodules_commit": "5c4878c282216b257dfb6abf541c895973fe99b8",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",
