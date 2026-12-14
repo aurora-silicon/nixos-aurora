@@ -10,6 +10,7 @@ let
     "aurora.systemFixes.drkonqiOrdering" = "KDE bug 528003";
     "aurora.systemFixes.nmKeepWakeOnLan" = "Wake-on-LAN/WLAN";
     "aurora.audio.pipewireFixes" = "aurora-pipewire";
+    "aurora.speakerguardd.v2.replaceLegacy" = "aurora.speakers.stack";
   };
   base = makeSystem "minimal";
   failing = config: lib.filter (entry: !entry.assertion) config.assertions;

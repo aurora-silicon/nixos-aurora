@@ -8,13 +8,12 @@ in {
       type = lib.types.bool;
       default = false;
       description = ''
-        Run aurora-fidod, which makes this Mac's Secure Enclave and Touch ID a
-        FIDO2/U2F security key: WebAuthn and passkeys in browsers, SSH
-        ecdsa-sk keys, pam_u2f and systemd-cryptenroll --fido2-device. Keys
-        live in the Secure Enclave, which checks the Touch ID match inside
-        every signature itself, so root cannot sign without a finger. The
-        service does not start on a kernel without /dev/sep-key. Off by
-        default. Needs an enrolled Touch ID finger.
+        Run `aurora-fidod`, exposing this Mac's Secure Enclave and Touch ID as
+        a FIDO2/U2F security key (WebAuthn/passkeys, SSH `ecdsa-sk` keys,
+        `pam_u2f`, and `systemd-cryptenroll --fido2-device`). Keys remain in
+        the Secure Enclave, which enforces Touch ID verification on every
+        signature. Requires an enrolled Touch ID finger and a kernel exposing
+        `/dev/sep-key`.
       '';
     };
     package = lib.mkPackageOption pkgs "aurora-fido" { };
@@ -23,13 +22,12 @@ in {
       default = { };
       example = { touchid.policy = "touchid-current"; };
       description = ''
-        /etc/aurora-fido/aurora-fido.conf, by section ([touchid],
-        [authenticator], [keys]). Unset keys keep the daemon's defaults; see
-        docs/fido.md in aurora-sep-userspace. touchid.policy picks who may
-        approve new credentials, enforced by the Secure Enclave: "auto"
-        (default: touchid-or-password where the enclave can check your
-        password, else touchid-any), "touchid-any" or "touchid-current"
-        (the latter retires a credential when the enrolled fingers change).
+        INI settings written to `/etc/aurora-fido/aurora-fido.conf`, grouped by
+        section (`[touchid]`, `[authenticator]`, `[keys]`). Unset keys keep the
+        daemon's defaults. `touchid.policy` selects how new credentials are
+        approved by the Secure Enclave: `"auto"` (default: `touchid-or-password`
+        where supported, else `touchid-any`), `"touchid-any"`, or
+        `"touchid-current"` (retires credentials when enrolled fingers change).
       '';
     };
   };

@@ -7,12 +7,10 @@ in {
       type = lib.types.bool;
       default = false;
       description = ''
-        Install aurora-diag, the bring-up and regression tool: sensors,
-        clocks, hardware blocks, services and GPU APIs with what works and
-        what does not, `check`, `snapshot`, `diff` and `report` for
-        comparing kernels, and `aurora-panic-log` for the last panic iBoot
-        kept. Fedora and ALARM ship the same commit as the opt-in
-        `aurora-diag` package. Off by default.
+        Install `aurora-diag` for hardware inspection and regression checks
+        (sensors, clocks, hardware blocks, services, GPU APIs, plus `check`,
+        `snapshot`, `diff`, and `report`), along with `aurora-panic-log` to
+        read the last panic recorded by iBoot.
       '';
     };
     package = lib.mkPackageOption pkgs "aurora-diag" { };
