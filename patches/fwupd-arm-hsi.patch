@@ -1254,3 +1254,270 @@ index e9bee0d..b8ff53a 100644
  	fu_engine_ensure_security_attrs_tainted(self);
  
  	/* call into devices */
+diff --git a/libfwupdplugin/fu-security-attrs.c b/libfwupdplugin/fu-security-attrs.c
+--- a/libfwupdplugin/fu-security-attrs.c
++++ b/libfwupdplugin/fu-security-attrs.c
+@@ -797,12 +797,11 @@
+ 		/* result of specific attr differed */
+ 		if (fwupd_security_attr_get_result(attr1) !=
+ 		    fwupd_security_attr_get_result(attr2)) {
+-			g_autoptr(FwupdSecurityAttr) attr = fwupd_security_attr_copy(attr1);
+-			fwupd_security_attr_set_result(attr, fwupd_security_attr_get_result(attr2));
++			/* Keep the timestamp and metadata of the new measurement. */
++			g_autoptr(FwupdSecurityAttr) attr = fwupd_security_attr_copy(attr2);
+ 			fwupd_security_attr_set_result_fallback(
+ 			    attr,
+ 			    fwupd_security_attr_get_result(attr1));
+-			fwupd_security_attr_set_flags(attr, fwupd_security_attr_get_flags(attr2));
+ 			g_ptr_array_add(results, g_steal_pointer(&attr));
+ 		}
+ 	}
+diff --git a/libfwupdplugin/fu-security-attrs-test.c b/libfwupdplugin/fu-security-attrs-test.c
+--- a/libfwupdplugin/fu-security-attrs-test.c
++++ b/libfwupdplugin/fu-security-attrs-test.c
+@@ -10,6 +10,44 @@
+ 
+ #include "fu-security-attrs-private.h"
+ #include "fu-test.h"
++
++static void
++fu_security_attrs_compare_func(void)
++{
++	g_autoptr(FuSecurityAttrs) before = fu_security_attrs_new();
++	g_autoptr(FuSecurityAttrs) after = fu_security_attrs_new();
++	g_autoptr(FwupdSecurityAttr) attr1 = fwupd_security_attr_new( "org.fwupd.hsi.foo");
++	g_autoptr(FwupdSecurityAttr) attr2 = fwupd_security_attr_new( "org.fwupd.hsi.foo");
++	g_autoptr(GPtrArray) changes = NULL;
++	FwupdSecurityAttr *change;
++
++	fwupd_security_attr_set_created(attr1, 100);
++	fwupd_security_attr_set_title(attr1, "Old policy");
++	fwupd_security_attr_set_result(attr1, FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
++	fu_security_attrs_append_internal(before, attr1);
++
++	fwupd_security_attr_set_created(attr2, 200);
++	fwupd_security_attr_set_title(attr2, "New policy");
++	fwupd_security_attr_set_result(attr2, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
++	fwupd_security_attr_add_flag(attr2, FWUPD_SECURITY_ATTR_FLAG_SUCCESS);
++	fu_security_attrs_append_internal(after, attr2);
++
++	changes = fu_security_attrs_compare(before, after);
++	g_assert_cmpuint(changes->len, ==, 1);
++	change = g_ptr_array_index(changes, 0);
++	g_assert_cmpstr(fwupd_security_attr_get_title(change), ==, "New policy");
++	g_assert_cmpuint(fwupd_security_attr_get_created(change), ==, 200);
++	g_assert_true(fwupd_security_attr_has_flag(change, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
++	g_assert_cmpint(fwupd_security_attr_get_result(change),
++			==,
++			FWUPD_SECURITY_ATTR_RESULT_ENABLED);
++	g_assert_cmpint(fwupd_security_attr_get_result_fallback(change),
++			==,
++			FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
++	g_assert_cmpint(fwupd_security_attr_get_result_fallback(attr2),
++			==,
++			FWUPD_SECURITY_ATTR_RESULT_UNKNOWN);
++}
+ 
+ static void
+ fu_security_attrs_func(void)
+@@ -329,6 +367,7 @@
+ {
+ 	g_test_init(&argc, &argv, NULL);
+ 	g_test_add_func("/fwupd/security-attrs", fu_security_attrs_func);
++	g_test_add_func("/fwupd/security-attrs/compare", fu_security_attrs_compare_func);
+ 	g_test_add_func("/fwupd/security-attrs/hsi", fu_security_attrs_hsi_func);
+ 	g_test_add_func("/fwupd/security-attrs/hsi-suspend-to-ram",
+ 			fu_security_attrs_hsi_suspend_to_ram_func);
+--- a/plugins/uefi-capsule/fu-uefi-capsule-plugin.c
++++ b/plugins/uefi-capsule/fu-uefi-capsule-plugin.c
+@@ -249,17 +249,23 @@
+ 	FuEfivars *efivars = fu_context_get_efivars(fu_plugin_get_context(plugin));
+ 	g_autoptr(FwupdSecurityAttr) attr = NULL;
+ 	const gchar *guids[] = {FU_EFIVARS_GUID_SECURITY_DATABASE, FU_EFIVARS_GUID_EFI_GLOBAL};
++	gboolean checked = FALSE;
++	gboolean incomplete = FALSE;
+ 
+ 	/* create attr */
+ 	attr = fu_plugin_security_attr_new(plugin, FWUPD_SECURITY_ATTR_ID_UEFI_BOOTSERVICE_VARS);
+ 	fwupd_security_attr_set_result_success(attr, FWUPD_SECURITY_ATTR_RESULT_LOCKED);
+ 	fu_security_attrs_append(attrs, attr);
+ 	for (guint j = 0; j < G_N_ELEMENTS(guids); j++) {
+-		g_autoptr(GPtrArray) names = fu_efivars_get_names(efivars, guids[j], NULL);
+-
+-		/* sanity check */
+-		if (names == NULL)
++		g_autoptr(GError) error = NULL;
++		g_autoptr(GPtrArray) names = fu_efivars_get_names(efivars, guids[j], &error);
++
++		/* A namespace can legitimately be empty, e.g. without an enrolled db. */
++		if (names == NULL) {
++			if (!g_error_matches(error, FWUPD_ERROR, FWUPD_ERROR_NOT_FOUND))
++				incomplete = TRUE;
+ 			continue;
++		}
+ 		for (guint i = 0; i < names->len; i++) {
+ 			const gchar *name = g_ptr_array_index(names, i);
+ 			g_autoptr(GError) error_local = NULL;
+@@ -277,8 +283,10 @@
+ 					  name,
+ 					  guids[j],
+ 					  error_local->message);
++				incomplete = TRUE;
+ 				continue;
+ 			}
++			checked = TRUE;
+ 			if ((data_attr & FU_EFI_VARIABLE_ATTR_BOOTSERVICE_ACCESS) > 0 &&
+ 			    (data_attr & FU_EFI_VARIABLE_ATTR_RUNTIME_ACCESS) == 0) {
+ 				g_autofree gchar *flags =
+@@ -301,7 +309,11 @@
+ 		}
+ 	}
+ 
+-	/* success */
++	/* A readable boot-only variable is conclusive even if other reads failed. */
++	if (!checked || incomplete) {
++		fwupd_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA);
++		return;
++	}
+ 	fwupd_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS);
+ }
+ 
+--- a/plugins/uefi-capsule/fu-self-test.c
++++ b/plugins/uefi-capsule/fu-self-test.c
+@@ -10,6 +10,7 @@
+ #include "fu-context-private.h"
+ #include "fu-efivars-private.h"
+ #include "fu-plugin-private.h"
++#include "fu-security-attrs-private.h"
+ #include "fu-uefi-bgrt.h"
+ #include "fu-uefi-capsule-backend.h"
+ #include "fu-uefi-capsule-plugin.h"
+@@ -18,6 +19,58 @@
+ #include "fu-uefi-grub-device.h"
+ #include "fu-uefi-nvram-device.h"
+ #include "fu-volume-private.h"
++
++static void
++fu_uefi_capsule_bootservices_func(void)
++{
++	g_autoptr(FuContext) ctx = fu_context_new_full(FU_CONTEXT_FLAG_DUMMY_EFIVARS);
++	g_autoptr(FuPlugin) plugin = fu_plugin_new_from_gtype(FU_TYPE_UEFI_CAPSULE_PLUGIN, ctx);
++	FuEfivars *efivars = fu_context_get_efivars(ctx);
++	const gchar *id = FWUPD_SECURITY_ATTR_ID_UEFI_BOOTSERVICE_VARS;
++	const guint8 buf[] = {0x1};
++	const struct {
++		const gchar *name;
++		FuEfiVariableAttrs flags;
++		FwupdSecurityAttrResult result;
++	} cases[] = {
++	    {NULL, 0, FWUPD_SECURITY_ATTR_RESULT_UNKNOWN},
++	    {"Runtime",
++	     FU_EFI_VARIABLE_ATTR_BOOTSERVICE_ACCESS | FU_EFI_VARIABLE_ATTR_RUNTIME_ACCESS,
++	     FWUPD_SECURITY_ATTR_RESULT_LOCKED},
++	    {"BootOnly",
++	     FU_EFI_VARIABLE_ATTR_BOOTSERVICE_ACCESS,
++	     FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED},
++	};
++
++	for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
++		g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
++		g_autoptr(FwupdSecurityAttr) attr = NULL;
++
++		if (cases[i].name != NULL) {
++			g_autoptr(GError) error = NULL;
++			gboolean ret = fu_efivars_set_data(efivars,
++							   FU_EFIVARS_GUID_EFI_GLOBAL,
++							   cases[i].name,
++							   buf,
++							   sizeof(buf),
++							   cases[i].flags,
++							   &error);
++			g_assert_no_error(error);
++			g_assert_true(ret);
++		}
++		fu_plugin_runner_add_security_attrs(plugin, attrs);
++		attr = fu_security_attrs_get_by_appstream_id(attrs, id, NULL);
++		g_assert_nonnull(attr);
++		g_assert_cmpint(fwupd_security_attr_get_result(attr), ==, cases[i].result);
++		g_assert_cmpint(
++		    fwupd_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA),
++		    ==,
++		    cases[i].result == FWUPD_SECURITY_ATTR_RESULT_UNKNOWN);
++		g_assert_cmpint(fwupd_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS),
++				==,
++				cases[i].result == FWUPD_SECURITY_ATTR_RESULT_LOCKED);
++	}
++}
+ 
+ static void
+ fu_uefi_update_esp_valid_func(void)
+@@ -1110,6 +1163,7 @@
+ 	g_test_add_func("/uefi-capsule/update-esp/valid", fu_uefi_update_esp_valid_func);
+ 	g_test_add_func("/uefi-capsule/update-esp/invalid", fu_uefi_update_esp_invalid_func);
+ 	g_test_add_func("/uefi-capsule/update-esp/no-backup", fu_uefi_update_esp_no_backup_func);
++	g_test_add_func("/uefi-capsule/bootservices", fu_uefi_capsule_bootservices_func);
+ 	g_test_add_func("/uefi-capsule/bgrt", fu_uefi_bgrt_func);
+ 	g_test_add_func("/uefi-capsule/framebuffer", fu_uefi_framebuffer_func);
+ 	g_test_add_func("/uefi-capsule/bitmap", fu_uefi_bitmap_func);
+diff --git a/plugins/linux-swap/fu-linux-swap.c b/plugins/linux-swap/fu-linux-swap.c
+--- a/plugins/linux-swap/fu-linux-swap.c
++++ b/plugins/linux-swap/fu-linux-swap.c
+@@ -289,12 +289,16 @@
+ 		for (guint i = 1; lines[i] != NULL && lines[i][0] != '\0'; i++) {
+ 			g_autofree gchar *fn = NULL;
+ 			g_autofree gchar *ty = NULL;
+-
+-			/* split */
+-			if (g_utf8_strlen(lines[i], -1) < 45)
++			const gchar *type;
++
++			/* the kernel pads short names, but always adds at least one space */
++			fn = fu_linux_swap_strip_spaces(lines[i]);
++			type = lines[i] + strlen(fn);
++			while (g_ascii_isspace(*type))
++				type++;
++			if (*type == '\0')
+ 				continue;
+-			fn = fu_linux_swap_strip_spaces(lines[i]);
+-			ty = fu_linux_swap_strip_spaces(lines[i] + 40);
++			ty = fu_linux_swap_strip_spaces(type);
+ 
+ 			/* partition, so use UDisks to see if backed by crypto */
+ 			if (g_strcmp0(ty, "partition") == 0) {
+diff --git a/plugins/linux-swap/fu-self-test.c b/plugins/linux-swap/fu-self-test.c
+--- a/plugins/linux-swap/fu-self-test.c
++++ b/plugins/linux-swap/fu-self-test.c
+@@ -54,6 +54,25 @@
+ }
+ 
+ static void
++fu_linux_swap_long_path_func(void)
++{
++	g_autoptr(FuLinuxSwap) swap = NULL;
++	g_autoptr(FuPathStore) pstore = fu_path_store_new();
++	g_autoptr(GError) error = NULL;
++
++	/* a 40-byte device name followed by one space */
++	swap =
++	    fu_linux_swap_new(pstore,
++			      "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n"
++			      "/dev/mapper/very-long-volume-group-swap0 partition\t4096\t0\t-2\n",
++			      0,
++			      &error);
++	g_assert_no_error(error);
++	g_assert_nonnull(swap);
++	g_assert_true(fu_linux_swap_get_enabled(swap));
++}
++
++static void
+ fu_linux_swap_encrypted_func(void)
+ {
+ 	g_autoptr(FuLinuxSwap) swap = NULL;
+@@ -213,6 +232,7 @@
+ 	g_test_add_func("/linux-swap/none", fu_linux_swap_none_func);
+ 	g_test_add_func("/linux-swap/mixed", fu_linux_swap_mixed_func);
+ 	g_test_add_func("/linux-swap/plain", fu_linux_swap_plain_func);
++	g_test_add_func("/linux-swap/long-path", fu_linux_swap_long_path_func);
+ 	g_test_add_func("/linux-swap/encrypted", fu_linux_swap_encrypted_func);
+ 	g_test_add_func("/linux-swap/dm-mapper-partition", fu_linux_swap_dm_mapper_partition_func);
+ 	g_test_add_func("/linux-swap/dm-walker/lvm-on-luks",
