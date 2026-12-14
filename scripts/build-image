@@ -10,6 +10,7 @@ aura=${4:?built Aura path required}
 grub=${5:?built GRUB EFI path required}
 [[ $desktop =~ ^(kde|gnome|minimal)$ && $system == /nix/store/* && -x $system/bin/switch-to-configuration ]]
 [[ -x $installer/bin/nixos-install && -s $aura/share/aura/stage1/aura-raw.bin && -s $aura/share/aura/stage1/aura-boot.macho ]]
+[[ -s $aura/share/aura/stage1/aura-secure-boot.macho ]]
 [[ -x $grub/bin/grub-mkimage && -d $grub/lib/grub/arm64-efi ]]
 [[ $(id -u) == 0 && $(uname -m) == aarch64 ]]
 profile=nixos-$desktop
@@ -114,6 +115,7 @@ touch "$target/var/lib/aurora/firstboot/pending"
 install -Dm644 "$aura/share/aura/stage1/aura-raw.bin" "$target/boot/efi/aurora/stage1.bin"
 # The installer boots this Mach-O form of the same Stage 1 on M4 and later Macs.
 install -Dm644 "$aura/share/aura/stage1/aura-boot.macho" "$target/boot/efi/aurora/stage1.macho"
+install -Dm644 "$aura/share/aura/stage1/aura-secure-boot.macho" "$target/boot/efi/aurora/stage1-secure.macho"
 revision=$(git -C "$root" rev-parse HEAD)
 # /etc/nixos follows the selected channel ref or stays pinned to this commit.
 # Either way flake.lock pins the commit this image was built from, so the

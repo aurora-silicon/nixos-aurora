@@ -47,7 +47,9 @@ let
             && lib.elem "graphical-session-pre.target"
               config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy
             && lib.elem "org.gnome.Shell@user.service"
-              config.systemd.user.services.aurora-gnome-topbar-enable.before);
+              config.systemd.user.services.aurora-gnome-topbar-enable.before
+            && lib.any (lib.hasInfix "aurora-gdm-monitors-sync")
+              (config.systemd.services.display-manager.serviceConfig.ExecStartPre or [ ]));
         "GNOME installs include the Extensions app, as on Fedora, ALARM and Debian" =
           config.aurora.desktop != "gnome"
           || (if value.pkgs ? gnome-extensions-app

@@ -11,6 +11,7 @@ pkgs.runCommand "aurora-custom-boot-logo" { } ''
   test -s ${custom}/share/aura/stage1/aura-raw.bin
   # The secure-flavour Stage 1 ships; its throwaway key does not.
   test -s ${custom}/share/aura/stage1/aura-secure-raw.bin
+  test -s ${custom}/share/aura/stage1/aura-secure-boot.macho
   test ! -e ${custom}/share/aura/stage1/nobody.pub
   touch $out
 ''

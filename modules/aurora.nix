@@ -110,6 +110,7 @@
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = config.aurora.desktop == "kde";
+    services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = config.aurora.desktop == "gnome";
     services.displayManager.gdm.enable = config.aurora.desktop == "gnome";
     # USB4 and Thunderbolt devices get their PCIe tunnel only once userspace
@@ -140,6 +141,17 @@
         };
       }
     ];
+    systemd.services.display-manager = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig.ExecStartPre = [
+        "-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync"
+      ];
+    };
+    systemd.services."user@" = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig = {
+        ExecStartPre = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --uid %i" ];
+        ExecStopPost = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i" ];
+      };
+    };
     systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {
       description = "Enable Aurora Top Bar GNOME Shell extension once for existing users";
       wantedBy = [ "graphical-session-pre.target" ];

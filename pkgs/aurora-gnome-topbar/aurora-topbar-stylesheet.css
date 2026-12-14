@@ -16,7 +16,7 @@
   border: 3px solid transparent;
   border-radius: 999px;
   background-color: transparent;
-  padding: 0 8px;
+  padding: 0 6px;
   color: #ffffff;
   font-weight: bold;
   box-shadow: inset 0 0 0 100px transparent;
@@ -43,4 +43,52 @@
 
 #panel .panel-button.clock-display.aurora-notch-split .messages-indicator {
   icon-size: 1.091em;
+}
+
+/* Secondary 'right' layout: Quick Settings and the clock share one unified
+ * top-right pill bubble, matching the legacy right-cluster style. */
+.aurora-right-datemenu-popover {
+  border-radius: 36px;
+}
+
+.aurora-status-group {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  transition-duration: 150ms;
+}
+
+.aurora-status-group:hover {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.17);
+}
+
+.aurora-status-group:checked {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.28);
+}
+
+.aurora-status-group:checked:hover {
+  box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.32);
+}
+
+#panel #panelRight .aurora-status-group .panel-button,
+#panel #panelRight .aurora-status-group .panel-button .clock {
+  box-shadow: none;
+}
+
+#panel #panelRight .aurora-status-group .panel-button {
+  -natural-hpadding: 0;
+  -minimum-hpadding: 0;
+  border-width: 0;
+}
+
+#panel #panelRight .aurora-status-group .panel-button .clock {
+  border-width: 0;
+  padding-right: 0;
+}
+
+#panel #panelRight .aurora-status-group .panel-button > .panel-status-indicators-box {
+  padding: 0 0 0 8px;
+}
+
+#panel #panelRight .aurora-status-group .panel-button > .clock-display-box {
+  padding: 0 12px 0 0;
 }

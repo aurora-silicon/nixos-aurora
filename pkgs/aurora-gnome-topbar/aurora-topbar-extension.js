@@ -12,6 +12,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GnomeDesktop from 'gi://GnomeDesktop';
 import GObject from 'gi://GObject';
+import GUdev from 'gi://GUdev';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -19,10 +20,18 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {
+    computeIndicatorKeepout,
+    computeNativeIndicatorScale,
     computePanelHeight,
     computeSplitLayout,
+    normalizeLayoutMode,
+    parseCaptureIndicator,
     projectCutout,
+    projectTopBarInsets,
+    readCaptureIndicator,
     readCutouts,
+    readPanelGeometry,
+    readPreferredPanelWidth,
     splitClockText,
 } from './geometry.js';
 
@@ -159,6 +168,8 @@ class SplitClockBox extends St.Widget {
             cutoutLeft: this._geometry.left,
             cutoutRight: this._geometry.right,
             actorGap: this._geometry.actorGap,
+            leftGap: this._geometry.leftGap ?? this._geometry.actorGap,
+            rightGap: this._geometry.rightGap ?? this._geometry.actorGap,
             dateWidth,
             timeWidth,
         });
@@ -214,8 +225,23 @@ export default class AuroraTopBar extends Extension {
     enable() {
         this._enabled = true;
         this._active = false;
+        this._rightActive = false;
+        this._rightGroup = null;
+        this._rightButtons = null;
+        this._rightClickGesture = null;
+        this._rightFindMenuForSource = null;
+        this._rightMenus = null;
+        this._rightMenuIds = null;
+        this._rightClockLabel = null;
+        this._rightClockTextId = 0;
+        this._rightClockParent = null;
+        this._rightOrigIndex = -1;
+        this._rightQsIndex = -1;
+        this._rightOrigAlignment = 0.5;
         this._syncing = false;
         this._appliedPanelHeight = null;
+        this._appliedCornerInsets = null;
+        this._origCornerStyles = null;
         this._panelStyleChangedId = 0;
         this._splitBox = null;
         this._origBox = null;
@@ -228,13 +254,21 @@ export default class AuroraTopBar extends Extension {
         this._savedGeometryReader = null;
         this._connectedDateMenu = null;
         this._dateMenuSignals = [];
+        this._liveIndicators = new Map();
+        this._udevClient = null;
+        this._udevSignalId = 0;
 
         this._settings = this.getSettings();
         this._matchCutoutHeight = this._settings.get_boolean('match-cutout-height');
+        this._layoutMode = normalizeLayoutMode(this._settings.get_string('layout'));
 
         this._timeClock = new GnomeDesktop.WallClock({time_only: true});
         this._signals = [];
 
+        this._connect(this._settings, 'changed::layout', () => {
+            this._layoutMode = normalizeLayoutMode(this._settings.get_string('layout'));
+            this._syncLayout();
+        });
         this._connect(this._settings, 'changed::match-cutout-height', () => {
             this._matchCutoutHeight = this._settings.get_boolean('match-cutout-height');
             this._syncHeightMonitoring();
@@ -250,8 +284,20 @@ export default class AuroraTopBar extends Extension {
             St.ThemeContext.get_for_stage(global.stage),
             'notify::scale-factor',
             () => this._syncLayout());
+        this._connect(Main.panel, 'notify::text-direction',
+            () => this._syncLayout());
         this._connect(this._timeClock, 'notify::clock',
             () => this._updateClockText());
+
+        try {
+            this._udevClient = new GUdev.Client({subsystems: ['drm']});
+            this._udevSignalId = this._udevClient.connect('uevent',
+                (_client, action, device) => this._onDrmUevent(action, device));
+        } catch (e) {
+            console.error(e);
+            this._udevClient = null;
+            this._udevSignalId = 0;
+        }
 
         this._syncHeightMonitoring();
 
@@ -280,7 +326,30 @@ export default class AuroraTopBar extends Extension {
         this._signals.push([obj, id]);
     }
 
-    _findActiveCutout() {
+    _onDrmUevent(action, device) {
+        if (action !== 'change' || !device)
+            return;
+        const prop = device.get_property('CAPTURE_INDICATOR');
+        if (prop === null || prop === undefined)
+            return;
+        const name = device.get_name();
+        const match = /^card[0-9]+-(.+)$/.exec(name ?? '');
+        if (!match)
+            return;
+        const connector = match[1];
+        this._liveIndicators.set(connector, parseCaptureIndicator(prop));
+        this._syncLayout();
+    }
+
+    _getLiveIndicator(connector) {
+        if (this._liveIndicators.has(connector))
+            return this._liveIndicators.get(connector);
+        const ind = readCaptureIndicator(Gio, connector);
+        this._liveIndicators.set(connector, ind);
+        return ind;
+    }
+
+    _findPrimaryBuiltIn() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return null;
@@ -294,23 +363,151 @@ export default class AuroraTopBar extends Extension {
             return null;
 
         const physicalMonitors = logical.get_monitors();
-        // Only split on an un-mirrored built-in panel; external primary
-        // monitors and cloned setups keep the standard centred clock.
+        // Only adapt on an un-mirrored built-in panel; external primary
+        // monitors and cloned setups keep GNOME's standard top bar.
         if (physicalMonitors.length !== 1 || !physicalMonitors[0].is_builtin())
             return null;
 
         const connector = physicalMonitors[0].get_connector();
+        const transform = typeof logical.get_transform === 'function'
+            ? logical.get_transform()
+            : 0;
+
+        return {
+            monitor,
+            logical,
+            physical: physicalMonitors[0],
+            connector,
+            transform,
+        };
+    }
+
+    _findActiveCornerInsets(builtin) {
+        if (!builtin || builtin.transform !== 0)
+            return {left: 0, right: 0};
+
+        const panelGeometry = readPanelGeometry(Gio, builtin.connector);
+        return projectTopBarInsets(
+            panelGeometry,
+            builtin.monitor.width,
+            builtin.monitor.height,
+            builtin.transform);
+    }
+
+    _applyCornerInsets(leftInset, rightInset) {
+        let leftBox, rightBox, rtl, themeScale;
+        try {
+            if (!Main.panel || !Main.panel.get_stage())
+                return;
+            leftBox = Main.panel._leftBox;
+            rightBox = Main.panel._rightBox;
+            if (!leftBox || !rightBox)
+                return;
+            rtl = Main.panel.get_text_direction() === Clutter.TextDirection.RTL;
+            themeScale = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        } catch {
+            // Ignore if Main.panel was already disposed during shell teardown.
+            return;
+        }
+
+        const left = Number.isInteger(leftInset) && leftInset > 0 ? leftInset : 0;
+        const right = Number.isInteger(rightInset) && rightInset > 0 ? rightInset : 0;
+        if (left === 0 && right === 0) {
+            this._resetCornerInsets();
+            return;
+        }
+
+        const cssLeft = Math.ceil(left / themeScale);
+        const cssRight = Math.ceil(right / themeScale);
+        if (this._appliedCornerInsets &&
+            this._appliedCornerInsets.left === cssLeft &&
+            this._appliedCornerInsets.right === cssRight &&
+            this._appliedCornerInsets.rtl === rtl)
+            return;
+
+        if (!this._origCornerStyles) {
+            this._origCornerStyles = {
+                left: leftBox.get_style(),
+                right: rightBox.get_style(),
+            };
+        }
+
+        const appendStyle = (base, extra) => {
+            if (!extra)
+                return base || null;
+            const trimmed = base ? base.trim() : '';
+            if (!trimmed)
+                return extra;
+            return trimmed.endsWith(';') ? `${trimmed} ${extra}` : `${trimmed}; ${extra}`;
+        };
+
+        const leftExtra = rtl
+            ? (cssRight > 0 ? `padding-right: ${cssRight}px;` : '')
+            : (cssLeft > 0 ? `padding-left: ${cssLeft}px;` : '');
+        const rightExtra = rtl
+            ? (cssLeft > 0 ? `padding-left: ${cssLeft}px;` : '')
+            : (cssRight > 0 ? `padding-right: ${cssRight}px;` : '');
+
+        leftBox.set_style(appendStyle(this._origCornerStyles.left, leftExtra));
+        rightBox.set_style(appendStyle(this._origCornerStyles.right, rightExtra));
+        this._appliedCornerInsets = {left: cssLeft, right: cssRight, rtl};
+        Main.panel.queue_relayout();
+    }
+
+    _resetCornerInsets() {
+        if (!this._origCornerStyles) {
+            this._appliedCornerInsets = null;
+            return;
+        }
+        const orig = this._origCornerStyles;
+        this._origCornerStyles = null;
+        this._appliedCornerInsets = null;
+        try {
+            Main.panel?._leftBox?.set_style(orig.left ?? null);
+            Main.panel?._rightBox?.set_style(orig.right ?? null);
+            Main.panel?.queue_relayout();
+        } catch {
+            // Ignore if actors were already disposed during shell teardown.
+        }
+    }
+
+    _findActiveCutout(builtin = this._findPrimaryBuiltIn()) {
+        if (!builtin)
+            return null;
+
+        const {monitor, logical, physical, connector, transform} = builtin;
         const cutouts = readCutouts(Gio, {
             savedGeometryReader: this._savedGeometryReader,
         });
         const cutout = cutouts.get(connector);
-        if (!cutout)
-            return null;
 
-        const transform = typeof logical.get_transform === 'function'
-            ? logical.get_transform()
-            : 0;
-        const projected = projectCutout(cutout, monitor.width, monitor.height, transform);
+        const cutoutProj = cutout
+            ? projectCutout(cutout, monitor.width, monitor.height, transform)
+            : null;
+        const liveIndicator = transform === 0 ? this._getLiveIndicator(connector) : null;
+        let nativePanelWidth = 0;
+        if (!cutoutProj && liveIndicator) {
+            const prefMode = physical.get_preferred_mode?.();
+            const prefRes = prefMode?.get_resolution?.();
+            nativePanelWidth = Array.isArray(prefRes) && prefRes[0] > 0
+                ? prefRes[0]
+                : readPreferredPanelWidth(Gio, connector);
+        }
+        const rawLogicalScale = typeof logical.get_scale === 'function' && logical.get_scale() > 0
+            ? logical.get_scale()
+            : (St.ThemeContext.get_for_stage(global.stage)?.scale_factor > 0
+                ? St.ThemeContext.get_for_stage(global.stage).scale_factor
+                : 2);
+        const indicatorScale = computeNativeIndicatorScale({
+            cutoutProj,
+            nativePanelWidth,
+            monitorWidth: monitor.width,
+            logicalScale: rawLogicalScale,
+        });
+        const projected = computeIndicatorKeepout(cutoutProj, liveIndicator, {
+            scale: indicatorScale,
+            panelWidth: monitor.width,
+        });
         if (!projected)
             return null;
 
@@ -446,25 +643,38 @@ export default class AuroraTopBar extends Extension {
 
         this._syncing = true;
         try {
-            const active = this._findActiveCutout();
+            const builtin = this._findPrimaryBuiltIn();
+            const insets = this._findActiveCornerInsets(builtin);
+            this._applyCornerInsets(insets.left, insets.right);
+
+            const active = this._findActiveCutout(builtin);
             if (!active) {
                 this._deactivateSplit();
                 return;
             }
 
             const dateMenu = this._getCenterDateMenu();
-            if (dateMenu) {
-                this._syncDateMenuSignals(dateMenu);
-                if (!this._active)
-                    this._activateSplit(dateMenu);
-
-                if (this._splitBox) {
-                    this._splitBox.setGeometry(
-                        active.geometry, active.panelWidth, active.workAreaOffset);
-                    this._updateClockText();
-                }
-            } else {
+            if (this._layoutMode === 'right') {
                 this._deactivateClockSplit();
+                if (dateMenu)
+                    this._activateRightClock(dateMenu);
+                else
+                    this._deactivateRightClock();
+            } else {
+                this._deactivateRightClock();
+                if (dateMenu) {
+                    this._syncDateMenuSignals(dateMenu);
+                    if (!this._active)
+                        this._activateSplit(dateMenu);
+
+                    if (this._splitBox) {
+                        this._splitBox.setGeometry(
+                            active.geometry, active.panelWidth, active.workAreaOffset);
+                        this._updateClockText();
+                    }
+                } else {
+                    this._deactivateClockSplit();
+                }
             }
 
             if (this._matchCutoutHeight) {
@@ -571,9 +781,197 @@ export default class AuroraTopBar extends Extension {
         Main.panel.queue_relayout();
     }
 
+    _activateRightClock(dateMenu) {
+        if (this._rightActive)
+            return;
+
+        const clock = dateMenu?.container;
+        const centerBox = Main.panel._centerBox;
+        const rightBox = Main.panel._rightBox;
+        if (!clock || !centerBox || !rightBox)
+            return;
+
+        this._rightClockParent = clock.get_parent();
+        this._rightOrigIndex = this._rightClockParent
+            ? this._rightClockParent.get_children().indexOf(clock)
+            : -1;
+        this._rightOrigAlignment = dateMenu.menu?._arrowAlignment ?? 0.5;
+
+        const {quickSettings} = Main.panel.statusArea;
+        const qs = quickSettings?.container;
+        if (qs && qs.get_parent() === rightBox) {
+            this._rightQsIndex = rightBox.get_children().indexOf(qs);
+            this._rightGroup = new St.BoxLayout({
+                style_class: 'aurora-status-group',
+                track_hover: true,
+                reactive: true,
+            });
+            rightBox.insert_child_at_index(this._rightGroup, this._rightQsIndex);
+            rightBox.remove_child(qs);
+            this._rightClockParent?.remove_child(clock);
+            this._rightGroup.add_child(qs);
+            this._rightGroup.add_child(clock);
+
+            this._rightButtons = [[qs, quickSettings], [clock, dateMenu]];
+            this._rightClickGesture = new Clutter.ClickGesture();
+            this._rightClickGesture.set_recognize_on_press(true);
+            this._rightClickGesture.connect('may-recognize', () => {
+                const event = this._rightClickGesture.get_point_event(0);
+                return global.stage.get_event_actor(event) === this._rightGroup;
+            });
+            this._rightClickGesture.connect('recognize', () => {
+                const [x] = this._rightClickGesture.get_point_event(0).get_coords();
+                this._rightButtonAt(x)?.menu?.toggle();
+            });
+            this._rightGroup.add_action(this._rightClickGesture);
+
+            const manager = Main.panel.menuManager;
+            this._rightFindMenuForSource = manager._findMenuForSource;
+            const origFind = this._rightFindMenuForSource;
+            const group = this._rightGroup;
+            manager._findMenuForSource = source => {
+                if (source === group)
+                    return this._rightButtonAt(global.get_pointer()[0])?.menu ?? null;
+                return origFind.call(manager, source);
+            };
+
+            this._rightMenus = [dateMenu.menu, quickSettings.menu].filter(Boolean);
+            this._rightMenuIds = this._rightMenus.map(menu =>
+                menu.connect('open-state-changed', () => this._syncRightChecked()));
+            this._syncRightChecked();
+
+            if (dateMenu.menu && quickSettings.menu)
+                dateMenu.menu._arrowAlignment = quickSettings.menu._arrowAlignment;
+            dateMenu.menu?.actor?.add_style_class_name('aurora-right-datemenu-popover');
+        } else {
+            this._rightClockParent?.remove_child(clock);
+            rightBox.add_child(clock);
+            if (dateMenu.menu)
+                dateMenu.menu._arrowAlignment = 0;
+        }
+
+        if (dateMenu._clockDisplay) {
+            this._rightClockLabel = dateMenu._clockDisplay;
+            this._rightClockTextId = this._rightClockLabel.connect('notify::text',
+                () => this._tidyRightClock());
+            this._tidyRightClock();
+        }
+
+        this._rightActive = true;
+    }
+
+    _rightButtonAt(x) {
+        if (!this._rightGroup || !this._rightButtons)
+            return null;
+        const [groupX] = this._rightGroup.get_transformed_position();
+        const split = groupX + this._rightButtons[0][0].get_allocation_box().x2;
+        return this._rightButtons[x < split ? 0 : 1][1];
+    }
+
+    _tidyRightClock() {
+        if (!this._rightClockLabel)
+            return;
+        const text = this._rightClockLabel.text;
+        const tidy = text.replace(/\s+/g, ' ').trim();
+        if (tidy !== text)
+            this._rightClockLabel.text = tidy;
+    }
+
+    _syncRightChecked() {
+        if (!this._rightGroup || !this._rightMenus)
+            return;
+        if (this._rightMenus.some(menu => menu.isOpen))
+            this._rightGroup.add_style_pseudo_class('checked');
+        else
+            this._rightGroup.remove_style_pseudo_class('checked');
+    }
+
+    _deactivateRightClock() {
+        if (!this._rightActive)
+            return;
+
+        const {dateMenu, quickSettings} = Main.panel.statusArea;
+        const clock = dateMenu?.container;
+        const qs = quickSettings?.container;
+        const centerBox = Main.panel._centerBox;
+        const rightBox = Main.panel._rightBox;
+
+        if (this._rightClockLabel && this._rightClockTextId) {
+            try {
+                this._rightClockLabel.disconnect(this._rightClockTextId);
+            } catch {
+                // Ignore on shell teardown.
+            }
+            if (dateMenu?._clock?.clock)
+                this._rightClockLabel.text = dateMenu._clock.clock;
+        }
+        this._rightClockLabel = null;
+        this._rightClockTextId = 0;
+
+        if (this._rightFindMenuForSource) {
+            Main.panel.menuManager._findMenuForSource = this._rightFindMenuForSource;
+            this._rightFindMenuForSource = null;
+        }
+
+        if (this._rightMenus && this._rightMenuIds) {
+            this._rightMenus.forEach((menu, i) => {
+                try {
+                    menu.disconnect(this._rightMenuIds[i]);
+                } catch {
+                    // Ignore on shell teardown.
+                }
+            });
+        }
+        this._rightMenus = null;
+        this._rightMenuIds = null;
+
+        if (this._rightGroup) {
+            if (this._rightClickGesture) {
+                this._rightGroup.remove_action(this._rightClickGesture);
+                this._rightClickGesture = null;
+            }
+            if (qs && qs.get_parent() === this._rightGroup) {
+                this._rightGroup.remove_child(qs);
+                const rChildren = rightBox.get_children();
+                const qIdx = this._rightQsIndex >= 0
+                    ? Math.min(this._rightQsIndex, rChildren.length)
+                    : rChildren.length;
+                rightBox.insert_child_at_index(qs, qIdx);
+            }
+            if (clock && clock.get_parent() === this._rightGroup)
+                this._rightGroup.remove_child(clock);
+            this._rightGroup.destroy();
+            this._rightGroup = null;
+        } else if (clock && rightBox && clock.get_parent() === rightBox) {
+            rightBox.remove_child(clock);
+        }
+
+        const restoreParent = this._rightClockParent || centerBox;
+        if (clock && restoreParent && !clock.get_parent()) {
+            const children = restoreParent.get_children();
+            const idx = this._rightOrigIndex >= 0
+                ? Math.min(this._rightOrigIndex, children.length)
+                : children.length;
+            restoreParent.insert_child_at_index(clock, idx);
+        }
+
+        if (dateMenu?.menu) {
+            dateMenu.menu._arrowAlignment = this._rightOrigAlignment;
+            dateMenu.menu.actor?.remove_style_class_name('aurora-right-datemenu-popover');
+        }
+
+        this._rightButtons = null;
+        this._rightClockParent = null;
+        this._rightOrigIndex = -1;
+        this._rightQsIndex = -1;
+        this._rightActive = false;
+        Main.panel.queue_relayout();
+    }
+
     _deactivateSplit() {
         this._resetPanelHeight();
         this._deactivateClockSplit();
+        this._deactivateRightClock();
     }
 
     _updateClockText() {
@@ -609,6 +1007,17 @@ export default class AuroraTopBar extends Extension {
             }
         }
         this._signals = [];
+        if (this._udevClient && this._udevSignalId) {
+            try {
+                this._udevClient.disconnect(this._udevSignalId);
+            } catch {
+                // Ignore on shell teardown.
+            }
+        }
+        this._udevSignalId = 0;
+        this._udevClient = null;
+        this._liveIndicators.clear();
+        this._resetCornerInsets();
         this._deactivateSplit();
         this._matchCutoutHeight = false;
         this._settings = null;
