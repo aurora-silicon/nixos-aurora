@@ -40,34 +40,36 @@ index 4712fee..e194a58 100644
              title: _("Security Events");
  
 diff --git a/panels/privacy/firmware-security/cc-firmware-security-page.c b/panels/privacy/firmware-security/cc-firmware-security-page.c
-index ee9a449..9fd8f2c 100644
+index ee9a449..00e93f0 100644
 --- a/panels/privacy/firmware-security/cc-firmware-security-page.c
 +++ b/panels/privacy/firmware-security/cc-firmware-security-page.c
-@@ -61,6 +61,7 @@ struct _CcFirmwareSecurityPage
+@@ -61,6 +61,8 @@ struct _CcFirmwareSecurityPage
  
    /* event listbox */
    GtkWidget        *firmware_security_log_listbox;
 +  AdwPreferencesGroup *security_checks;
++  gboolean has_checks;
    GtkWidget        *firmware_security_log_pgroup;
    GtkWidget        *no_events_box;
  
-@@ -95,9 +96,13 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+@@ -95,8 +97,14 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
  
    /* get HSI-1 flags if set */
    attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT);
 -  if (attr != NULL)
-+  if (attr == NULL || (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA) ||
-+        (attr->result != FWUPD_SECURITY_ATTR_RESULT_ENABLED && attr->result != FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED)) {
-+        gtk_widget_set_visible (GTK_WIDGET (self->secure_boot_button), FALSE);
-+        return;
+-    sb_flags = attr->flags;
++  if (attr == NULL || (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA)
++      || (attr->result != FWUPD_SECURITY_ATTR_RESULT_ENABLED
++          && attr->result != FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED))
++    {
++      gtk_widget_set_visible (GTK_WIDGET (self->secure_boot_button), FALSE);
++      return;
 +    }
-     sb_flags = attr->flags;
--  attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_PK);
-+    attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_PK);
++  sb_flags = attr->flags;
+   attr = g_hash_table_lookup (self->hsi1_dict, FWUPD_SECURITY_ATTR_ID_UEFI_PK);
    if (attr != NULL)
      pk_flags = attr->flags;
- 
-@@ -107,7 +112,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+@@ -107,7 +115,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
      {
        self->secure_boot_state = SECURE_BOOT_STATE_ACTIVE;
      }
@@ -76,7 +78,7 @@ index ee9a449..9fd8f2c 100644
      {
        self->secure_boot_state = SECURE_BOOT_STATE_PROBLEMS;
      }
-@@ -133,7 +138,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
+@@ -133,7 +141,7 @@ set_secure_boot_button_view (CcFirmwareSecurityPage *self)
    else
      {
        gtk_label_set_text (GTK_LABEL (self->secure_boot_label), _("Secure Boot is Off"));
@@ -85,61 +87,125 @@ index ee9a449..9fd8f2c 100644
        gtk_widget_add_css_class (self->secure_boot_icon, "error");
      }
  }
-@@ -266,14 +271,28 @@ parse_variant_iter (CcFirmwareSecurityPage *self,
-   /* in fwupd <= 1.8.3 org.fwupd.hsi.Uefi.SecureBoot was incorrectly marked as HSI-0,
-    * so lower the HSI number forcefully if this attribute failed -- the correct thing
-    * to do of course is to update fwupd to a newer build */
+@@ -263,44 +271,51 @@ parse_variant_iter (CcFirmwareSecurityPage *self,
+   if (attr->flags & FWUPD_SECURITY_ATTR_FLAG_OBSOLETED)
+     return;
+ 
+-  /* in fwupd <= 1.8.3 org.fwupd.hsi.Uefi.SecureBoot was incorrectly marked as HSI-0,
+-   * so lower the HSI number forcefully if this attribute failed -- the correct thing
+-   * to do of course is to update fwupd to a newer build */
 -  if (g_strcmp0 (attr->appstream_id, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT) == 0 &&
-+  if (self->hsi_number != G_MAXUINT &&
-+      g_strcmp0 (attr->appstream_id, FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT) == 0 &&
-       (attr->flags & FWUPD_SECURITY_ATTR_FLAG_SUCCESS) == 0)
+-      (attr->flags & FWUPD_SECURITY_ATTR_FLAG_SUCCESS) == 0)
++  GHashTable *table;
++  FwupdSecurityAttr *previous;
++
++  switch (attr->hsi_level)
      {
-       self->hsi_number = 0;
-       set_hsi_button_view (self);
+-      self->hsi_number = 0;
+-      set_hsi_button_view (self);
++    case 1:
++      table = self->hsi1_dict;
++      break;
++    case 2:
++      table = self->hsi2_dict;
++      break;
++    case 3:
++      table = self->hsi3_dict;
++      break;
++    case 4:
++      table = self->hsi4_dict;
++      break;
++    default:
++      table = self->runtime_dict;
      }
  
 -  /* insert into correct hash table */
+-  switch (attr->hsi_level)
++  /* Several devices can report the same check. Keep distinct results. */
++  previous = g_hash_table_lookup (table, appstream_id);
++  if (previous != NULL && previous->result == attr->result
++      && previous->flags == attr->flags
++      && g_strcmp0 (previous->title, attr->title) == 0)
++    return;
++
 +  /* A platform without an HSI rating can still provide individual checks. */
-+    if (attr->title != NULL) {
-+        AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
-+        const char *result = fwupd_security_attr_result_to_string (attr->result);
-+
-+        if (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA || result == NULL)
-+            result = _("Unknown");
-+        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
-+        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), attr->title);
-+        adw_action_row_add_suffix (row, gtk_label_new (result));
-+        adw_preferences_group_add (self->security_checks, GTK_WIDGET (row));
-+    }
-+
-+    /* insert into correct hash table */
-   switch (attr->hsi_level)
++  if (attr->title != NULL && *attr->title != 0)
      {
-       case 1:
-@@ -414,7 +433,12 @@ on_bus_done (GObject      *source,
-       return;
+-      case 1:
+-        g_hash_table_insert (self->hsi1_dict,
+-                             g_strdup (appstream_id),
+-                             g_steal_pointer (&attr));
+-        break;
+-      case 2:
+-        g_hash_table_insert (self->hsi2_dict,
+-                             g_strdup (appstream_id),
+-                             g_steal_pointer (&attr));
+-        break;
+-      case 3:
+-        g_hash_table_insert (self->hsi3_dict,
+-                             g_strdup (appstream_id),
+-                             g_steal_pointer (&attr));
+-        break;
+-      case 4:
+-        g_hash_table_insert (self->hsi4_dict,
+-                             g_strdup (appstream_id),
+-                             g_steal_pointer (&attr));
+-        break;
+-      default:
+-        g_hash_table_insert (self->runtime_dict,
+-                             g_strdup (appstream_id),
+-                             g_steal_pointer (&attr));
++      AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
++      const char *result = fwupd_security_attr_result_to_string (attr->result);
++
++      if (attr->flags & FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA
++          || result == NULL)
++        result = _ ("Unknown");
++      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), attr->title);
++      adw_action_row_add_suffix (row, gtk_label_new (result));
++      adw_preferences_group_add (self->security_checks, GTK_WIDGET (row));
++      self->has_checks = TRUE;
+     }
++
++  g_hash_table_insert (table, g_strdup (appstream_id), g_steal_pointer (&attr));
+ }
+ 
+ static void
+@@ -415,7 +430,13 @@ on_bus_done (GObject      *source,
      }
  
--  parse_array_from_variant (self, val, FALSE);
-+  g_autoptr(GVariant) checks = g_variant_get_child_value (val, 0);
-+  if (g_variant_n_children (checks) == 0) {
-+        show_loading_page (self, "unavailable-page");
-+        return;
+   parse_array_from_variant (self, val, FALSE);
++  if (!self->has_checks)
++    {
++      show_loading_page (self, "unavailable-page");
++      return;
 +    }
-+    parse_array_from_variant (self, val, FALSE);
    set_secure_boot_button_view (self);
++  set_hsi_button_view (self);
    self->timeout_id = g_timeout_add (1500, on_timeout_cb, self);
  }
-@@ -523,6 +547,8 @@ set_hsi_button_view_contain (CcFirmwareSecurityPage *self,
+ 
+@@ -523,6 +544,18 @@ set_hsi_button_view_contain (CcFirmwareSecurityPage *self,
  static void
  set_hsi_button_view (CcFirmwareSecurityPage *self)
  {
++  /* fwupd <= 1.8.3 did not count Secure Boot towards HSI-1. The two
++   * D-Bus replies can arrive in either order. Never invent a rating. */
++  if (self->hsi_number != G_MAXUINT && self->secure_boot_state == SECURE_BOOT_STATE_INACTIVE)
++      self->hsi_number = 0;
++
++  gtk_widget_remove_css_class (self->hsi_icon, "neutral");
++  gtk_widget_remove_css_class (self->hsi_icon, "good");
++  gtk_widget_remove_css_class (self->hsi_icon, "warning");
++  gtk_widget_remove_css_class (self->hsi_icon, "error");
++
 +  gtk_widget_set_visible (GTK_WIDGET (self->security_checks), self->hsi_number == G_MAXUINT);
 +
    switch (self->hsi_number)
      {
        case 0:
-@@ -553,8 +579,8 @@ set_hsi_button_view (CcFirmwareSecurityPage *self)
+@@ -553,8 +586,8 @@ set_hsi_button_view (CcFirmwareSecurityPage *self)
          set_hsi_button_view_contain (self,
                                       self->hsi_number,
                                       /* TRANSLATORS: in reference to firmware protection: ??? stars */
@@ -150,18 +216,56 @@ index ee9a449..9fd8f2c 100644
          break;
        default:
          g_warning ("incorrect HSI number %u", self->hsi_number);
-@@ -579,7 +605,9 @@ on_properties_bus_done_cb (GObject      *source,
+@@ -579,14 +612,16 @@ on_properties_bus_done_cb (GObject      *source,
      }
  
    /* parse value */
 -  hsi_str = g_variant_get_data (val);
-+  g_autoptr(GVariant) inner = NULL;
+-  if (hsi_str != NULL && g_str_has_prefix (hsi_str, "HSI:INVALID"))
+-    {
+-      self->hsi_number = G_MAXUINT;
+-    }
+-  else if (hsi_str != NULL && g_str_has_prefix (hsi_str, "HSI:"))
++  g_autoptr (GVariant) inner = NULL;
 +  g_variant_get (val, "(v)", &inner);
++  if (!g_variant_is_of_type (inner, G_VARIANT_TYPE_STRING))
++    return;
 +  hsi_str = g_variant_get_string (inner, NULL);
-   if (hsi_str != NULL && g_str_has_prefix (hsi_str, "HSI:INVALID"))
++  if (g_str_has_prefix (hsi_str, "HSI:") && g_ascii_isdigit (hsi_str[4]))
      {
-       self->hsi_number = G_MAXUINT;
-@@ -673,6 +701,7 @@ cc_firmware_security_page_class_init (CcFirmwareSecurityPageClass *klass)
+-      self->hsi_number = g_ascii_strtoll (hsi_str + 4, NULL, 10);
++      guint64 level = g_ascii_strtoull (hsi_str + 4, NULL, 10);
++      if (level <= 5)
++        self->hsi_number = level;
+     }
+   set_hsi_button_view (self);
+ }
+@@ -620,24 +655,6 @@ on_properties_bus_ready_cb (GObject      *source_object,
+                      self);
+ }
+ 
+-static void
+-update_page_visibility (CcFirmwareSecurityPage *self)
+-{
+-  CcHostname *hostname;
+-  gboolean visible = TRUE;
+-  g_autofree gchar *chassis_type = NULL;
+-
+-  hostname = cc_hostname_get_default ();
+-  chassis_type = cc_hostname_get_chassis_type (hostname);
+-  if (cc_hostname_is_vm_chassis (hostname) || g_strcmp0 (chassis_type, "") == 0)
+-    visible = FALSE;
+-
+-  gtk_widget_set_visible (GTK_WIDGET (self), visible);
+-  g_debug ("Firmware Security page visible: %s as chassis was %s",
+-           visible ? "yes" : "no",
+-           chassis_type);
+-}
+-
+ static void
+ cc_firmware_security_page_finalize (GObject *object)
+ {
+@@ -673,6 +690,7 @@ cc_firmware_security_page_class_init (CcFirmwareSecurityPageClass *klass)
  
    gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/control-center/privacy/firmware-security/cc-firmware-security-page.ui");
  
@@ -169,10 +273,13 @@ index ee9a449..9fd8f2c 100644
    gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, firmware_security_log_pgroup);
    gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, no_events_box);
    gtk_widget_class_bind_template_child (widget_class, CcFirmwareSecurityPage, hsi_button);
-@@ -696,6 +725,8 @@ cc_firmware_security_page_init (CcFirmwareSecurityPage *self)
+@@ -695,7 +713,10 @@ cc_firmware_security_page_init (CcFirmwareSecurityPage *self)
+ {
    gtk_widget_init_template (GTK_WIDGET (self));
  
-   update_page_visibility (self);
+-  update_page_visibility (self);
++  /* An empty chassis string also occurs on physical hardware. */
++  gtk_widget_set_visible (GTK_WIDGET (self), !cc_hostname_is_vm_chassis (cc_hostname_get_default ()));
 +  self->hsi_number = G_MAXUINT;
 +  set_hsi_button_view (self);
  
