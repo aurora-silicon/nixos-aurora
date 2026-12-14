@@ -20,6 +20,9 @@
         # https://github.com/NixOS/nixpkgs/issues/410814
         config.problems.handlers."gtk+".broken = "warn";
       };
+      # Match the default ALSA overlay in modules/audio.nix. The speaker
+      # packages embed amixer or put alsa-utils on their wrapper PATH.
+      speakerPkgs = pkgs.extend (final: _: { alsa-utils = final.aurora-alsa-utils; });
       makeSystem = desktop: nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [ apple-silicon.nixosModules.default self.nixosModules.default self.nixosModules.installed
@@ -49,7 +52,7 @@
         inherit (pkgs)
           plymouth docker libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless power-profiles-daemon
-          plymouth-theme-aurora omdrop-awdl speakerguardd-v2 iio-sensor-proxy
+          plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-control-center fwupd;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
@@ -58,8 +61,9 @@
         cec = pkgs.aurora-cec;
         sep = pkgs.aurora-sep;
         avd-fw = pkgs.aurora-avd-firmware;
-        speaker-upgrade = pkgs.aurora-speaker-upgrade;
-        speaker-stack = pkgs.aurora-speaker-stack;
+        inherit (speakerPkgs) speakerguardd-v2;
+        speaker-upgrade = speakerPkgs.aurora-speaker-upgrade;
+        speaker-stack = speakerPkgs.aurora-speaker-stack;
         wifi-firmware = pkgs.aurora-wifi-firmware;
         libva-v4l2-request-avd = pkgs.libvaV4l2RequestAvd;
         bindgen = pkgs.aurora-bindgen;
