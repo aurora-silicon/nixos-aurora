@@ -68,10 +68,11 @@ covers that commit's hardware outputs, so installed systems can substitute them.
 `nixosModules.installed` (`modules/installed.nix`) refreshes the ESP Stage 2 on every bootloader install
 (`nixos-rebuild switch` or `boot`), exactly as `update-m1n1` does on ALARM and Fedora: aura, every Mac
 device tree of the system's kernel (`t6*.dtb` and `t81*.dtb`, as `update-m1n1` selects them, with the
-`/__symbols__` node added by Nixpkgs' `DTC_FLAGS=-@` stripped so the combined image stays within aura's
-16 MiB CTXR slot) and U-Boot in one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo.
-The Apple Silicon module's own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees and
-keeps `/__symbols__`, so it is not used.
+`/__symbols__` entries added by Nixpkgs' `DTC_FLAGS=-@` emptied while retaining an empty `/__symbols__`
+node so built-in `-@` overlays still apply and the combined image stays within aura's 16 MiB CTXR slot)
+and U-Boot in one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo. The Apple
+Silicon module's own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees and keeps
+populated `/__symbols__` tables, so it is not used.
 
 - At build time `scripts/check-stage2.py` requires the file to start with the system's aura build, carry
   only device trees, one gzip U-Boot member and m1n1 option lines, and include the device trees of

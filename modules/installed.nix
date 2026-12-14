@@ -43,9 +43,11 @@ let
   # The combined Stage 2, built as the Apple Silicon module builds
   # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
   # the ones update-m1n1 takes on Fedora and ALARM. Nixpkgs also compiles every
-  # tree with DTC_FLAGS=-@, adding a /__symbols__ node that neither aura nor
-  # U-Boot uses; stripping /__symbols__ here restores Fedora/ALARM-level
-  # headroom under the 16 MiB CTXR slot without changing the kernel build.
+  # tree with DTC_FLAGS=-@, adding a large /__symbols__ table. Emptying
+  # /__symbols__ (deleting and recreating an empty /__symbols__ node) restores
+  # ~2.36 MiB of headroom under the 16 MiB CTXR slot without changing the
+  # kernel build, while keeping /__symbols__ present so built-in overlays
+  # compiled with -@ (e.g. T6030 PMP overlays) still apply in of/overlay.c.
   uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
   dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
   combined = pkgs.runCommand "boot.bin" { nativeBuildInputs = [ pkgs.dtc ]; } ''
@@ -56,6 +58,7 @@ let
       if printf '%s\n' "$subnodes" | grep -qx '__symbols__'; then
         cat "$dtb" > "$tmp"
         fdtput -r "$tmp" /__symbols__
+        fdtput -c "$tmp" /__symbols__
         dtc -q -a 8 -I dtb -O dtb "$tmp" >> $out
       else
         cat "$dtb" >> $out

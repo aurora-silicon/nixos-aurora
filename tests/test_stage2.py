@@ -663,9 +663,10 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
 
     def test_the_combined_stage2_strips_dtb_symbols_and_keeps_trees_valid(self):
-        # Nixpkgs compiles DTBs with DTC_FLAGS=-@, adding /__symbols__ to every
-        # tree. Stripping /__symbols__ in combined keeps boot.bin within the
-        # 16 MiB CTXR slot while preserving every board tree and its properties.
+        # Nixpkgs compiles DTBs with DTC_FLAGS=-@, adding a populated /__symbols__
+        # table to every tree. Emptying /__symbols__ (leaving an empty /__symbols__
+        # node) keeps boot.bin within the 16 MiB CTXR slot while preserving every
+        # board tree, its properties, and built-in -@ overlay compatibility.
         self.recipe_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.recipe_dir.cleanup)
         dts_dir = Path(self.recipe_dir.name) / 'src'
@@ -679,6 +680,11 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         with_symbols = subprocess.run(
             ['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-@', str(dts)],
             check=True, capture_output=True).stdout
+        orig_path = dts_dir / 'j804-orig.dtb'
+        orig_path.write_bytes(with_symbols)
+        orig_syms = subprocess.run(['fdtget', '-p', str(orig_path), '/__symbols__'],
+                                   check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(len(orig_syms), 40)
         image = self.run_combined({
             't6040-j614s.dtb': ('j614s', 't6040'),
             't6040-j616s.dtb': ('j616s', 't6040'),
@@ -695,9 +701,12 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         dtb_path.write_bytes(stripped)
         subnodes = subprocess.run(['fdtget', '-l', str(dtb_path), '/'],
                                   check=True, capture_output=True, text=True).stdout.splitlines()
-        self.assertNotIn('__symbols__', subnodes)
+        self.assertIn('__symbols__', subnodes)
         self.assertIn('dev@0', subnodes)
         self.assertIn('dev@27', subnodes)
+        stripped_syms = subprocess.run(['fdtget', '-p', str(dtb_path), '/__symbols__'],
+                                       check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(stripped_syms, [])
 
     def flag(self, name):
         return re.search(rf'(?m)^  {name} = (true|false);$', (ROOT / 'overlay.nix').read_text())[1] == 'true'
