@@ -1,13 +1,11 @@
 # speakerguardd v2
 
-speakerguardd v2 is the only speaker protection on every Mac, and the only
-program that takes the kernel's speaker interlock. The Asahi stack is gone:
-the Aurora platform always enables `aurora.speakerguardd.v2` and
-`aurora.speakerguardd.upgrade`, speakersafetyd and speakerguardd 0.1 are no
-longer packaged (nixos-apple-silicon's sound module still names
-speakersafetyd: the overlay ships it empty and `speakersafetyd.service` is
-masked), and asahi-audio 4.1-aurora18 installs no Asahi speaker graph. The
-next `nixos-rebuild switch` drops the old units.
+speakerguardd v2 is the default speaker protection stack on Aurora NixOS. The
+Aurora platform enables `aurora.speakerguardd.v2` and
+`aurora.speakerguardd.upgrade` by default, masks `speakersafetyd.service`, and
+installs `asahi-audio` without the legacy Asahi speaker graphs. On `nixos-apple-silicon`,
+the overlay keeps the default `speakersafetyd` attribute empty while retaining
+nixpkgs' build as `pkgs.speakersafetyd-nixpkgs` for the explicit opt-out below.
 
 `aurora-speaker-upgrade` moves a Mac's speakers to v2 with that Mac's own
 tuning:
@@ -39,17 +37,20 @@ or run the one-command helper:
 sudo aurora-speaker-stack select speakersafetyd
 ```
 
-This disables `aurora.speakerguardd.v2` and `aurora.speakerguardd.upgrade`,
-adds `pkgs.speakersafetyd-nixpkgs` systemd and udev packages, installs the
-privileged `aurora-speaker-stack interlock-apply` `ExecStartPre` drop-in on
-`speakersafetyd.service` so the per-bind kernel interlock is armed on every
-boot, and writes `/etc/aurora/speaker-stack.conf` so upgrades preserve the
-opt-out.
+Selecting `"speakersafetyd"` disables `aurora.speakerguardd.v2` and
+`aurora.speakerguardd.upgrade`, enables `pkgs.speakersafetyd-nixpkgs` (with its
+systemd unit and udev rules), installs `pkgs.aurora-audio-legacy-speakers`
+(the Asahi speaker DSP graphs, speaker FIRs and WirePlumber raw speaker volume
+lock) along with its required LV2 plugins (`bankstown-lv2` and `lsp-plugins`),
+adds the privileged `aurora-speaker-stack interlock-apply` `ExecStartPre`
+drop-in on `speakersafetyd.service` so the per-bind kernel interlock is armed
+on every boot, and writes `/etc/aurora/speaker-stack.conf` so upgrades preserve
+the opt-out.
 
-Because `asahi-audio` no longer installs the Asahi speaker DSP graphs, speaker
-FIRs, or WirePlumber raw speaker volume lock, opting into stock
-`speakersafetyd` runs without those Asahi speaker profiles unless supplied
-separately.
+Because `speakersafetyd` protects only the amplifiers, speaker voicing and the
+raw speaker volume lock depend on `aurora-audio-legacy-speakers`;
+`interlock-apply` refuses to release the speakers on a Mac without an Asahi
+speaker graph.
 
 To inspect the current state or return to speakerguardd v2:
 
