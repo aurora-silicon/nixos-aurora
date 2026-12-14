@@ -33,6 +33,7 @@ in
   # aurora-silicon/mesa#1154.
   patches = [
     ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
+    ../patches/mesa-submit-packing-timeout.patch
   ];
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
