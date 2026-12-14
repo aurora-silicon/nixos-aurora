@@ -29,10 +29,16 @@ class BuildImportTests(unittest.TestCase):
                     extra = ('firefox',) if desktop in ('gnome', 'kde') else ()
                     self.assertEqual(module.image_packages(channel, desktop), base + extra)
 
-    def test_firefox_still_allows_normal_substitution_without_a_candidate(self):
-        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}}), \
+    def test_all_images_request_the_native_uboot_export_once(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            for desktop in (None, 'minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    self.assertEqual(module.image_packages(channel, desktop).count('uboot'), 1)
+
+    def test_firefox_and_uboot_allow_normal_substitution_without_candidates(self):
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}, 'uboot': {}}), \
              patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}):
-            proof = module.import_build(self.commit, ['firefox'])
+            proof = module.import_build(self.commit, ['firefox', 'uboot'])
         self.assertEqual(proof['inputs'], [])
         self.assertEqual(proof['narHashes'], {})
 
