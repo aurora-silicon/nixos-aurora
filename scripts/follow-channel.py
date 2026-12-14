@@ -43,20 +43,55 @@ def follow(directory, revision, channel):
         flake.write_text(text.replace(old, f'"github:{OWNER}/{REPO}/{ref}"'))
         node['original'] = {'owner': OWNER, 'ref': ref, 'repo': REPO, 'type': 'github'}
         lock_path.write_text(json.dumps(lock, indent=2, sort_keys=True) + '\n')
-        follows = (f'It follows the Aurora {channel} channel (the {ref} branch of {OWNER}/{REPO}), which '
-                   'moves only when the signed binary cache holds its outputs. To take the newest update: '
-                   'sudo aurora-update (the same as sudo nix flake update aurora --flake /etc/nixos, then '
-                   'sudo nixos-rebuild switch --flake /etc/nixos#aurora).')
+        follows = (
+            f'This system follows the Aurora {channel} channel (the `{ref}` branch of\n'
+            f'{OWNER}/{REPO}), which advances only after the signed binary cache holds\n'
+            'its outputs. To pull and apply the newest update:\n\n'
+            '  sudo aurora-update\n\n'
+            'That updates the `aurora` input in flake.lock (verifying the commit is in\n'
+            'reviewed main history) and runs `nixos-rebuild switch --flake /etc/nixos#aurora`.'
+        )
+        if channel == 'edge':
+            follows += (
+                '\n\nTo switch to the testing channel instead, change `inputs.aurora.url` in\n'
+                f'flake.nix to `github:{OWNER}/{REPO}/channel-testing`, remove\n'
+                '`aurora.edge.enable = true;` from machine.nix, and run `sudo aurora-update`.'
+            )
     else:
-        follows = (f'It is pinned to {OWNER}/{REPO} at {revision}; edit the aurora input in flake.nix '
-                   f'to github:{OWNER}/{REPO}/channel-testing to receive updates.')
+        follows = (
+            f'This system is pinned to {OWNER}/{REPO} at {revision}.\n'
+            f'To receive updates, change `inputs.aurora.url` in flake.nix to\n'
+            f'`github:{OWNER}/{REPO}/channel-testing` and run `sudo aurora-update`.'
+        )
     (directory / 'README').write_text(
-        'Run sudo nixos-rebuild switch --flake /etc/nixos#aurora to rebuild this machine. The aurora output '
-        'stays available when the hostname changes. machine.nix preserves its filesystem identities; owner.nix '
-        'is written by firstboot. The password hash remains outside the Nix store.\n\n'
-        f'flake.lock pins the commit this system was installed from ({revision}). {follows} Every rebuild '
-        'refreshes the Stage 2 boot file in m1n1/ on the EFI partition: a new one is tried once and kept '
-        'only after a good boot, and the previous one stays beside it. Nothing updates unattended.\n')
+        'Aurora NixOS (/etc/nixos)\n'
+        '=========================\n\n'
+        'Files\n'
+        '-----\n'
+        '- flake.nix   : Flake entry point and Aurora update channel.\n'
+        '- machine.nix : Installer profile and filesystem UUIDs (keep this file).\n'
+        '- owner.nix   : Put your own packages, services, and NixOS options here.\n'
+        '                First boot records disk-rekey cleanup here; user password\n'
+        '                hashes remain outside the Nix store.\n'
+        f'- flake.lock  : Pins the Aurora commit this system was installed from ({revision}).\n\n'
+        'Rebuilding after editing owner.nix\n'
+        '----------------------------------\n'
+        '  sudo nixos-rebuild switch --flake /etc/nixos#aurora\n\n'
+        'Use `test` instead of `switch` to try changes without modifying GRUB or\n'
+        'Stage 2. The `#aurora` output stays available even if you change the hostname.\n\n'
+        'Updating\n'
+        '--------\n'
+        f'{follows}\n\n'
+        'Rolling back\n'
+        '------------\n'
+        'Choose an earlier generation from the GRUB menu (press Esc at boot), or run:\n\n'
+        '  sudo nixos-rebuild switch --rollback\n\n'
+        'Stage 2 boot updates\n'
+        '--------------------\n'
+        'Every `nixos-rebuild switch` or `boot` checks and updates `m1n1/` on the EFI\n'
+        'partition. A new Stage 2 image is tried once and kept only after a healthy\n'
+        'boot, with the previous image preserved beside it. Nothing updates unattended.\n'
+    )
 
 
 if __name__ == '__main__':
