@@ -27,8 +27,10 @@ import {
     normalizeLayoutMode,
     parseCaptureIndicator,
     projectCutout,
+    projectTopBarInsets,
     readCaptureIndicator,
     readCutouts,
+    readPanelGeometry,
     readPreferredPanelWidth,
     splitClockText,
 } from './geometry.js';
@@ -238,6 +240,8 @@ export default class AuroraTopBar extends Extension {
         this._rightOrigAlignment = 0.5;
         this._syncing = false;
         this._appliedPanelHeight = null;
+        this._appliedCornerInsets = null;
+        this._origCornerStyles = null;
         this._panelStyleChangedId = 0;
         this._splitBox = null;
         this._origBox = null;
@@ -279,6 +283,8 @@ export default class AuroraTopBar extends Extension {
         this._connect(
             St.ThemeContext.get_for_stage(global.stage),
             'notify::scale-factor',
+            () => this._syncLayout());
+        this._connect(Main.panel, 'notify::text-direction',
             () => this._syncLayout());
         this._connect(this._timeClock, 'notify::clock',
             () => this._updateClockText());
@@ -343,7 +349,7 @@ export default class AuroraTopBar extends Extension {
         return ind;
     }
 
-    _findActiveCutout() {
+    _findPrimaryBuiltIn() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return null;
@@ -357,27 +363,131 @@ export default class AuroraTopBar extends Extension {
             return null;
 
         const physicalMonitors = logical.get_monitors();
-        // Only split on an un-mirrored built-in panel; external primary
-        // monitors and cloned setups keep the standard centred clock.
+        // Only adapt on an un-mirrored built-in panel; external primary
+        // monitors and cloned setups keep GNOME's standard top bar.
         if (physicalMonitors.length !== 1 || !physicalMonitors[0].is_builtin())
             return null;
 
         const connector = physicalMonitors[0].get_connector();
+        const transform = typeof logical.get_transform === 'function'
+            ? logical.get_transform()
+            : 0;
+
+        return {
+            monitor,
+            logical,
+            physical: physicalMonitors[0],
+            connector,
+            transform,
+        };
+    }
+
+    _findActiveCornerInsets(builtin) {
+        if (!builtin || builtin.transform !== 0)
+            return {left: 0, right: 0};
+
+        const panelGeometry = readPanelGeometry(Gio, builtin.connector);
+        return projectTopBarInsets(
+            panelGeometry,
+            builtin.monitor.width,
+            builtin.monitor.height,
+            builtin.transform);
+    }
+
+    _applyCornerInsets(leftInset, rightInset) {
+        let leftBox, rightBox, rtl, themeScale;
+        try {
+            if (!Main.panel || !Main.panel.get_stage())
+                return;
+            leftBox = Main.panel._leftBox;
+            rightBox = Main.panel._rightBox;
+            if (!leftBox || !rightBox)
+                return;
+            rtl = Main.panel.get_text_direction() === Clutter.TextDirection.RTL;
+            themeScale = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        } catch {
+            // Ignore if Main.panel was already disposed during shell teardown.
+            return;
+        }
+
+        const left = Number.isInteger(leftInset) && leftInset > 0 ? leftInset : 0;
+        const right = Number.isInteger(rightInset) && rightInset > 0 ? rightInset : 0;
+        if (left === 0 && right === 0) {
+            this._resetCornerInsets();
+            return;
+        }
+
+        const cssLeft = Math.ceil(left / themeScale);
+        const cssRight = Math.ceil(right / themeScale);
+        if (this._appliedCornerInsets &&
+            this._appliedCornerInsets.left === cssLeft &&
+            this._appliedCornerInsets.right === cssRight &&
+            this._appliedCornerInsets.rtl === rtl)
+            return;
+
+        if (!this._origCornerStyles) {
+            this._origCornerStyles = {
+                left: leftBox.get_style(),
+                right: rightBox.get_style(),
+            };
+        }
+
+        const appendStyle = (base, extra) => {
+            if (!extra)
+                return base || null;
+            const trimmed = base ? base.trim() : '';
+            if (!trimmed)
+                return extra;
+            return trimmed.endsWith(';') ? `${trimmed} ${extra}` : `${trimmed}; ${extra}`;
+        };
+
+        const leftExtra = rtl
+            ? (cssRight > 0 ? `padding-right: ${cssRight}px;` : '')
+            : (cssLeft > 0 ? `padding-left: ${cssLeft}px;` : '');
+        const rightExtra = rtl
+            ? (cssLeft > 0 ? `padding-left: ${cssLeft}px;` : '')
+            : (cssRight > 0 ? `padding-right: ${cssRight}px;` : '');
+
+        leftBox.set_style(appendStyle(this._origCornerStyles.left, leftExtra));
+        rightBox.set_style(appendStyle(this._origCornerStyles.right, rightExtra));
+        this._appliedCornerInsets = {left: cssLeft, right: cssRight, rtl};
+        Main.panel.queue_relayout();
+    }
+
+    _resetCornerInsets() {
+        if (!this._origCornerStyles) {
+            this._appliedCornerInsets = null;
+            return;
+        }
+        const orig = this._origCornerStyles;
+        this._origCornerStyles = null;
+        this._appliedCornerInsets = null;
+        try {
+            Main.panel?._leftBox?.set_style(orig.left ?? null);
+            Main.panel?._rightBox?.set_style(orig.right ?? null);
+            Main.panel?.queue_relayout();
+        } catch {
+            // Ignore if actors were already disposed during shell teardown.
+        }
+    }
+
+    _findActiveCutout(builtin = this._findPrimaryBuiltIn()) {
+        if (!builtin)
+            return null;
+
+        const {monitor, logical, physical, connector, transform} = builtin;
         const cutouts = readCutouts(Gio, {
             savedGeometryReader: this._savedGeometryReader,
         });
         const cutout = cutouts.get(connector);
 
-        const transform = typeof logical.get_transform === 'function'
-            ? logical.get_transform()
-            : 0;
         const cutoutProj = cutout
             ? projectCutout(cutout, monitor.width, monitor.height, transform)
             : null;
         const liveIndicator = transform === 0 ? this._getLiveIndicator(connector) : null;
         let nativePanelWidth = 0;
         if (!cutoutProj && liveIndicator) {
-            const prefMode = physicalMonitors[0].get_preferred_mode?.();
+            const prefMode = physical.get_preferred_mode?.();
             const prefRes = prefMode?.get_resolution?.();
             nativePanelWidth = Array.isArray(prefRes) && prefRes[0] > 0
                 ? prefRes[0]
@@ -533,7 +643,11 @@ export default class AuroraTopBar extends Extension {
 
         this._syncing = true;
         try {
-            const active = this._findActiveCutout();
+            const builtin = this._findPrimaryBuiltIn();
+            const insets = this._findActiveCornerInsets(builtin);
+            this._applyCornerInsets(insets.left, insets.right);
+
+            const active = this._findActiveCutout(builtin);
             if (!active) {
                 this._deactivateSplit();
                 return;
@@ -903,6 +1017,7 @@ export default class AuroraTopBar extends Extension {
         this._udevSignalId = 0;
         this._udevClient = null;
         this._liveIndicators.clear();
+        this._resetCornerInsets();
         this._deactivateSplit();
         this._matchCutoutHeight = false;
         this._settings = null;
