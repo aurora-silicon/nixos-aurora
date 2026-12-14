@@ -1,23 +1,23 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "488bd03352d9604fe7fc4d70fd19891f556ecb0a",
+    "commit": "ea11026018dbb891671fe65c12443f7c299e1ab6",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/488bd03352d9604fe7fc4d70fd19891f556ecb0a",
-    "archive_root": "linux-488bd03352d9604fe7fc4d70fd19891f556ecb0a",
-    "sha256": "4e3c0d9a2768ff095fb9654d741cd2c901dbf4955e56a25e765cb7bac9ac0739",
-    "nix_hash": "sha256-TjwNmido/wlfuWVNdBzSyQHb9JVeVqJedly3usmsBzk="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "archive_root": "linux-ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "sha256": "c7c386815dca7daab0c43cd79c2d32f1869b24340c8b38499a5923db242b623c",
+    "nix_hash": "sha256-x8OGgV3KfaqwxDzXnC0y8YabJDQMizhJmlkj2yQrYjw="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
-    "commit": "488bd03352d9604fe7fc4d70fd19891f556ecb0a",
-    "tree": "1e314e87578e3867074365d839a98f1d509878a5",
+    "commit": "ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "tree": "ff74bd664e2e240508dd5e8d60b05563d8835ec9",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/488bd03352d9604fe7fc4d70fd19891f556ecb0a",
-    "archive_root": "linux-488bd03352d9604fe7fc4d70fd19891f556ecb0a",
-    "sha256": "4e3c0d9a2768ff095fb9654d741cd2c901dbf4955e56a25e765cb7bac9ac0739",
-    "nix_hash": "sha256-TjwNmido/wlfuWVNdBzSyQHb9JVeVqJedly3usmsBzk="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "archive_root": "linux-ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "sha256": "c7c386815dca7daab0c43cd79c2d32f1869b24340c8b38499a5923db242b623c",
+    "nix_hash": "sha256-x8OGgV3KfaqwxDzXnC0y8YabJDQMizhJmlkj2yQrYjw="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -49,12 +49,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "34c5c7f73a9a19d6de0d2ae04a19553d102754db",
+    "commit": "a092d8848f51c6ba64578d44c0860fcfdcadad2b",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/34c5c7f73a9a19d6de0d2ae04a19553d102754db",
-    "archive_root": "mesa-34c5c7f73a9a19d6de0d2ae04a19553d102754db",
-    "sha256": "3a30bca3b93bda693a952fc8b7c49463567a6a58fd6a3cc4a55c0e27583b97b2",
-    "nix_hash": "sha256-OjC8o7k72mk6lS/It8SUY1Z6alj9ajzEpVwOJ1g7l7I=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/a092d8848f51c6ba64578d44c0860fcfdcadad2b",
+    "archive_root": "mesa-a092d8848f51c6ba64578d44c0860fcfdcadad2b",
+    "sha256": "ecc5b2e2cbae592acab42a9bd57bd886c54239b72886a0073f5815a1a21e5d79",
+    "nix_hash": "sha256-7MWy4suuWSrKtCqb1XvYhsVCObcohqAHP1gVoaIeXXk=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -97,13 +97,13 @@
   "mesa-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/mesa",
     "branch": "aurora-wip",
-    "commit": "34c5c7f73a9a19d6de0d2ae04a19553d102754db",
-    "tree": "df0a80c0d573a489efb147e039ffd5efc87eab45",
+    "commit": "a092d8848f51c6ba64578d44c0860fcfdcadad2b",
+    "tree": "29a0bf41c08b98bc40a11dfbb943f1639f4d4fd6",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/34c5c7f73a9a19d6de0d2ae04a19553d102754db",
-    "archive_root": "mesa-34c5c7f73a9a19d6de0d2ae04a19553d102754db",
-    "sha256": "3a30bca3b93bda693a952fc8b7c49463567a6a58fd6a3cc4a55c0e27583b97b2",
-    "nix_hash": "sha256-OjC8o7k72mk6lS/It8SUY1Z6alj9ajzEpVwOJ1g7l7I=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/a092d8848f51c6ba64578d44c0860fcfdcadad2b",
+    "archive_root": "mesa-a092d8848f51c6ba64578d44c0860fcfdcadad2b",
+    "sha256": "ecc5b2e2cbae592acab42a9bd57bd886c54239b72886a0073f5815a1a21e5d79",
+    "nix_hash": "sha256-7MWy4suuWSrKtCqb1XvYhsVCObcohqAHP1gVoaIeXXk=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -145,48 +145,48 @@
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "4091f39967aeee35115cf9789942ddb4c08acec9",
+    "commit": "8adeb5a704575b4a0d4619d30509c2cda912da62",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/4091f39967aeee35115cf9789942ddb4c08acec9",
-    "archive_root": "speakerguardd-4091f39967aeee35115cf9789942ddb4c08acec9",
-    "sha256": "c2fc31efed2b41bf9a932394f8aef473911f9ab0459a7ecc58c8f9eab23023d0",
-    "nix_hash": "sha256-wvwx7+0rQb+akyOU+K70c5EfmrBFmn7MWMj56rIwI9A="
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/8adeb5a704575b4a0d4619d30509c2cda912da62",
+    "archive_root": "speakerguardd-8adeb5a704575b4a0d4619d30509c2cda912da62",
+    "sha256": "300b98f263322168ada56848c07796a6de3fb6ea14297e61d2018d399a3fa2d4",
+    "nix_hash": "sha256-MAuY8mMyIWitpWhIwHeWpt4/tuoUKX5h0gGNOZo/otQ="
   },
   "alsa-ucm-conf-aurora": {
     "repository": "https://github.com/aurora-silicon/alsa-ucm-conf-asahi",
-    "commit": "a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
+    "commit": "8a44b54f2c10495f3b123d741dfc54e75dfd950f",
     "version": "10",
-    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
-    "archive_root": "alsa-ucm-conf-asahi-a2bf6c5a3df020bc63648666aeca75bf3b4a1f05",
-    "sha256": "880707a94b21bbde03385937e501b9cf6b22747c410991b82cef1db1c3812c0e",
-    "nix_hash": "sha256-iAcHqUshu94DOFk35QG5z2sidHxBCZG4LO8dscOBLA4="
+    "source_url": "https://codeload.github.com/aurora-silicon/alsa-ucm-conf-asahi/tar.gz/8a44b54f2c10495f3b123d741dfc54e75dfd950f",
+    "archive_root": "alsa-ucm-conf-asahi-8a44b54f2c10495f3b123d741dfc54e75dfd950f",
+    "sha256": "7e39b777e0766f0cd0053495ca4518def6bd3586420f4b4747abbf7cb4f1feb3",
+    "nix_hash": "sha256-fjm3d+B2bwzQBTSVykUY3va9NYZCD0tHR6u/fLTx/rM="
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
+    "commit": "5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
-    "archive_root": "asahi-audio-868401f4e7e5546c1eb90672a1d4be0d8826b2bb",
-    "sha256": "3744bf64358846c6b35ec3827727973bdf2decc2436fca4c704c07524ae5e6d3",
-    "nix_hash": "sha256-N0S/ZDWIRsazXsOCdyeXO98t7MJDb8pMcEwHUkrl5tM="
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
+    "archive_root": "asahi-audio-5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
+    "sha256": "ac183de27bf6c6be88fc0e11cbf5a7f0d82925938b82170ec138fc035cedda1a",
+    "nix_hash": "sha256-rBg94nv2xr6I/A4Ry/Wn8NgpJZOLghcOwTj8A1zt2ho="
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
-    "commit": "02854a91abb98b8f3421e7dc4385f7904df81928",
+    "commit": "a8eaba96ff3ad9a5d8c0d23e03fbd1437f17a71e",
     "version": "0.4.4",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/02854a91abb98b8f3421e7dc4385f7904df81928",
-    "archive_root": "aurora-bless-02854a91abb98b8f3421e7dc4385f7904df81928",
-    "sha256": "ead4780cb9a8d8e4c0579f203bd281f2b2ecc642cc30dd23e8b9e0f42dd71942",
-    "nix_hash": "sha256-6tR4DLmo2OTAV58gO9KB8rLsxkLMMN0j6Lng9C3XGUI="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/a8eaba96ff3ad9a5d8c0d23e03fbd1437f17a71e",
+    "archive_root": "aurora-bless-a8eaba96ff3ad9a5d8c0d23e03fbd1437f17a71e",
+    "sha256": "998fafcc5ebeb114a88a81a52bb281c2c885140aa634830ae4df6e2887351c60",
+    "nix_hash": "sha256-mY+vzF6+sRSoioGlK7KBwsiFFAqmNIMK5N9uKIc1HGA="
   },
   "aurora-neo-platform-config": {
     "repository": "https://github.com/aurora-silicon/aurora-neo-platform-config",
-    "commit": "6d816cf53952fffecca9f576dbca6e228ae14c27",
+    "commit": "1b727a47696fe2f5d25e4ccd00ee1e42f9b1b94e",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-neo-platform-config/tar.gz/6d816cf53952fffecca9f576dbca6e228ae14c27",
-    "archive_root": "aurora-neo-platform-config-6d816cf53952fffecca9f576dbca6e228ae14c27",
-    "sha256": "38cda631f6c0d2d9c9486b0038f812b078f1d33d00117f0ec9e4823a860fe757",
-    "nix_hash": "sha256-OM2mMfbA0tnJSGsAOPgSsHjx0z0AEX8OyeSCOoYP51c="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-neo-platform-config/tar.gz/1b727a47696fe2f5d25e4ccd00ee1e42f9b1b94e",
+    "archive_root": "aurora-neo-platform-config-1b727a47696fe2f5d25e4ccd00ee1e42f9b1b94e",
+    "sha256": "c06b315d19019a8fb7613fdb67a0602aad66e4f90060741513234c4d33b28622",
+    "nix_hash": "sha256-wGsxXRkBmo+3YT/bZ6BgKq1m5PkAYHQVEyNMTTOyhiI="
   },
   "bankstown": {
     "repository": "https://github.com/chadmed/bankstown",
@@ -208,39 +208,39 @@
   },
   "aurora-secboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
+    "commit": "f7123d2206302dcad092262823fc374973e72c84",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "archive_root": "aurora-platform-0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "sha256": "b2b54bf53d87cbeda1c13e14ae6bc14b79238c7cdcbf8548bdf107969bd0f15d",
-    "nix_hash": "sha256-srVL9T2Hy+2hwT4UrmvBS3kjjHzcv4VIvfEHlpvQ8V0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/f7123d2206302dcad092262823fc374973e72c84",
+    "archive_root": "aurora-platform-f7123d2206302dcad092262823fc374973e72c84",
+    "sha256": "7d2af8a58578a7c6a85f36687729645d61079238788aa0264df16a646e3954f6",
+    "nix_hash": "sha256-fSr4pYV4p8aoXzZodylkXWEHkjh4iqAmTfFqZG45VPY="
   },
   "aurora-cec": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
+    "commit": "f7123d2206302dcad092262823fc374973e72c84",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
-    "archive_root": "aurora-platform-7a957546cf8adaa7f2ac9c9a0acc79af5edc2749",
-    "sha256": "ad8a32c25a3f54f1b5d6c09b686dc19bb692fbe99ebb2bc7f7497594cf38d6e8",
-    "nix_hash": "sha256-rYoywlo/VPG11sCbaG3Bm7aS++meuyvH90l1lM841ug="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/f7123d2206302dcad092262823fc374973e72c84",
+    "archive_root": "aurora-platform-f7123d2206302dcad092262823fc374973e72c84",
+    "sha256": "7d2af8a58578a7c6a85f36687729645d61079238788aa0264df16a646e3954f6",
+    "nix_hash": "sha256-fSr4pYV4p8aoXzZodylkXWEHkjh4iqAmTfFqZG45VPY="
   },
   "libva-v4l2-request-avd": {
     "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
-    "commit": "bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
+    "commit": "961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
     "version": "1.3.r11",
-    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
-    "archive_root": "libva-v4l2_request-bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0",
-    "sha256": "494c2c108d4bdf3268298c07d5d86280a40d0f95db5562312b47b1f46017e5c5",
-    "nix_hash": "sha256-SUwsEI1L3zJoKYwH1dhigKQND5XbVWIxK0ex9GAX5cU="
+    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
+    "archive_root": "libva-v4l2_request-961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
+    "sha256": "dc3ac255e02cb3d618708550f787571559d558e212c4fa3855bae9f088c3195d",
+    "nix_hash": "sha256-3DrCVeAss9YYcIVQ94dXFVnVWOISxPo4Vbrp8IjDGV0="
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
-    "commit": "c5c9d7a7f8857556f006814e48a883783b21d5b0",
+    "commit": "23240ad07345073ae6e12a0323a23418e0664fe2",
     "version": "0.1-unstable-2026-11-21",
-    "source_url": "https://codeload.github.com/aurora-silicon/avd-fw/tar.gz/c5c9d7a7f8857556f006814e48a883783b21d5b0",
-    "archive_root": "avd-fw-c5c9d7a7f8857556f006814e48a883783b21d5b0",
-    "sha256": "e6dfdef15f21f7c2b81ada75fe4a900e524da6deec437228d64d1f3bf99992bd",
-    "nix_hash": "sha256-5t/e8V8h98K4Gtp1/kqQDlJNpt7sQ3Io1k0fO/mZkr0="
+    "source_url": "https://codeload.github.com/aurora-silicon/avd-fw/tar.gz/23240ad07345073ae6e12a0323a23418e0664fe2",
+    "archive_root": "avd-fw-23240ad07345073ae6e12a0323a23418e0664fe2",
+    "sha256": "1b5535108e8c68280f22bd8c805a2ed84d3dd914daeebb62c65260e28101db0c",
+    "nix_hash": "sha256-G1U1EI6MaCgPIr2MgFou2E092RTa7rtixlJg4oEB2ww="
   },
   "upower-aurora": {
     "repository": "https://github.com/aurora-silicon/upower",
@@ -272,30 +272,30 @@
   },
   "camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "13b0c7c6e83fcefbe28d113b500c5eaf1045ae98",
+    "commit": "f869f1d978667b19d3a66ee18a4cc9c9c2e13d96",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/13b0c7c6e83fcefbe28d113b500c5eaf1045ae98",
-    "archive_root": "camera-denoise-13b0c7c6e83fcefbe28d113b500c5eaf1045ae98",
-    "sha256": "09d1058a533937978f8e62b9e6550b486b668faa90d0e8dcc83134e48752edb8",
-    "nix_hash": "sha256-CdEFilM5N5ePjmK55lULSGtmj6qQ0OjcyDE05IdS7bg="
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/f869f1d978667b19d3a66ee18a4cc9c9c2e13d96",
+    "archive_root": "camera-denoise-f869f1d978667b19d3a66ee18a4cc9c9c2e13d96",
+    "sha256": "d8461fdc627bb54d653f96442b1a7e2daebe6f0c6ac397ada44a67b2ce20581c",
+    "nix_hash": "sha256-2EYf3GJ7tU1lP5ZEKxp+La6+bwxqw5etpEpnss4gWBw="
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
-    "commit": "619dc6a05ac7f82542969e8690142f7f8e7f274b",
+    "commit": "0dd5c3b2e604418df078587a82d1093337e7228a",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/619dc6a05ac7f82542969e8690142f7f8e7f274b",
-    "archive_root": "kbd-light-619dc6a05ac7f82542969e8690142f7f8e7f274b",
-    "sha256": "8bfa327121f81667cc2787429d5aaa89e469c79e3dc885b82d9213fe1d402a6f",
-    "nix_hash": "sha256-i/oycSH4FmfMJ4dCnVqqieRpx549yIW4LZIT/h1AKm8="
+    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/0dd5c3b2e604418df078587a82d1093337e7228a",
+    "archive_root": "kbd-light-0dd5c3b2e604418df078587a82d1093337e7228a",
+    "sha256": "932155157512fb3aef93709ea310dfdbd0d24ba9372d91df4f549771fdfcdbb3",
+    "nix_hash": "sha256-kyFVFXUS+zrvk3CeoxDf29DSS6k3LZHfT1SXcf3827M="
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",
-    "commit": "3b5f10d809ec65a247bc7de1babcc803ed23cc22",
+    "commit": "38081795d4e95d262f5117be8a36fadcccb5af99",
     "version": "0.2.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-xart/tar.gz/3b5f10d809ec65a247bc7de1babcc803ed23cc22",
-    "archive_root": "aurora-xart-3b5f10d809ec65a247bc7de1babcc803ed23cc22",
-    "sha256": "ba3a9ffee6ec73d4aba04a86e428f13c5a5ac62df9d194b3af8c5db90fe10bed",
-    "nix_hash": "sha256-ujqf/ubsc9SroEqG5CjxPFpaxi350ZSzr4xduQ/hC+0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-xart/tar.gz/38081795d4e95d262f5117be8a36fadcccb5af99",
+    "archive_root": "aurora-xart-38081795d4e95d262f5117be8a36fadcccb5af99",
+    "sha256": "b2fb45731e1335efd99001ac0acc8da10fb6e3c00e959726c3bc86fa466d4675",
+    "nix_hash": "sha256-svtFcx4TNe/ZkAGsCsyNoQ+248AOlZcmw7yG+kZtRnU="
   },
   "omarchy-ane-tools": {
     "repository": "https://github.com/joshuaswarren/omarchy-ane",
@@ -309,13 +309,13 @@
   },
   "mil-hwx-compiler": {
     "repository": "https://github.com/joshuaswarren/mil-hwx-compiler",
-    "commit": "1f38292010fe480004517c2a6f51e0f80e2869a9",
-    "source_url": "https://codeload.github.com/joshuaswarren/mil-hwx-compiler/tar.gz/1f38292010fe480004517c2a6f51e0f80e2869a9",
-    "archive_root": "mil-hwx-compiler-1f38292010fe480004517c2a6f51e0f80e2869a9",
-    "sha256": "14ceda649b7deb374a8a6674b540b2db0c573c589d24253165457d2f720dd4ab",
-    "version": "0.3.5",
+    "commit": "736d15505c88232af8bbc165017e72ad9df75f41",
+    "source_url": "https://codeload.github.com/joshuaswarren/mil-hwx-compiler/tar.gz/736d15505c88232af8bbc165017e72ad9df75f41",
+    "archive_root": "mil-hwx-compiler-736d15505c88232af8bbc165017e72ad9df75f41",
+    "sha256": "e18307dc22cd5e31323e893d7033770a0e0b94b40d3ed3241a47e498d684ea70",
+    "version": "0.3.6",
     "tag": "v0.3.5",
-    "nix_hash": "sha256-FM7aZJt96zdKimZ0tUCy2wxXPFidJCUxZUV9L3IN1Ks=",
+    "nix_hash": "sha256-4YMH3CLNXjEyPok9cDN3Cg4LlLQNPtMkGkfkmNaE6nA=",
     "redistribute_source": false,
     "extra_sources": {
       "gnustep-base": {
@@ -330,13 +330,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
-    "archive_root": "fex-d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
-    "sha256": "b581392ca46a5a5e38b795e060bf0fa33692e3e5835774e572d2b5b51d15aa7a",
+    "commit": "83f95809e5bab652de97389456ef5e6d21c2c297",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/83f95809e5bab652de97389456ef5e6d21c2c297",
+    "archive_root": "fex-83f95809e5bab652de97389456ef5e6d21c2c297",
+    "sha256": "13df684027082df804bc79c0c1c312ebcad6a0e168b6a0d0383cad734439cfc4",
     "version": "2610",
-    "nix_hash": "sha256-tYE5LKRqWl44t5XgYL8PozaS4+WDV3TlctK1tR0Vqno=",
-    "submodules_commit": "d0165c3130ad38d3a0d9903fbec46b8cb07b2d8b",
+    "nix_hash": "sha256-E99oQCcILfgEvHnAwcMS68rWoOFotqDQODytc0Q5z8Q=",
+    "submodules_commit": "83f95809e5bab652de97389456ef5e6d21c2c297",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",
@@ -414,38 +414,38 @@
   },
   "aurora-steam-native": {
     "repository": "https://github.com/aurora-silicon/aurora-steam-native",
-    "commit": "9054e3a1984869e0e62c42aa55719f73dbb2270c",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/9054e3a1984869e0e62c42aa55719f73dbb2270c",
-    "archive_root": "aurora-steam-native-9054e3a1984869e0e62c42aa55719f73dbb2270c",
-    "sha256": "970f8077478cbf0b4ae19694fe82ac21111056fb22332f480bb5cfb252b97143",
-    "nix_hash": "sha256-lw+Ad0eMvwtK4ZaU/oKsIREQVvsiMy9IC7XPslK5cUM="
+    "commit": "911fe1fc5b4a1c65435dbae590aa636a18a32751",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/911fe1fc5b4a1c65435dbae590aa636a18a32751",
+    "archive_root": "aurora-steam-native-911fe1fc5b4a1c65435dbae590aa636a18a32751",
+    "sha256": "cf516b0ccf717a63b926ad171cbe4b6795634804fab2c7c206018de93a2d24f3",
+    "nix_hash": "sha256-z1FrDM9xemO5Jq0XHL5LZ5VjSAT6ssfCBgGN6TotJPM="
   },
   "aurora-touchid-rearm": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
+    "commit": "9f762250c4edd43a7193955bfad346a1268cf93a",
     "version": "1",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
-    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
-    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
-    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/9f762250c4edd43a7193955bfad346a1268cf93a",
+    "archive_root": "aurora-sep-userspace-9f762250c4edd43a7193955bfad346a1268cf93a",
+    "sha256": "744d1f50c5cde4a0826795008a65c0211174402a46cdb76e8a76df12e771bf5e",
+    "nix_hash": "sha256-dE0fUMXN5KCCZ5UAimXAIRF0QCpGzbduinbfEudxv14="
   },
   "aurora-fido": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
+    "commit": "461e3d81ae55bb3079c094106be1c1de4c9bc242",
     "version": "0.2.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
-    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
-    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
-    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/461e3d81ae55bb3079c094106be1c1de4c9bc242",
+    "archive_root": "aurora-sep-userspace-461e3d81ae55bb3079c094106be1c1de4c9bc242",
+    "sha256": "16a8d0035d142e1a7faa8053f674b3515c6238cf5f77e14ac855da16784384db",
+    "nix_hash": "sha256-FqjQA10ULhp/qoBT9nSzUVxiOM9fd+FKyFXaFnhDhNs="
   },
   "aurora-sep-sk": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
+    "commit": "9f762250c4edd43a7193955bfad346a1268cf93a",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
-    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
-    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
-    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/9f762250c4edd43a7193955bfad346a1268cf93a",
+    "archive_root": "aurora-sep-userspace-9f762250c4edd43a7193955bfad346a1268cf93a",
+    "sha256": "744d1f50c5cde4a0826795008a65c0211174402a46cdb76e8a76df12e771bf5e",
+    "nix_hash": "sha256-dE0fUMXN5KCCZ5UAimXAIRF0QCpGzbduinbfEudxv14="
   },
   "omdrop-awdl": {
     "repository": "https://github.com/netmojo-systems/omdrop-awdl",
@@ -467,47 +467,47 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "4091f39967aeee35115cf9789942ddb4c08acec9",
+    "commit": "8adeb5a704575b4a0d4619d30509c2cda912da62",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/4091f39967aeee35115cf9789942ddb4c08acec9",
-    "archive_root": "speakerguardd-4091f39967aeee35115cf9789942ddb4c08acec9",
-    "sha256": "c2fc31efed2b41bf9a932394f8aef473911f9ab0459a7ecc58c8f9eab23023d0",
-    "nix_hash": "sha256-wvwx7+0rQb+akyOU+K70c5EfmrBFmn7MWMj56rIwI9A="
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/8adeb5a704575b4a0d4619d30509c2cda912da62",
+    "archive_root": "speakerguardd-8adeb5a704575b4a0d4619d30509c2cda912da62",
+    "sha256": "300b98f263322168ada56848c07796a6de3fb6ea14297e61d2018d399a3fa2d4",
+    "nix_hash": "sha256-MAuY8mMyIWitpWhIwHeWpt4/tuoUKX5h0gGNOZo/otQ="
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
+    "commit": "9f762250c4edd43a7193955bfad346a1268cf93a",
     "version": "0.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
-    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
-    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
-    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/9f762250c4edd43a7193955bfad346a1268cf93a",
+    "archive_root": "aurora-sep-userspace-9f762250c4edd43a7193955bfad346a1268cf93a",
+    "sha256": "744d1f50c5cde4a0826795008a65c0211174402a46cdb76e8a76df12e771bf5e",
+    "nix_hash": "sha256-dE0fUMXN5KCCZ5UAimXAIRF0QCpGzbduinbfEudxv14="
   },
   "aurora-sep-host-state": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
-    "commit": "068b56677595bd5db90769c633f3cb21d91da27d",
+    "commit": "9f762250c4edd43a7193955bfad346a1268cf93a",
     "version": "1",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/068b56677595bd5db90769c633f3cb21d91da27d",
-    "archive_root": "aurora-sep-userspace-068b56677595bd5db90769c633f3cb21d91da27d",
-    "sha256": "f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d",
-    "nix_hash": "sha256-80otBEVDoR7fLtLielJVhxBR9SxouPLQ4WQiZ/yzII0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/9f762250c4edd43a7193955bfad346a1268cf93a",
+    "archive_root": "aurora-sep-userspace-9f762250c4edd43a7193955bfad346a1268cf93a",
+    "sha256": "744d1f50c5cde4a0826795008a65c0211174402a46cdb76e8a76df12e771bf5e",
+    "nix_hash": "sha256-dE0fUMXN5KCCZ5UAimXAIRF0QCpGzbduinbfEudxv14="
   },
   "aurora-diag": {
     "repository": "https://github.com/aurora-silicon/aurora-diag",
-    "commit": "9a389236a13038c8b201b29cbda204088ccf75b5",
-    "version": "0.5.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/9a389236a13038c8b201b29cbda204088ccf75b5",
-    "archive_root": "aurora-diag-9a389236a13038c8b201b29cbda204088ccf75b5",
-    "sha256": "1f455e8ed302e802570713aac7b0fc186b7f5fa2e0d49fb915911128c1985b3a",
-    "nix_hash": "sha256-H0VejtMC6AJXBxOqx7D8GGt/X6Lg1J+5FZERKMGYWzo="
+    "commit": "36b412e55329193769d093087ed5e57db0c150f2",
+    "version": "0.6.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/36b412e55329193769d093087ed5e57db0c150f2",
+    "archive_root": "aurora-diag-36b412e55329193769d093087ed5e57db0c150f2",
+    "sha256": "7c114f90bff8fe19d95801bb8548eba008eff77ba71b35bb7e8af2fa25a7194d",
+    "nix_hash": "sha256-fBFPkL/4/hnZWAG7hUjroAjv93unGzW7fory+iWnGU0="
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "28e555818bb232d0c707d60e7f5909331e88498f",
+    "commit": "fe437af44aa22775d876441a9afb70adcccc8f8a",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/28e555818bb232d0c707d60e7f5909331e88498f",
-    "archive_root": "aurora-installer-28e555818bb232d0c707d60e7f5909331e88498f",
-    "sha256": "b5302b43dbf3f5ea442a66cb2b91abfb73bdbafaa7e74639f1f513ee1760c8bc",
-    "nix_hash": "sha256-tTArQ9vz9epEKmbLK5Gr+3O9uvqn50Y58fUT7hdgyLw="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/fe437af44aa22775d876441a9afb70adcccc8f8a",
+    "archive_root": "aurora-installer-fe437af44aa22775d876441a9afb70adcccc8f8a",
+    "sha256": "1bf84d692f3d4833dc5c454aaa3ac96d70026b811cd0a5041adfe64b5b0e4466",
+    "nix_hash": "sha256-G/hNaS89SDPcXEVKqjrJbXACa4Ec0KUEGt/mS1sORGY="
   }
 }

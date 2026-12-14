@@ -2,10 +2,14 @@
 
 ## Configure and use Aurora
 
-- [Module guide](modules.md): imports, desktop profiles, existing hosts and factory images.
+- [Module guide](modules.md): `/etc/nixos` layout, imports, desktop profiles, existing hosts and factory images.
 - [Option reference](options.md): generated Aurora option types, defaults and descriptions.
 - [Gaming](gaming.md): native Steam, FEX, Proton and Aurora Play.
 - [Installed-system updates and recovery](updates.md#installed-systems): channels, rebuilds and Stage 2 rollback.
+- [Speaker protection (speakerguardd v2)](speakerguardd-v2.md): speaker qualification, status checks and `speakersafetyd` opt-out.
+- [Power profiles](power-profiles.md): power defaults, Power Saver budgeting, GameMode and platform profiles.
+- [Hardware video acceleration (AVD VA-API)](avd-vaapi.md): decode/encode driver, GStreamer and Firefox.
+- [Ambient white point](ambient-white-point.md): automatic display colour temperature on supported light sensors.
 - [ANE setup](ane.md#nixos-firmware-handoff): optional tools and owner-supplied firmware.
 - [aurora-diag](aurora-diag.md): optional bring-up diagnostics and kernel regression checks.
 

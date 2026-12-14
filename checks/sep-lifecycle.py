@@ -87,20 +87,28 @@ with subtest("blocked xART matching stays a readiness failure"):
     machine.succeed("journalctl -u aurora-sep-ready.service -b --no-pager | grep -F 'xART writes are disabled'")
     assert events().count("setup") == 1, events()
 
-with subtest("a truncated host-state store is recovered before the loader"):
+with subtest("a refused host-state store is left in place until explicit --reset"):
     # The unit and its helper come from the shared SEP userspace package;
-    # modules/sep.nix only orders them before the loader. A file the driver
-    # would refuse is moved to the quarantine, so Touch ID survives a power
-    # cut instead of dying with the loader.
+    # modules/sep.nix only orders them before the loader. Since
+    # aurora-sep-userspace#40, a file whose superblock does not validate is
+    # left in place unchanged until an administrator explicitly runs --reset
+    # to quarantine and drop it.
     machine.succeed("printf 'cut off by a power cut' > /var/lib/aurora-sep-host-state.bin")
     machine.succeed("systemctl start aurora-sep-host-state-repair.service")
     machine.wait_for_unit("aurora-sep-host-state-repair.service")
-    machine.fail("test -e /var/lib/aurora-sep-host-state.bin")
-    machine.succeed("test -f /var/lib/aurora-sep-quarantine/host-state-*.bin")
+    machine.succeed("test -f /var/lib/aurora-sep-host-state.bin")
     machine.succeed(
         "journalctl -u aurora-sep-host-state-repair.service -b --no-pager"
-        " | grep -F 'the driver will create a fresh store'"
+        " | grep -F 'left /var/lib/aurora-sep-host-state.bin in place, unchanged'"
     )
+    repair = machine.succeed(
+        "systemctl show -p ExecStart --value aurora-sep-host-state-repair.service"
+        " | sed -n 's/.*path=\\([^ ;]*\\).*/\\1/p'"
+    ).strip()
+    assert repair.endswith("/aurora-sep-host-state-repair"), repair
+    machine.succeed(f"{repair} --reset")
+    machine.fail("test -e /var/lib/aurora-sep-host-state.bin")
+    machine.succeed("test -f /var/lib/aurora-sep-quarantine/host-state-*.bin")
     # The shipped unit's Before= and the module's wantedBy make the loader
     # run the recovery first.
     machine.succeed("systemctl show aurora-sep.service --property=After | grep -q aurora-sep-host-state-repair.service")

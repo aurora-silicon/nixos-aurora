@@ -11,7 +11,7 @@ let
   environment = lib.mapAttrs' (name: value: lib.nameValuePair names.${name} (toString value))
     (lib.filterAttrs (_: value: value != null) cfg.settings);
   number = description: lib.mkOption {
-    type = lib.types.nullOr (lib.types.either lib.types.ints.unsigned lib.types.float);
+    type = lib.types.nullOr lib.types.numbers.nonnegative;
     default = null;
     description = description + " Null leaves the selected package's default.";
   };
@@ -21,10 +21,12 @@ in {
       type = lib.types.bool;
       default = true;
       description = ''
-        Start the keyboard-backlight service at boot. It follows ambient light,
+        Start the ambient-light keyboard backlight service (`aurora-kbd-light`)
+        at boot and the display ambient-light user service (`aurora-display-light`)
+        with graphical sessions. The keyboard backlight follows ambient light,
         turns off with the lid closed or displays asleep, and respects manual
-        desktop adjustments. Without a keyboard backlight the service is skipped.
-        False removes the service integration and its environment settings.
+        desktop adjustments; machines without a keyboard backlight skip it.
+        False removes both service integrations and their environment settings.
       '';
     };
     package = lib.mkPackageOption pkgs "aurora-kbd-light" { };

@@ -79,10 +79,23 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertEqual(s1_digest, stage1['sha256'])
         self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
 
-    def test_proton_prefetches_exact_manifest_archives(self):
+    def test_proton_build_uses_host_fex_source(self):
+        recipe = (ROOT / 'pkgs/proton/fex-wine.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json)).fex-emu', recipe)
+        self.assertIn('inherit (fex) src;', recipe)
+        self.assertIn('fex.commit == pin.commit', recipe)
+        self.assertNotIn(self.pins['fex-emu']['commit'], recipe)
+
+    def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
         selected = module.select_sources(['proton'], self.archives)
-        self.assertEqual(selected, sorted('proton/' + key for key in manifest['archives']))
+        expected = {'proton/' + key for key in manifest['archives']}
+        expected.add('fex-emu')
+        expected.update('fex-emu/' + key for key in self.pins['fex-emu']['extra_sources'])
+        self.assertEqual(selected, sorted(expected))
+        self.assertEqual({key for key in manifest['archives'] if key.startswith('fex-')},
+                         {'fex-fmt', 'fex-xxhash'})
+        self.assertIn('llvm-mingw', manifest['archives'])
         for key, record in manifest['archives'].items():
             name, urls, digest = self.archives['proton/' + key]
             self.assertEqual((name, urls), (record['name'], [record['url']]))

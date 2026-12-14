@@ -31,7 +31,13 @@ defaults:
   run:
     shell: bash
 concurrency:
-  group: nix-cache-release
+  # Keep dry-runs and skipped non-success workflow_run events out of the live
+  # release lock so a failed/cancelled checks.yml run can never evict a pending
+  # publication for a successful build.
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' && inputs.dry-run) && format('nix-cache-dry-run-{0}', github.run_id) ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success') && format('nix-cache-skip-{0}', github.run_id) ||
+        'nix-cache-release' }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -226,11 +232,14 @@ jobs:
       (needs.plan.outputs.action == 'missing' || needs.collect.outputs.status == 'missing')
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       actions: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           sparse-checkout: scripts
+          persist-credentials: false
       - name: Retry transient GitHub API failures of every gh call
         run: |
           set -euo pipefail
@@ -245,14 +254,9 @@ jobs:
           REBUILD: ${{ needs.collect.outputs.rebuild || needs.plan.outputs.rebuild }}
         run: |
           set -euo pipefail
-          active=$("$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?branch=main&per_page=20" \
-            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-          if (( active )); then
-            echo "A main build is already running; publication waits for it." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          gh workflow run checks.yml --repo "$GITHUB_REPOSITORY" --ref main -f packages="$REBUILD"
-          echo "Requested native builds on main: $REBUILD" >> "$GITHUB_STEP_SUMMARY"
+          read -r -a packages <<< "$REBUILD"
+          python3 scripts/request-cache-builds.py --repository "$GITHUB_REPOSITORY" \
+            --head "$GITHUB_SHA" --packages "${packages[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   sign:
     # Signs only narinfo metadata (path, NAR hash, size, references) that the

@@ -73,6 +73,7 @@ stdenv.mkDerivation {
   installPhase = ''
     mkdir -p "$out/lib"
     cp dlls/ntdll/ntdll.so "$out/lib/ntdll.so"
+    install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
     patchelf --remove-rpath "$out/lib/ntdll.so"
   '';
   dontStrip = true;

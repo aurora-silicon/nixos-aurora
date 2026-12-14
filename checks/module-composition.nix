@@ -15,8 +15,20 @@ let
     modules = [ { xdg.portal.config.common.default = [ "host-portal" ]; } ];
   };
   noSpeakerUpgrade = installed.extendModules {
-    # The platform turns it on unconditionally; only mkForce turns it off.
-    modules = [ { aurora.speakerguardd.upgrade.enable = lib.mkForce false; } ];
+    modules = [ { aurora.speakerguardd.upgrade.enable = false; } ];
+  };
+  userOverrides = (makeSystem "kde").extendModules {
+    modules = [ {
+      programs.firefox.enable = false;
+      security.pam.services.sudo.fprintAuth = false;
+      nix.settings.http-connections = 16;
+    } ];
+  };
+  greeterFpWithoutGdm = installed.extendModules {
+    modules = [ { aurora.sep.greeterFingerprint.enable = true; } ];
+  };
+  adoptKeyInStore = installed.extendModules {
+    modules = [ { aurora.secureBoot.keyDir = "${builtins.storeDir}/unsafe-keys"; } ];
   };
   upgradePackage = installed.pkgs.aurora-speaker-upgrade;
   # avd-fw 6062e851, whose 0x12000-byte v4 image the T8122 (M3) device tree
@@ -68,6 +80,9 @@ let
   refusesSystemdBootSecboot = system: lib.any
     (entry: !entry.assertion && lib.hasInfix "aurora.secureBoot" entry.message)
     system.config.assertions;
+  hasFailedAssertion = infix: system: lib.any
+    (entry: !entry.assertion && lib.hasInfix infix entry.message)
+    system.config.assertions;
   preservesSystemdBootHostFile = config:
     config.boot.loader.systemd-boot.extraFiles."host/marker" == marker
     && !(config.boot.loader.systemd-boot.extraFiles ? "m1n1/boot.bin");
@@ -90,6 +105,16 @@ assert lib.assertMsg
   (lib.hasInfix "aurora-install-stage2" installed.config.boot.loader.grub.extraInstallCommands
     && !(lib.hasInfix "aurora-install-stage2" disabled.config.boot.loader.grub.extraInstallCommands))
   "Disabling Aurora Stage 2 updates must leave the ESP Stage 2 unchanged";
+assert lib.assertMsg
+  (!userOverrides.config.programs.firefox.enable
+    && !userOverrides.config.security.pam.services.sudo.fprintAuth
+    && userOverrides.config.nix.settings.http-connections == 16
+    && installed.config.nix.settings.http-connections == 8)
+  "User overrides for Firefox, sudo Touch ID, and http-connections must work without lib.mkForce";
+assert lib.assertMsg
+  (hasFailedAssertion "aurora.sep.greeterFingerprint.enable" greeterFpWithoutGdm
+    && hasFailedAssertion "aurora.secureBoot.keyDir" adoptKeyInStore)
+  "greeterFingerprint without GDM and store-backed secureBoot.keyDir during key adoption must fail assertions";
 assert lib.assertMsg
   (installed.config.aurora.speakerguardd.upgrade.enable
     && lib.elem upgradePackage installed.config.environment.systemPackages

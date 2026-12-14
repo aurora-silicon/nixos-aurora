@@ -1,9 +1,9 @@
 { pkgs, nixpkgs, makeSystem }:
 let
   inherit (nixpkgs) lib;
-  # speakerguardd v2 is the only speaker stack: on with the platform, with
-  # aurora-speaker-upgrade (run at boot); speakersafetyd and speakerguardd 0.1
-  # are not shipped and no unit of theirs can start.
+  # speakerguardd v2 is the default speaker stack, with aurora-speaker-upgrade
+  # run at boot; speakersafetyd.service is masked unless opted in via
+  # aurora.speakers.stack = "speakersafetyd", and speakerguardd 0.1 is not shipped.
   enabled = makeSystem "minimal";
   on = enabled.config;
   incompatible = (enabled.extendModules {

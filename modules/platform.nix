@@ -14,7 +14,7 @@ let
   };
   udevadm = "${config.systemd.package}/bin/udevadm";
 in {
-  hardware.bluetooth.enable = true;
+  hardware.bluetooth.enable = lib.mkDefault true;
   # BlueZ 5.87 includes the empty default-parameter transaction fix.
   assertions = [ {
     assertion = lib.versionAtLeast pkgs.bluez.version "5.87";
@@ -30,22 +30,14 @@ in {
   # tiny-dfr's udev rule starts it only when a Touch Bar display appears, so
   # it stays inert on every other Mac.
   hardware.apple.touchBar.enable = lib.mkDefault true;
-  hardware.enableRedistributableFirmware = true;
+  hardware.enableRedistributableFirmware = lib.mkDefault true;
   hardware.firmware = [ avdFirmware ];
-  services.upower.enable = true;
-  hardware.wirelessRegulatoryDatabase = true;
-  # speakerguardd v2 is the speaker stack of every Aurora install and the
-  # program that takes the kernel's speaker interlock. aurora-speaker-upgrade
-  # moves a Mac to it at boot when its own tuning passes the silent
-  # self-check; a refused Mac keeps its speakers at the kernel's floor. Both
-  # are on with the platform, as the Fedora and ALARM packages require them.
-  # They are defaults, like the speakersafetyd mask below, so that a user's
-  # own explicit choice of speaker stack can still be expressed in options.
-  aurora.speakerguardd.v2.enable = lib.mkDefault true;
-  aurora.speakerguardd.upgrade.enable = lib.mkDefault true;
+  services.upower.enable = lib.mkDefault true;
+  hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
   # speakersafetyd does not run by default: nixos-apple-silicon's sound module
   # adds its unit (overlay.nix ships that attribute empty and keeps nixpkgs'
   # build as speakersafetyd-nixpkgs), and this masks speakersafetyd.service.
+  # Setting aurora.speakers.stack = "speakersafetyd" unmasks and wires it.
   systemd.services.speakersafetyd.enable = lib.mkDefault false;
   services.udev.packages = [
     # Keep the firmware's product name unchanged in ID_MODEL (hostnamed's

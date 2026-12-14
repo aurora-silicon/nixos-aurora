@@ -34,13 +34,13 @@ Night Light always wins. The screen gets the warmer of the two temperatures, so 
 
 GNOME: Settings, Displays, Night Light, **Adapt to Ambient Light**. The switch is there when the Mac has a light sensor that reports colour. From a terminal:
 
-```
+```sh
 gsettings set org.gnome.settings-daemon.plugins.color ambient-white-point-enabled false
 ```
 
 KDE Plasma:
 
-```
+```sh
 kwriteconfig6 --notify --file kwinrc --group NightColor --key AmbientWhitePoint false
 ```
 
@@ -50,13 +50,13 @@ KWin picks the change up right away. Set either back to `true` to turn it on aga
 
 Ambient reading, while something holds the light sensor:
 
-```
+```sh
 busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy ColorTemperature
 ```
 
 GNOME state:
 
-```
+```sh
 busctl --user get-property org.gnome.SettingsDaemon.Color /org/gnome/SettingsDaemon/Color org.gnome.SettingsDaemon.Color Temperature
 busctl --user get-property org.gnome.SettingsDaemon.Color /org/gnome/SettingsDaemon/Color org.gnome.SettingsDaemon.Color AmbientWhitePointActive
 ```
@@ -65,7 +65,7 @@ busctl --user get-property org.gnome.SettingsDaemon.Color /org/gnome/SettingsDae
 
 KDE state:
 
-```
+```sh
 busctl --user get-property org.kde.KWin.NightLight /org/kde/KWin/NightLight org.kde.KWin.NightLight appliedTemperature
 ```
 
