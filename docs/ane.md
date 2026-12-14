@@ -1,72 +1,42 @@
-# ANE userspace packaging
+# Apple Neural Engine (ANE)
 
-These opt-in packages install no kernel modules, device-tree overlays, DKMS,
-boot hooks, Apple firmware, or Apple models. The Aurora kernel supplies the driver.
+Aurora NixOS provides optional ANE userspace tools (`omarchy-ane-tools`) and
+compiler (`mil-hwx-compiler` / `mil-hwxc`). The Aurora kernel supplies the ANE
+driver; these opt-in packages install no kernel modules, device-tree overlays,
+boot hooks, Apple firmware, or Apple models. Current pinned versions and source
+commits live in [`sources.json`](../sources.json).
 
-| Payload | Fedora | ALARM | NixOS |
-| --- | --- | --- | --- |
-| omarchy-ane-tools | 0.5.7-2 | 0.5.7-2 | 0.5.7 |
-| mil-hwx-compiler (mil-hwxc) | 0.3.1-1 | 0.3.1-1 | 0.3.1 |
-| Tool commands | omarchy-ane-run, omarchy-ane-smoke, omarchy-ane-firmware-fetch | same | same |
-| Smoke fixtures | h13-anec/add/program-0.anec, h14-anec/add/program-0.anec | same | same |
-| Device permissions (every install, not these packages) | aurora-platform-core: accel group, 0660, session ACL, 70-aurora-accel.rules | aurora-system-fixes: same | platform module: same |
-| Shared inference runtime | reserved for t-3650 release | same | same |
+## Quick setup
 
-The compiler pin is upstream tag v0.3.1, commit
-927013f5480768b07c8e62a866e1514c41aba778. The MIT compiler installs only
-`bin/mil-hwxc` and its license. On Fedora and ALARM, the recipe also builds
-private `libobjc2` and GNUstep Base libraries from the exact commits in upstream's
-bootstrap script, using verified archives and no build-time downloads. These
-MIT/LGPL-2.1-or-later libraries live under `lib/mil-hwx-compiler`, with their
-licenses, and do not replace or provide the system's GNUstep ABI. NixOS uses
-nixpkgs' libobjc2/make and a compiler-private Base 1.31.1 derivation from the
-same source pin and upstream fix as runtime dependencies. No macOS frameworks
-or compiled Apple model examples are installed. The compiler's H13 software
-suite runs in every recipe; no device is needed.
+Enable the opt-in module in your configuration (for example `/etc/nixos/owner.nix`):
 
-The tools install the upstream MIT userspace runner (statically linked libane),
-smoke and fetch scripts, the two add fixtures and LICENSE. A common small patch
-makes smoke resolve fixtures relative to its installation prefix and names the
-correct package in recovery messages. The smoke patch is identical across
-the three recipes. NixOS additionally patches interpreter/store paths
-and the firmware location as described below. The tools carry no device policy: the
-`/dev/accel/accel*` rule and the `accel` group come with the platform on every
-install (Fedora: aurora-platform-core; ALARM: aurora-system-fixes;
-NixOS: the platform module), whether or not the tools are installed.
+```nix
+aurora.ane.enable = true;
+```
 
-`/dev/accel/accel*` is mode 0660, group `accel`. The rule also tags it
-`uaccess`, so the user of the active local (seat) session gets an ACL on it
-while that session is in the foreground; systemd's own rules give accel nodes
-no such ACL and would otherwise leave them mode 0666. For access outside a
-local session (ssh, services), enroll the user in `accel` (Fedora/ALARM:
-`sudo usermod -aG accel USER`; NixOS: `users.users.USER.extraGroups = [ "accel" ];`),
-then log in again. Until this rule, a default install left the node mode 0666,
-so ssh-only accounts and test harnesses that used it without the tools lose
-access until they are in `accel`. An upgrade applies the mode to an existing
-node at once (Fedora `%posttrans`, an ALARM pacman hook, a NixOS unit that runs
-on switch), with an add event: a change event does not reapply the group and
-mode. Fedora's SELinux policy has no file context for `/dev/accel` (the node is
-`device_t`), so this covers unconfined users only, as before.
-Run `omarchy-ane-smoke`: it checks 20 add calls and emits one JSON result.
-An unsupported chip or missing driver returns exit 2. Firmware fetching is
-always an explicit owner action; no install hook runs it.
+This installs `omarchy-ane-run`, `omarchy-ane-smoke`, `omarchy-ane-firmware-fetch`
+and `mil-hwxc`.
 
-The shared inference runtime is deliberately not represented by a dummy package
-or a hard dependency. Once t-3650 publishes an API and release, add its source
-pin, CLI/library payload and optional integration in all three repositories.
-This compiler package does not promise that every target is device-proven.
+Device permissions for `/dev/accel/accel*` are configured on every Aurora
+system by `modules/platform.nix` whether or not `aurora.ane.enable` is set:
+nodes are mode `0660`, group `accel`, with `uaccess` ACLs for the active local
+seat session. For access outside a local session (such as SSH or background
+services), add the user to the `accel` group and log in again:
+
+```nix
+users.users.<name>.extraGroups = [ "accel" ];
+```
+
+Run `omarchy-ane-smoke` to verify the driver and runtime (runs 20 add calls and
+prints a JSON summary; exits 2 on an unsupported chip or missing driver).
 
 ## NixOS firmware handoff
-
-Enable `aurora.ane.enable = true;` in the Aurora NixOS module. This installs the
-commands. The `/dev/accel` rule and the `accel` group come from the platform
-module on every system, with or without this option.
 
 M1-family Macs use iBoot's preloaded firmware and need no fetched package.
 On M2, `sudo omarchy-ane-firmware-fetch` stages the pin-checked raw image under
 `/var/lib/aurora/ane-firmware/apple/ane`. It does not write `/usr`, the ESP, or
 any macOS volume. Nothing fetches at evaluation, build, activation, or boot.
-Then supply those local bytes to `hardware.firmware` through the module:
+Supply those local bytes to `hardware.firmware` through the module:
 
 ```nix
 { pkgs, ... }: {
@@ -102,42 +72,38 @@ firmware packages keep their normal compression policy.
 then the activated system firmware tree. A staged file alone fails the check;
 an earlier conflicting vendor file is still refused. Fetch and rebuild after
 updating a pin. An existing wrong-pin vendor image must be corrected by the
-owner; the fetcher does not overwrite it. Smoke uses this same check for its
-missing-driver diagnostic.
+owner; the fetcher does not overwrite it. `omarchy-ane-smoke` uses this same
+check for its missing-driver diagnostic.
 
 Rollback: remove `aurora.ane.firmwarePackage`, rebuild and reboot. Disable
-`aurora.ane.enable` to remove the tools; the device rule stays. The explicitly fetched staging
-files remain local until the owner deletes them; old Nix generations retain
-local firmware until normal generation deletion and garbage collection.
+`aurora.ane.enable` to remove the tools; the `/dev/accel` device rule stays.
+Explicitly fetched staging files remain local until deleted, and old Nix
+generations retain local firmware until normal generation deletion and garbage
+collection.
 
-Build `nix build .#omarchy-ane-tools .#mil-hwx-compiler` and run
-`nix flake check --no-build` plus `nix build .#checks.aarch64-linux.ane-packaging`.
-The latter uses a synthetic marker, never Apple firmware, to check that the
-module's firmware package remains uncompressed and that the platform's
-device rule is registered.
+## Packaging notes
 
-Fixture provenance: H13's upstream README identifies the open encoder output.
-H14 add SHA-256 is
-`b416b9d14059a0918f6b05bfcf4a8ba982dd92e7b25f2b042c1a15f1ab2a439a`.
-The compiler v0.3.1's `tests/test_h14_fixture_programs.py` regenerates it from
-`tests/fixtures/h14/add.mil` and checks this exact hash. All three compiler
-recipes run that software suite, closing the earlier H14 provenance gap.
-
-
-Source redistribution: the full upstream archives include unrelated binary
-research inputs. `redistribute_source = false` excludes both archives from
-Aurora's source mirror. Builders fetch and hash-check upstream directly;
-only the explicit userspace output file lists are distributed. Fedora uses
-NoSource: 0 and publishes `.nosrc.rpm` recipe packages (the GNUstep dependency
-sources remain included). To rebuild one, first fetch the upstream source pin
-with `scripts/fetch-sources.py PACKAGE --output SOURCES`. ALARM source exports
-must use `makepkg --source`, which omits remote archives, rather than
-`--allsource`. Nix publishes runtime outputs/closures, never these source
-fetcher outputs. Owner-fetched firmware remains outside all distributable builds.
-
-
-The private Fedora/ALARM GNUstep Base pin carries upstream fix
-[4a61eee44f53](https://github.com/gnustep/libs-base/commit/4a61eee44f537e5f83f68d447c29a6e5b6e40fdc),
-which removes an invalid `__block` instance-variable qualifier. NixOS uses the same Base pin/fix in a compiler-private derivation with
-nixpkgs' libobjc2/make. Base 1.29 lacks required compiler APIs; the system
-GNUstep package is not overridden.
+- **Packages and pins**: `omarchy-ane-tools` and `mil-hwx-compiler` are pinned
+  in [`sources.json`](../sources.json). The tools install the MIT userspace
+  runner (statically linked `libane`), smoke and fetch scripts, and the
+  `h13-anec`/`h14-anec` add smoke fixtures. The MIT compiler installs `mil-hwxc`
+  against nixpkgs' `libobjc2`/`gnustep-make` and a compiler-private GNUstep Base
+  derivation (also pinned in [`sources.json`](../sources.json) with upstream
+  fix [4a61eee44f53](https://github.com/gnustep/libs-base/commit/4a61eee44f537e5f83f68d447c29a6e5b6e40fdc));
+  the system GNUstep package is not overridden. No macOS frameworks or compiled
+  Apple model examples are installed, and the compiler's H13/H14 software test
+  suite runs during package builds without hardware.
+- **Source redistribution**: upstream archives include unrelated binary research
+  inputs, so `redistribute_source = false` excludes both archives from Aurora's
+  source mirror. Builders fetch and hash-check upstream directly, and only the
+  runtime outputs are distributed. Owner-fetched firmware remains outside all
+  distributable builds.
+- **Fixture provenance**: the H13 add fixture is open encoder output, and the
+  H14 add fixture SHA-256 (`b416b9d14059a0918f6b05bfcf4a8ba982dd92e7b25f2b042c1a15f1ab2a439a`)
+  is regenerated and verified from `tests/fixtures/h14/add.mil` by the
+  compiler's `tests/test_h14_fixture_programs.py` suite.
+- **Local checks**: build `nix build .#omarchy-ane-tools .#mil-hwx-compiler` and
+  run `nix flake check --no-build` plus
+  `nix build .#checks.aarch64-linux.ane-packaging` (which uses a synthetic
+  marker, never Apple firmware, to verify uncompressed firmware handling and the
+  `/dev/accel` udev rule).
