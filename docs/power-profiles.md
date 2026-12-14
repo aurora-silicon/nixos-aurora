@@ -81,7 +81,7 @@ ANE, display and fan legs of Low Power Mode are not covered yet. Measurements
 are in the aurora-platform README. Performance is still never mapped to the
 `performance` governor.
 
-## M5 Pro and Max: the kernel's platform profile
+## Kernel platform profiles
 
 On T6050 the kernel's CLPC driver registers a platform profile,
 `apple-clpc`, after macOS's power modes
@@ -95,12 +95,19 @@ a J714sAP under an 18-thread FMA loop, it held 14.3-14.9 W with the P cluster at
 A device tree boot has the profile only as a class device
 (`/sys/class/platform-profile`); stock PPD reads only ACPI's
 `/sys/firmware/acpi/platform_profile`. The overlay patches
-`power-profiles-daemon` (`patches/power-profiles-daemon-platform-profile-class.patch`)
-so that, without the ACPI file, it drives the first class device instead. With
-the kernel handler present, `aurora-power-budget` does not cap a second time: it
-hands the handler each profile by the names its `choices` file lists, finds the
-value PPD already wrote there and writes nothing, and caps the CPU itself only
-while the handler does not hold `low-power`
+`power-profiles-daemon` so that, without the ACPI file, it drives
+the first class device instead.
+
+On class devices offering only `low-power` and `balanced`, Power Saver writes
+`low-power` and Balanced restores `balanced`. Performance appears only if
+another driver supplies it. Selecting CPU-only Performance also returns
+the platform to `balanced`. On a boot where Performance is unavailable,
+PPD starts in Balanced if Performance was saved. It keeps that preference
+for a later boot unless the user selects another profile.
+
+When the kernel handler is present, `aurora-power-budget` checks the
+available choices and skips the write if PPD already selected the requested
+profile. It caps the CPU itself only while the handler is outside `low-power`
 ([aurora-platform#38](https://github.com/aurora-silicon/aurora-platform/pull/38)).
 `journalctl -u aurora-power-budget` logs each hand-over, and
 `/run/aurora-power-budget/status.json` shows `kernel_profiles`.

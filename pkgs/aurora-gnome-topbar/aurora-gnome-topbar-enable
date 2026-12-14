@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Enable aurora-topbar@aurorasilicon.org once for existing GNOME user accounts
+# whose dconf database already holds an explicit enabled-extensions list
+# (for example @as [] written before aurora-gnome-topbar was installed), which
+# shadows 60_aurora-topbar.gschema.override. Respects disabled-extensions and
+# writes a per-user stamp so subsequent user choices always win.
+
+import ast
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+UUID = 'aurora-topbar@aurorasilicon.org'
+SCHEMA = 'org.gnome.shell'
+
+
+def parse_gsettings_strv(raw: str) -> list[str]:
+    text = raw.strip()
+    if text.startswith('@as '):
+        text = text[4:].strip()
+    if not text:
+        return []
+    val = ast.literal_eval(text)
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        raise ValueError(f'unexpected gsettings strv: {raw!r}')
+    return val
+
+
+def format_gsettings_strv(items: list[str]) -> str:
+    return '[' + ', '.join(repr(x) for x in items) + ']'
+
+
+def gsettings_get(key: str) -> list[str] | None:
+    res = subprocess.run(
+        ['gsettings', 'get', SCHEMA, key],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode != 0:
+        return None
+    try:
+        return parse_gsettings_strv(res.stdout)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def main() -> int:
+    xdg_config = os.environ.get('XDG_CONFIG_HOME')
+    config_dir = Path(xdg_config) if xdg_config else Path.home() / '.config'
+    stamp = config_dir / 'aurora-topbar-enabled'
+    if stamp.exists():
+        return 0
+
+    enabled = gsettings_get('enabled-extensions')
+    disabled = gsettings_get('disabled-extensions')
+    if enabled is None or disabled is None:
+        return 0
+
+    if UUID not in disabled:
+        res_dis = subprocess.run(
+            ['gsettings', 'get', SCHEMA, 'disable-user-extensions'],
+            capture_output=True, text=True, check=False,
+        )
+        if res_dis.returncode == 0 and res_dis.stdout.strip() == 'true':
+            res_set = subprocess.run(
+                ['gsettings', 'set', SCHEMA, 'disable-user-extensions', 'false'],
+                capture_output=True, text=True, check=False,
+            )
+            if res_set.returncode != 0:
+                return 0
+
+    if UUID not in disabled and UUID not in enabled:
+        updated = [*enabled, UUID]
+        res = subprocess.run(
+            ['gsettings', 'set', SCHEMA, 'enabled-extensions', format_gsettings_strv(updated)],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            return 0
+
+    try:
+        config_dir.mkdir(parents=True, exist_ok=True)
+        stamp.write_text('1\n', encoding='utf-8')
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
