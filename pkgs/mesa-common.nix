@@ -15,7 +15,7 @@
   # aurora-silicon/mesa#1154.
   patches = [
     ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
-  ];
+  ] ++ lib.optional guest ../patches/mesa-asahi-test-cxx-designator-order.patch;
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
   # IDs the drivers need explicitly, while shipping stripped guest libraries.

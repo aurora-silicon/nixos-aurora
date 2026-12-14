@@ -1,0 +1,19 @@
+Order C++ initializers as declared in the generated NIR header.
+GCC rejects the test otherwise. Drop with aurora-silicon/mesa#2668.
+https://github.com/aurora-silicon/mesa/pull/2668
+
+diff --git a/src/asahi/lib/tests/test-g17p-msaa-epilog.cpp b/src/asahi/lib/tests/test-g17p-msaa-epilog.cpp
+index 7a8f09f25702e5..7ad8fdd293410d 100644
+--- a/src/asahi/lib/tests/test-g17p-msaa-epilog.cpp
++++ b/src/asahi/lib/tests/test-g17p-msaa-epilog.cpp
+@@ -71,7 +71,8 @@ TEST_F(G17PMSAAEpilog, SharedEdgeTriangleMerging)
+       case Primitive: {
+          nir_def *cf = nir_load_coefficients_agx(
+-            &b, nir_imm_int(&b, 0), .interp_mode = INTERP_MODE_FLAT,
++            &b, nir_imm_int(&b, 0),
+             .io_semantics = {.location = VARYING_SLOT_PRIMITIVE_ID,
+-                             .num_slots = 1});
++                             .num_slots = 1},
++            .interp_mode = INTERP_MODE_FLAT);
+          x = nir_u2f32(&b, nir_channel(&b, cf, 2));
+          break;
