@@ -715,12 +715,13 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
     def test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned(self):
         pins = json.loads((ROOT / 'sources.json').read_text())['aura']
         stage1 = pins['extra_sources']['aura-stage1']
-        self.assertNotEqual(pins['commit'], stage1['commit'])
-        self.assertEqual(stage1['commit'], 'faaeed17ca249a81b1a377b64afef770c19c7b6b')
+        self.assertEqual(stage1['commit'], '4dbe902be7f3acf7f17b06449001354798955908')
+        if pins.get('release_tag') == 'v1.0.0b21':
+            self.assertEqual(stage1, {key: pins[key] for key in stage1})
         recipe = (ROOT / 'pkgs/aura.nix').read_text()
         self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
-        self.assertIn('tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP"', recipe)
-        self.assertIn('stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"', recipe)
+        self.assertIn('tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP/stage1-src"', recipe)
+        self.assertIn('stage1="$NIX_BUILD_TOP/stage1-src/${stage1Pin.archive_root}"', recipe)
         for tool in ('fill_stage1_config.py', 'secboot_sign.py', 'macho_boot_object.py', 'recovery/enroll-stage1.sh'):
             self.assertIn(f'"$stage1/tools/{tool}"', recipe)
 

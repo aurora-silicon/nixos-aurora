@@ -27,15 +27,16 @@ in {
     llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm buildPackages.python3
   ];
   makeFlags = [ "RELEASE=1" "CHAINLOADING=1" "BUILTIN_LOGO=${if customLogo then "custom" else "aurora"}" "USE_CLANG=1" ];
-  # Build ESP Stage 2 from `src`; Stage 1 images and tools stay pinned to `stage1Src`.
+  # Keep the two build trees separate even when both pins name one release.
   buildFlags = [ "ESP_STAGE2=1" ];
   # Archive builds need the release label only while the source pin names it.
   env = (old.env or { }) // lib.optionalAttrs (pin ? release_tag) {
     AURA_VERSION_TAG = pin.release_tag;
   };
   postBuild = ''
-    stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"
-    tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP"
+    stage1="$NIX_BUILD_TOP/stage1-src/${stage1Pin.archive_root}"
+    mkdir -p "$NIX_BUILD_TOP/stage1-src"
+    tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP/stage1-src"
     ${lib.optionalString customLogo ''
       cp data/custom_48.bin data/custom_128.bin data/custom_256.bin "$stage1/data/"
     ''}
@@ -55,6 +56,7 @@ in {
       python3 -c 'import os, sys; sys.path.insert(0, "tools"); import secboot_sign; sys.stdout.buffer.write(secboot_sign.pubkey(os.urandom(32)))' > "$TMPDIR/nobody.pub"
       make -j"''${NIX_BUILD_CORES:-1}" $makeFlags SECBOOT=audit SECBOOT_FLAVOUR=secure SECBOOT_PUBKEY="$TMPDIR/nobody.pub"
       cp build/aura.bin "$OLDPWD/stage1/aura-secure-raw.bin"
+      cp build/aura-boot.macho "$OLDPWD/stage1/aura-secure-boot.macho"
     )
   '';
   installPhase = ''
@@ -63,7 +65,7 @@ in {
     cp stage1/* $out/share/aura/stage1/
     # aura's own Stage 1 and signing tools, for aurora-secboot stage1 build and
     # its stage2 hook (AURORA_SECBOOT_AURA_DIR=$out/share/aura).
-    stage1="$NIX_BUILD_TOP/${stage1Pin.archive_root}"
+    stage1="$NIX_BUILD_TOP/stage1-src/${stage1Pin.archive_root}"
     install -Dm644 -t $out/share/aura/tools \
       "$stage1/tools/fill_stage1_config.py" "$stage1/tools/secboot_sign.py" \
       "$stage1/tools/macho_boot_object.py" "$stage1/tools/recovery/enroll-stage1.sh"
