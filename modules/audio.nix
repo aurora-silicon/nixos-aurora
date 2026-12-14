@@ -58,6 +58,10 @@
       boot.initrd.availableKernelModules = [ "snd-seq" ];
     })
     (lib.mkIf (config.aurora.speakers.stack == "speakersafetyd") {
+      assertions = [{
+        assertion = config.services.pipewire.enable && config.services.pipewire.wireplumber.enable;
+        message = "aurora.speakers.stack = \"speakersafetyd\" requires PipeWire and WirePlumber (services.pipewire.enable and services.pipewire.wireplumber.enable).";
+      }];
       aurora.speakerguardd.v2.enable = false;
       aurora.speakerguardd.upgrade.enable = false;
       systemd.services.speakersafetyd = {
@@ -81,9 +85,9 @@
       environment.etc."aurora/wireplumber-data-dirs".text =
         let
           wpEnv = if config.services.pipewire.systemWide
-            then config.systemd.services.wireplumber.environment
-            else config.systemd.user.services.wireplumber.environment;
-        in "${wpEnv.XDG_DATA_DIRS}\n";
+            then config.systemd.services.wireplumber.environment or { }
+            else config.systemd.user.services.wireplumber.environment or { };
+        in "${wpEnv.XDG_DATA_DIRS or ""}\n";
       environment.etc."aurora/speaker-stack.conf".text = "stack=speakersafetyd\n";
     })
   ];

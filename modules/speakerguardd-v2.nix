@@ -1,11 +1,9 @@
 { config, lib, pkgs, ... }:
-# speakerguardd 1.0, the in-graph speaker protection: the only speaker stack
-# and the only program that takes the kernel's speaker interlock. The option
-# defaults to false; the Aurora platform turns it on (modules/platform.nix)
-# with aurora-speaker-upgrade. Its gate (speakerguardd-gate, upstream's)
-# starts it on a qualified board whose kernel has the v2 interface; any other
-# board runs no speaker daemon and the kernel holds its speakers at its floor.
-# Fedora's and ALARM's speakerguardd-v2 packages are its counterparts.
+# speakerguardd 1.0, the default in-graph speaker protection stack. Its gate
+# (speakerguardd-gate, upstream's) starts it on a qualified board whose kernel
+# has the v2 interface; any other board runs no speaker daemon and the kernel
+# holds its speakers at its floor. Set `aurora.speakers.stack = "speakersafetyd"`
+# to opt into the legacy speakersafetyd stack instead.
 let
   cfg = config.aurora.speakerguardd.v2;
   # What provisioning, the gate, the self-check and the session helper run:
@@ -16,14 +14,15 @@ in {
   options.aurora.speakerguardd.v2 = {
     enable = lib.mkOption {
       type = lib.types.bool;
-      default = false;
+      default = config.aurora.speakers.stack == "sgv2";
+      defaultText = lib.literalExpression ''config.aurora.speakers.stack == "sgv2"'';
       description = ''
-        Install speakerguardd 1.0, the only speaker protection. Its gate
-        starts it on a qualified board once aurora-speaker-upgrade
-        (aurora.speakerguardd.upgrade.enable) has verified this Mac's own
-        tuning and switched the dual-interface kernel to v2's lease; without
-        it the kernel holds the speakers at its floor. The Aurora platform
-        turns it on.
+        Install speakerguardd 1.0, Aurora's default speaker protection daemon.
+        Its gate starts it on a qualified board once `aurora-speaker-upgrade`
+        (`aurora.speakerguardd.upgrade.enable`) has verified this Mac's tuning
+        and switched the dual-interface kernel to v2's lease; without it the
+        kernel holds the speakers at its safe floor. To use the legacy
+        speakersafetyd stack instead, set `aurora.speakers.stack = "speakersafetyd"`.
       '';
     };
     package = lib.mkPackageOption pkgs "speakerguardd-v2" { };
@@ -31,7 +30,7 @@ in {
 
   imports = [
     (lib.mkRemovedOptionModule [ "aurora" "speakerguardd" "v2" "replaceLegacy" ]
-      "speakerguardd v2 is the only speaker stack: speakersafetyd and speakerguardd 0.1 are no longer shipped.")
+      "speakerguardd v2 is now the default speaker stack; set aurora.speakers.stack = \"speakersafetyd\" to opt into speakersafetyd instead.")
   ];
 
   config = lib.mkIf cfg.enable {

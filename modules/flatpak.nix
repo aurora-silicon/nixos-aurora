@@ -32,7 +32,7 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [ {
       assertion = config.services.flatpak.enable;
-      message = "aurora.flatpak.enable requires services.flatpak.enable.";
+      message = "aurora.flatpak.enable requires services.flatpak.enable; set aurora.flatpak.enable = false to disable Aurora's Flatpak integration too.";
     } {
       assertion = (cfg.package.commit or null) == (pkgs.mesa.auroraCommit or "missing-host-commit");
       message = "Aurora Flatpak GL must use the same Mesa commit as the host driver.";
