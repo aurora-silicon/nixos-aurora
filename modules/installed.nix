@@ -42,15 +42,27 @@ let
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
   # The combined Stage 2, built as the Apple Silicon module builds
   # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
-  # the ones update-m1n1 takes on Fedora and ALARM. The module's own copy also
-  # carries every iPhone, iPad and T2 tree the kernel builds, which no Mac
-  # boots; with the -@ symbols Nixpkgs adds to every tree, that no longer fits
-  # the 16 MiB slot aura has on a Mac that boots a Mach-O Stage 1.
+  # the ones update-m1n1 takes on Fedora and ALARM. Nixpkgs also compiles every
+  # tree with DTC_FLAGS=-@, adding a /__symbols__ node that neither aura nor
+  # U-Boot uses; stripping /__symbols__ here restores Fedora/ALARM-level
+  # headroom under the 16 MiB CTXR slot without changing the kernel build.
   uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
   dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
-  combined = pkgs.runCommand "boot.bin" { } ''
-    cat ${aura}/lib/m1n1/m1n1.bin ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb \
-      ${uboot}/u-boot-nodtb.bin.gz > $out
+  combined = pkgs.runCommand "boot.bin" { nativeBuildInputs = [ pkgs.dtc ]; } ''
+    cat ${aura}/lib/m1n1/m1n1.bin > $out
+    tmp=$(mktemp)
+    for dtb in ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb; do
+      subnodes=$(fdtget -l "$dtb" /)
+      if printf '%s\n' "$subnodes" | grep -qx '__symbols__'; then
+        cat "$dtb" > "$tmp"
+        fdtput -r "$tmp" /__symbols__
+        dtc -q -a 8 -I dtb -O dtb "$tmp" >> $out
+      else
+        cat "$dtb" >> $out
+      fi
+    done
+    rm -f -- "''${tmp:?}"
+    cat ${uboot}/u-boot-nodtb.bin.gz >> $out
     ${lib.optionalString (config.boot.m1n1ExtraOptions != "")
       "echo ${lib.escapeShellArg config.boot.m1n1ExtraOptions} >> $out"}
   '';
