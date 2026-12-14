@@ -57,6 +57,7 @@ NEEDS = {
     'ucm': ['alsa-ucm-conf-aurora'],
     'firstboot': ['aurora-firstboot'],
     'power-budget': ['aurora-firstboot'],  # same aurora-platform archive
+    'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
     'cec': ['aurora-cec'],
     'libfprint': ['libfprint'],
@@ -74,6 +75,7 @@ NEEDS = {
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch
+    'fwupd': [],  # nixpkgs' pinned release, with the local patch
     'kwin': [],  # nixpkgs' pinned release, with the local patch
     'docker': [],  # nixpkgs' pinned release, with the local engine patch
     'bankstown': ['bankstown'],

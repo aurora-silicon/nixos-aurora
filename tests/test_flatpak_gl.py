@@ -42,8 +42,22 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual([args[-1] for args in calls if args[0] == 'pin'],
                          [f'runtime/{repository.ID}/aarch64/{branch}' for branch in repository.supported_branches()])
         self.assertEqual(calls[-1][0], 'override')
+        self.assertIn(f'--env=LD_LIBRARY_PATH={manager.GL}/aurora/lib/mesa:/app/lib', calls[-1])
+        self.assertIn(f'--env=LIBGL_DRIVERS_PATH={manager.GL}/aurora/lib/dri:{manager.GL}/lib/dri', calls[-1])
         self.assertTrue(all('--no-deps' in args and '--no-related' in args
                             for args in calls if args[0] == 'install'))
+
+    def test_preserves_admin_loader_paths(self):
+        target = self.root / 'global'
+        target.write_text('[Environment]\nLD_LIBRARY_PATH=/custom\nLIBGL_DRIVERS_PATH=/custom/dri\n')
+        with patch.object(manager, 'OVERRIDES', target), \
+                patch.object(manager.repository, 'validate', return_value=NEW_ICD), \
+                patch.object(manager, 'flatpak', return_value='') as flatpak:
+            manager.enable(self.root, COMMIT)
+        command = flatpak.call_args.args
+        self.assertEqual(command[0], 'override')
+        self.assertFalse(any(arg.startswith(('--env=LD_LIBRARY_PATH=', '--env=LIBGL_DRIVERS_PATH='))
+                             for arg in command))
 
     def test_override_selects_the_icd_the_payload_ships(self):
         for icd, expected in (

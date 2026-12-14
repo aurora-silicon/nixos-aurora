@@ -1,6 +1,8 @@
 { lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen
 , src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ], configDir ? ../kernel }:
 let
+  releaseSuffix = "-${builtins.substring 0 12 pin.commit}";
+  kernelRelease = pin.version + releaseSuffix;
   stableFile = path: writeText (builtins.baseNameOf path) (builtins.readFile path);
   kernelProvenance = builtins.fromJSON (builtins.readFile (configDir + "/provenance.json"));
   resolvedConfig = configDir + "/config";
@@ -78,7 +80,7 @@ let
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
         make "''${makeFlags[@]}" prepare
-        test "$(cat "$buildRoot/include/config/kernel.release")" = ${pin.version}
+        test "$(cat "$buildRoot/include/config/kernel.release")" = ${kernelRelease}
         buildFlags+=("KBUILD_BUILD_TIMESTAMP=$(date -u -d @$SOURCE_DATE_EPOCH)")
       '';
       postConfigure = lib.optionalString (optionalRequests != [ ]) ''
@@ -163,14 +165,14 @@ let
 in lib.makeOverridable buildKernel {
   pname = "linux-aurora";
   inherit (pin) version;
-  modDirVersion = pin.version;
+  modDirVersion = kernelRelease;
   inherit src;
   configfile = kernelBaseFile;
   config = baseConfig;
   inherit (llvmPackages) stdenv;
   # Keep the native wrapped host compiler for host tools/RPATHs;
   # compile the Apple kernel and Rust bindings with pinned LLVM.
-  extraMakeFlags = [ "LLVM=1" "LOCALVERSION=" "HOSTLDFLAGS=-fuse-ld=bfd -Wl,-rpath,${lib.getLib openssl}/lib"
+  extraMakeFlags = [ "LLVM=1" "LOCALVERSION=${releaseSuffix}" "HOSTLDFLAGS=-fuse-ld=bfd -Wl,-rpath,${lib.getLib openssl}/lib"
     "CC=${llvmPackages.clang-unwrapped}/bin/clang"
     "LD=${llvmPackages.lld}/bin/ld.lld"
     "AR=${llvmPackages.llvm}/bin/llvm-ar"

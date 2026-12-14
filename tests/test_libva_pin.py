@@ -18,6 +18,12 @@ class LibvaPinTests(unittest.TestCase):
         self.assertIn(FORK, nix)
         self.assertNotIn('github.com/omacom/', nix)
 
+    def test_avd_vaapi_driver_enables_gstreamer_va_plugin(self):
+        aurora = (ROOT / 'modules/aurora.nix').read_text()
+        self.assertIn('export GST_VA_ALL_DRIVERS="\'\'${GST_VA_ALL_DRIVERS:-1}"', aurora)
+        self.assertIn('environment.etc."environment.d/60-aurora-vaapi.conf".text', aurora)
+        self.assertIn("GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}", aurora)
+
 
 if __name__ == '__main__':
     unittest.main()

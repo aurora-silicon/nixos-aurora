@@ -98,10 +98,19 @@
       pkgs.aurora-lavapipe
       pkgs.libvaV4l2RequestAvd
     ];
+    # Enable non-Intel/AMD/NVIDIA VA-API drivers (v4l2_request / Apple AVD) in
+    # GStreamer's gst-plugin-va without replacing an explicit user choice.
+    environment.extraInit = ''
+      export GST_VA_ALL_DRIVERS="''${GST_VA_ALL_DRIVERS:-1}"
+    '';
+    environment.etc."environment.d/60-aurora-vaapi.conf".text = ''
+      GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}
+    '';
     services.desktopManager.plasma6.enable = config.aurora.desktop == "kde";
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = config.aurora.desktop == "kde";
+    services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = config.aurora.desktop == "gnome";
     services.displayManager.gdm.enable = config.aurora.desktop == "gnome";
     # USB4 and Thunderbolt devices get their PCIe tunnel only once userspace
@@ -117,9 +126,44 @@
     # Fedora and ALARM do. Super still opens the overview, and a user's own
     # value for the binding wins.
     services.desktopManager.gnome.extraGSettingsOverrides = ''
+      [org.gnome.shell]
+      enabled-extensions=['aurora-topbar@aurorasilicon.org']
+
       [org.gnome.shell.keybindings]
       toggle-overview=['XF86LaunchA']
     '';
+    programs.dconf.profiles.gdm.databases = lib.mkIf config.services.desktopManager.gnome.enable [
+      {
+        lockAll = true;
+        settings."org/gnome/shell" = {
+          disable-user-extensions = false;
+          enabled-extensions = [ "aurora-topbar@aurorasilicon.org" ];
+        };
+      }
+    ];
+    systemd.services.display-manager = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig.ExecStartPre = [
+        "-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync"
+      ];
+    };
+    systemd.services."user@" = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig = {
+        ExecStartPre = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --uid %i" ];
+        ExecStopPost = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i" ];
+      };
+    };
+    systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {
+      description = "Enable Aurora Top Bar GNOME Shell extension once for existing users";
+      wantedBy = [ "graphical-session-pre.target" ];
+      partOf = [ "graphical-session-pre.target" ];
+      before = [ "org.gnome.Shell@user.service" "org.gnome.Shell@gdm.service" "org.gnome.Shell@wayland.service" ];
+      unitConfig.ConditionPathExists = "!%E/aurora-topbar-enabled";
+      path = [ pkgs.glib ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-gnome-topbar}/libexec/aurora-gnome-topbar-enable";
+      };
+    };
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = config.aurora.desktop != "minimal";
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
@@ -136,6 +180,11 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ];
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+      ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
+      # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
+      # splits it into a standalone package. Pull it in automatically once
+      # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
+      ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
   };
 }

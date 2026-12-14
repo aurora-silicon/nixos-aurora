@@ -26,6 +26,11 @@ class PayloadFixture:
         for name in ('libvulkan_asahi.so', 'libvulkan_lvp.so', 'libEGL_mesa.so.0',
                      'libGLX_mesa.so.0', 'libLLVM.so.22.1'):
             self.write('lib/' + name, elf + f' Mesa (git-{COMMIT[:10]}), Borealis'.encode())
+        (self.root / 'lib/mesa').mkdir()
+        for name in ('libgbm.so.1', 'libgallium-27.so'):
+            self.write('lib/' + name, elf)
+        for name in ('libEGL_mesa.so.0', 'libGLX_mesa.so.0', 'libgbm.so.1', 'libgallium-27.so'):
+            (self.root / 'lib/mesa' / name).symlink_to('../' + name)
         for name in ('aurora', 'asahi', 'zink', 'swrast'):
             self.write('lib/dri/' + name + '_dri.so', elf)
         for path, lib in (('vulkan/icd.d/asahi_icd.aarch64.json', 'libvulkan_asahi.so'),
@@ -50,6 +55,16 @@ class PayloadFixture:
 
 
 class PayloadValidationTests(PayloadFixture, unittest.TestCase):
+    def test_priority_cannot_override_unrelated_libraries(self):
+        (self.root / 'lib/mesa/libLLVM.so.22.1').symlink_to('../libLLVM.so.22.1')
+        with self.assertRaisesRegex(ValueError, 'priority'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_priority_link_rejects_stale_repository(self):
+        (self.root / 'lib/mesa/libGLX_mesa.so.0').unlink()
+        with self.assertRaisesRegex(ValueError, 'priority'):
+            validator.validate_payload(self.root, COMMIT)
+
     def test_complete_payload(self):
         validator.validate_payload(self.root, COMMIT)
 
@@ -135,7 +150,7 @@ class RepositoryValidationTests(PayloadFixture, unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo)
         for branch in validator.supported_branches():
             tree = self.repo / branch
-            shutil.copytree(self.root, tree / 'files')
+            shutil.copytree(self.root, tree / 'files', symlinks=True)
             (tree / 'metadata').write_text(
                 f'[Runtime]\nname={validator.ID}\n'
                 f'[ExtensionOf]\nref=runtime/org.freedesktop.Platform/aarch64/{branch}\npriority=10\n')
@@ -143,7 +158,7 @@ class RepositoryValidationTests(PayloadFixture, unittest.TestCase):
 
     def validate_repo(self):
         def checkout(ref, tree):
-            shutil.copytree(self.repo / ref.rsplit('/', 1)[1], tree)
+            shutil.copytree(self.repo / ref.rsplit('/', 1)[1], tree, symlinks=True)
         return validator.validate(self.repo, COMMIT, checkout)
 
     def test_both_complete_branches(self):
@@ -169,7 +184,7 @@ class RepositoryValidationTests(PayloadFixture, unittest.TestCase):
         ostree.write_text(f'#!{sys.executable}\n'
                           'import pathlib, shutil, sys\n'
                           'repo = pathlib.Path(sys.argv[1].split("=", 1)[1])\n'
-                          'shutil.copytree(repo / sys.argv[-2].rsplit("/", 1)[1], sys.argv[-1])\n')
+                          'shutil.copytree(repo / sys.argv[-2].rsplit("/", 1)[1], sys.argv[-1], symlinks=True)\n')
         ostree.chmod(0o755)
         result = subprocess.run([sys.executable, str(script), '--repo', str(self.repo),
                                  '--commit', COMMIT, '--sdk-lock', str(lock)],

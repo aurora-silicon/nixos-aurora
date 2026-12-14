@@ -13,7 +13,7 @@ import tempfile
 import urllib.parse
 
 OWNER, REPO = "aurora-silicon", "nixos-aurora"
-CHANNELS = ("channel-testing", "channel-stable")
+CHANNELS = ("channel-testing", "channel-stable", "channel-edge")
 HISTORY_URL = f"https://github.com/{OWNER}/{REPO}.git"
 HISTORY_BRANCH = "main"
 COMMIT = re.compile(r"[0-9a-f]{40}")

@@ -48,9 +48,9 @@
       packages.${system} = {
         inherit (pkgs)
           plymouth docker libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
-          fex steam mesa mutter aurora-bless
+          fex steam mesa mutter aurora-bless power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl speakerguardd-v2 iio-sensor-proxy
-          gnome-settings-daemon gnome-control-center;
+          gnome-settings-daemon gnome-control-center fwupd;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
