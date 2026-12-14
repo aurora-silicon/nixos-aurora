@@ -98,6 +98,7 @@ class CacheDeploymentTests(unittest.TestCase):
         self.state = module.lib.empty_channels('aurora-silicon/nixos-aurora')
         self.state['cache'] = {'commit': self.new, 'tag': 'cache-new'}
         self.state['channels']['testing'] = {'commit': self.new, 'tag': 'cache-new'}
+        self.live_hash = 'sha256:original'
         self.path = '/nix/store/' + 'a' * 32 + '-old-output'
         self.missing = '/nix/store/' + 'b' * 32 + '-new-output'
         self.args = SimpleNamespace(repository='aurora-silicon/nixos-aurora', tag='cache-old',
@@ -116,18 +117,48 @@ class CacheDeploymentTests(unittest.TestCase):
         self.git('commit', '-qm', message)
         return self.git('rev-parse', 'HEAD')
 
-    def authenticate(self, repository, tag, site, work):
+    def live_metadata(self, repository, tag, site, work):
+        self.assertEqual(tag, self.state['cache']['tag'])
+        self.authenticate(repository, tag, site, work, digest=self.live_hash)
+        return {'target_commitish': self.state['cache']['commit']}, 'verified'
+
+    def authenticate(self, repository, tag, site, work, digest='sha256:original'):
         cache = Path(site) / 'cache'
         cache.mkdir(parents=True)
-        (cache / ('a' * 32 + '.narinfo')).write_text('StorePath: ' + self.path + '\n')
+        (cache / ('a' * 32 + '.narinfo')).write_text(
+            f'StorePath: {self.path}\nNarHash: {digest}\nNarSize: 10\nReferences: \n'
+            f'Compression: zstd\nFileSize: 8\nFileHash: sha256:file\nURL: https://example.org/{tag}/file\n')
         (cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
         return {'target_commitish': self.target, 'created_at': '2026-01-01T00:00:00Z'}, 'verified'
 
     def deploy(self, expected):
         with patch.object(module.lib, 'load_channels', return_value=self.state), \
+             patch.object(module, 'release_metadata', side_effect=self.live_metadata), \
              patch.object(module, 'authenticate_release', side_effect=self.authenticate), \
              patch.object(module, 'expected_outputs', return_value=expected):
             module.assemble(self.args)
+
+    def test_forward_deploy_refuses_new_bytes_at_a_live_store_path(self):
+        self.target = self.new
+        self.live_hash = 'sha256:other'
+        with self.assertRaisesRegex(ValueError, 'Cache would replace.*cache-new'):
+            self.deploy({'fixture': {'outputs': [self.path]}})
+        self.assertFalse(self.args.state_out.exists())
+
+    def test_approved_rollback_cannot_replace_a_live_store_path(self):
+        self.live_hash = 'sha256:other'
+        self.args.allow_downgrade = True
+        with self.assertRaisesRegex(ValueError, 'Use a new store path'):
+            self.deploy({'fixture': {'outputs': [self.path]}})
+        self.assertFalse(self.args.state_out.exists())
+
+    def test_live_metadata_must_match_the_deployed_commit_and_provenance(self):
+        live = self.state['cache']
+        for target, proof in [(self.old, 'verified'), (self.new, 'none')]:
+            with self.subTest(target=target), patch.object(
+                    module, 'release_metadata', return_value=({'target_commitish': target}, proof)):
+                with self.assertRaisesRegex(ValueError, 'Cannot verify the deployed'):
+                    module.check_live_cache('test', live, self.root, self.root / 'work')
 
     def test_old_same_pin_release_requires_explicit_rollback_at_deployment(self):
         for cached, served in [(self.new, self.old), (self.old, self.new)]:
