@@ -448,6 +448,12 @@ class NixosTrialTests(unittest.TestCase):
                 getattr(self.update(), mode)()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
+        # Pre-switch check must still refuse even if the new build omits this board's CTXR image.
+        (self.root / 'stage2/ctxr/boot-ctxr-j614s.bin').unlink()
+        with self.subTest(state='armed-missing-source'), self.assertRaisesRegex(Refused, r'm1n1/boot\.bin\.next is armed'):
+            self.update().check()
+        self.put('/stage2/ctxr/boot-ctxr-j614s.bin', payload)
+
         # An uncommitted running trial for the other destination is also refused.
         self.trial_boot('m1n1/boot.bin.next')
         for mode in ('check', 'install'):

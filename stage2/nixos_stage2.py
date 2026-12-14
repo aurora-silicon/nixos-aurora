@@ -396,11 +396,11 @@ class NixosUpdate(bootchain.Update):
     def check(self):
         """Before a switch: refuse a Stage 2 change the listed generations cannot boot."""
         source, name = self.selected_source()
+        target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
+        self.check_other_trial(target)
         if not source.is_file():
             return  # The installer only warns; nothing is written.
-        target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
         self.check_boot_file(target)
-        self.check_other_trial(target)
         payload = source.read_bytes()
         try:
             # The bytes install would write; a signing failure is install's to report.
