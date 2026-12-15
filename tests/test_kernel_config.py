@@ -86,14 +86,26 @@ class ImageRequirements(unittest.TestCase):
 
 class SharedDistributionConfig(unittest.TestCase):
     def test_vendored_files_match_their_recorded_source(self):
-        provenance = json.loads((ROOT / "kernel/provenance.json").read_text())
-        upstream = provenance["config_upstream"]
-        pin = json.loads((ROOT / "sources.json").read_text())["kernel-aurora"]["commit"]
-        self.assertEqual(upstream["kernel_commit"], pin)
-        self.assertEqual(provenance["kernel_commit"], pin)
-        for name, key in (("config", "config_sha256"),):
-            digest = hashlib.sha256((ROOT / "kernel" / name).read_bytes()).hexdigest()
-            self.assertEqual(digest, upstream[key], name)
+        sources = json.loads((ROOT / "sources.json").read_text())
+        for directory, name in (("kernel", "kernel-aurora"), ("kernel/edge", "kernel-aurora-edge")):
+            with self.subTest(name=name):
+                base = ROOT / directory
+                provenance = json.loads((base / "provenance.json").read_text())
+                upstream = provenance["config_upstream"]
+                pin = sources[name]["commit"]
+                self.assertEqual(upstream["kernel_commit"], pin)
+                self.assertEqual(provenance["kernel_commit"], pin)
+                digest = hashlib.sha256((base / "config").read_bytes()).hexdigest()
+                self.assertEqual(digest, upstream["config_sha256"])
+
+    def test_early_measurements_are_built_in(self):
+        config = config_values(ROOT / "kernel/nixos.config")
+        for key in ("TCG_TPM", "TCG_TIS", "TCG_TPM2_HMAC", "IMA", "IMA_ARCH_POLICY",
+                    "IMA_NG_TEMPLATE", "IMA_DEFAULT_HASH_SHA256", "IMA_SECURE_AND_OR_TRUSTED_BOOT"):
+            self.assertEqual(config["CONFIG_" + key], "y", key)
+        self.assertEqual(config["CONFIG_IMA_MEASURE_PCR_IDX"], "10")
+        for key in ("HW_RANDOM_TPM", "TRUSTED_KEYS_TPM"):
+            self.assertEqual(config["CONFIG_" + key], "n", key)
 
     def test_shared_config_meets_the_image_requirements(self):
         result = subprocess.run([sys.executable, str(REQUIRED), str(ROOT / "kernel/config")],
