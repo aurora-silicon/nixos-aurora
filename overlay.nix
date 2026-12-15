@@ -962,11 +962,15 @@ in {
   # The camera denoise filter, a PipeWire user daemon. Backends load from the
   # package's own lib/aurora-camera-denoise: cdn-backend-ave.so (the video
   # encoder's temporal filter, the default where the kernel has it) and
-  # cdn-backend-ane.so (the Neural Engine low-light stage) are built here. Settings come from /etc, which
-  # modules/camera-denoise.nix writes.
+  # cdn-backend-ane.so (the Neural Engine low-light stage) are built here.
+  # aurora-camera-denoise-framing adds the OpenCV YuNet Center Stage framing
+  # plugin and model. Settings come from /etc, which modules/camera-denoise.nix writes.
   aurora-camera-denoise = final.callPackage ./pkgs/camera-denoise.nix {
     src = source "camera-denoise";
     pin = pins.camera-denoise;
+  };
+  aurora-camera-denoise-framing = final.aurora-camera-denoise.override {
+    enableFraming = true;
   };
   # The keyboard backlight that follows the ambient light sensor, a system
   # service. modules/kbd-light.nix enables it and writes its settings.
