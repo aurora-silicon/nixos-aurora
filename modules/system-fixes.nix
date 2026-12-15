@@ -105,6 +105,7 @@ in {
         SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="net", ACTION=="add", ENV{DEVTYPE}!="wlan", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="ieee80211", ACTION=="add", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
+        SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", RUN+="/bin/sh -c 'test -w \"$$1\" && echo enabled > \"$$1\" || true' -- /sys%p/../power/wakeup"
       '';
     }
     {
