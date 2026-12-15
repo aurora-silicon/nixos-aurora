@@ -26,13 +26,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'scripts'))
 import updatelib as lib  # noqa: E402
-from cache_inputs import expected_outputs, require_coverage, store_paths  # noqa: E402
+from cache_inputs import (cache_fields, expected_outputs, require_coverage,  # noqa: E402
+                          signed_identity, store_paths)
 import edgelib  # noqa: E402
 
 TAG = re.compile(r'cache-[A-Za-z0-9._-]+')
 # channel-edge moves only with the adopted aurora-distributions Edge train (edgelib.edge_gate).
 REFS = {'testing': 'channel-testing', 'stable': 'channel-stable', 'edge': 'channel-edge'}
-CACHE_URL = 'https://aurorasilicon.org/nixos-aurora/cache'
+CACHE_URL = 'https://pkgs.aurorasilicon.org/nixos-aurora/cache'
 
 
 def now():
@@ -102,8 +103,8 @@ def pin_history(old_commit, new_commit, allow_downgrade):
     return lines
 
 
-def authenticate_release(repository, tag, site, work):
-    """Authenticate an immutable release without changing channel state."""
+def release_metadata(repository, tag, site, work):
+    """Extract the release metadata without downloading NARs."""
     if not TAG.fullmatch(tag):
         raise ValueError('expected a cache-* release tag')
     download = Path(work) / 'release'
@@ -120,6 +121,13 @@ def authenticate_release(repository, tag, site, work):
         raise ValueError('Cache manifest does not name the release target commit')
     subprocess.run([sys.executable, str(ROOT / 'scripts/extract-cache-metadata.py'),
                     str(download / 'cache-metadata.tar.gz'), str(site)], check=True)
+    return release, provenance
+
+
+def authenticate_release(repository, tag, site, work):
+    """Authenticate an immutable release without changing channel state."""
+    release, provenance = release_metadata(repository, tag, site, work)
+    commit = release['target_commitish']
     require_coverage(expected_outputs(commit), store_paths(Path(site) / 'cache'))
     subprocess.run([sys.executable, str(ROOT / 'scripts/verify-published-cache.py'), '--cache-dir',
                     str(Path(site) / 'cache'), '--public-key', str(ROOT / 'keys/cache.pub')], check=True)
@@ -129,6 +137,27 @@ def authenticate_release(repository, tag, site, work):
 def authenticate(args):
     release, provenance = authenticate_release(args.repository, args.tag, Path(args.site), Path(args.work))
     print(f'Authenticated {args.tag} ({release["target_commitish"]}): {provenance}')
+
+
+def check_live_cache(repository, live, candidate, work):
+    """A selected publication base may differ from the cache users have."""
+    if not live:
+        return
+    site = work / 'site'
+    release, provenance = release_metadata(repository, live['tag'], site, work)
+    if release['target_commitish'] != live['commit'] or provenance != 'verified':
+        raise ValueError('Cannot verify the deployed cache metadata for ' + live['tag'])
+    previous = site / 'cache'
+    store_paths(previous)  # Validate filenames against the store paths as for the candidate.
+    for before in previous.glob('*.narinfo'):
+        after = candidate / before.name
+        if not after.exists():
+            continue
+        old = cache_fields(before.read_text())
+        new = cache_fields(after.read_text())
+        if signed_identity(old) != signed_identity(new):
+            raise ValueError(f'Cache would replace {old["StorePath"]} from {live["tag"]} '
+                             f'({old["NarHash"]} -> {new["NarHash"]}). Use a new store path.')
 
 
 def assemble(args):
@@ -151,6 +180,7 @@ def assemble(args):
         edgelib.edge_gate(json.loads(Path(args.edge_train).read_text()), commit,
                           lib.json_at(ROOT, commit, 'sources.json'))
     covered = store_paths(site / 'cache')
+    check_live_cache(repository, state.get('cache'), site / 'cache', Path(args.work) / 'live')
     for channel, entry in state['channels'].items():
         if ((channel == 'testing' and args.advance_testing) or (channel == 'edge' and advance_edge)
                 or entry['commit'] == commit):

@@ -63,6 +63,8 @@ jobs:
     permissions:
       contents: read
       attestations: read
+    outputs:
+      r2-manifest-sha256: ${{ steps.r2-plan.outputs.manifest-sha256 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -86,13 +88,29 @@ jobs:
           [[ $advance_testing != true ]] || flags+=(--advance-testing)
           if [[ $ADVANCE_EDGE == true ]]; then
             # Every distribution's Edge moves with the adopted aurora-distributions train.
-            gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
-              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/edge-train.json"
+            if ! gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
+              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/edge-train.json"; then
+              echo '::error::Adopted Edge train record aurora-silicon/aurora-distributions:site/installer/edge-train.json is not published on main yet; adopt the Edge train before advancing channel-edge.' >&2
+              exit 1
+            fi
             flags+=(--advance-edge --edge-train "$RUNNER_TEMP/edge-train.json")
           fi
           [[ $ALLOW_DOWNGRADE != true ]] || flags+=(--allow-downgrade)
           python3 scripts/cache-channels.py assemble --tag "$RELEASE_TAG" "${flags[@]}" --site site \
             --work "$RUNNER_TEMP/assemble" --state-out channel-state.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: r2-plan
+        name: Plan R2 mirror layout (relative nar/ URLs, verified signatures)
+        run: |
+          set -euo pipefail
+          python3 scripts/r2-cache-mirror.py plan --cache site/cache --output r2-mirror \
+            --manifest-sha256-out "$RUNNER_TEMP/r2-manifest.sha256" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "manifest-sha256=$(cat "$RUNNER_TEMP/r2-manifest.sha256")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r2-cache-mirror
+          path: r2-mirror/
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: channel-state
@@ -173,9 +191,63 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
+  mirror-r2:
+    needs: assemble
+    if: >-
+      always() && needs.assemble.result == 'success' && !inputs.dry-run &&
+      vars.R2_BUCKET != '' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: r2-cache-mirror
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - name: Check the branch before uploading to R2
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: r2-cache-mirror
+          path: r2-mirror
+      - name: Copy missing NARs, then narinfo, then nix-cache-info
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PREFIX: nixos-aurora/cache
+          MANIFEST_SHA256: ${{ needs.assemble.outputs.r2-manifest-sha256 }}
+        run: |
+          set -euo pipefail
+          aws --version
+          python3 scripts/r2-cache-mirror.py upload --plan r2-mirror/plan.json --cache r2-mirror/cache \
+            --work "$RUNNER_TEMP/nars" --jobs 12 --manifest-sha256 "$MANIFEST_SHA256" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Read the mirror back through the public URL
+        if: vars.PKGS_BASE_URL != ''
+        env:
+          BASE: ${{ vars.PKGS_BASE_URL }}
+        run: |
+          set -euo pipefail
+          url="${BASE%/}/nixos-aurora/cache"
+          cmp <(curl -fsS "$url/nix-cache-info") r2-mirror/cache/nix-cache-info
+          for info in $(find r2-mirror/cache -maxdepth 1 -name '*.narinfo' | shuf -n 20); do
+            cmp <(curl -fsS "$url/$(basename "$info")") "$info"
+          done
+          sample_nar=$(jq -r '.nars | min_by(.size) | "\(.key)\t\(.sha256)"' r2-mirror/plan.json)
+          nar_key=${sample_nar%%$'\t'*}
+          nar_sha=${sample_nar#*$'\t'}
+          actual_sha=$(curl -fsS "$url/$nar_key" | sha256sum | awk '{print $1}')
+          test "$actual_sha" = "$nar_sha"
+          echo "Verified nix-cache-info, 20 narinfo files and NAR $nar_key from $url." >> "$GITHUB_STEP_SUMMARY"
+
   record:
-    needs: deploy
-    if: always() && needs.deploy.result == 'success'
+    needs: [deploy, mirror-r2]
+    if: always() && needs.deploy.result == 'success' && (needs.mirror-r2.result == 'success' || needs.mirror-r2.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write

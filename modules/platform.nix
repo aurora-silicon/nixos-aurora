@@ -12,9 +12,19 @@ let
     destination = "/lib/udev/rules.d/70-aurora-accel.rules";
     text = builtins.readFile ./70-aurora-accel.rules;
   };
+  # Apple Silicon 16 KiB page kernels: demote 32 MiB PMD THP to madvise,
+  # enable 2 MiB contpte mTHP unconditionally, and cap khugepaged empty-PTE
+  # collapse at 256 (leaving global THP and 64 KiB mTHP untouched for user4k).
+  # Same drop-in as Fedora's aurora-platform-core, ALARM's aurora-system-fixes,
+  # and Debian's aurora-system-fixes.
+  mthp2mTmpfiles = pkgs.writeTextFile {
+    name = "aurora-mthp-2m";
+    destination = "/lib/tmpfiles.d/99-aurora-mthp-2m.conf";
+    text = builtins.readFile ./99-aurora-mthp-2m.conf;
+  };
   udevadm = "${config.systemd.package}/bin/udevadm";
 in {
-  hardware.bluetooth.enable = true;
+  hardware.bluetooth.enable = lib.mkDefault true;
   # BlueZ 5.87 includes the empty default-parameter transaction fix.
   assertions = [ {
     assertion = lib.versionAtLeast pkgs.bluez.version "5.87";
@@ -30,22 +40,14 @@ in {
   # tiny-dfr's udev rule starts it only when a Touch Bar display appears, so
   # it stays inert on every other Mac.
   hardware.apple.touchBar.enable = lib.mkDefault true;
-  hardware.enableRedistributableFirmware = true;
+  hardware.enableRedistributableFirmware = lib.mkDefault true;
   hardware.firmware = [ avdFirmware ];
-  services.upower.enable = true;
-  hardware.wirelessRegulatoryDatabase = true;
-  # speakerguardd v2 is the speaker stack of every Aurora install and the
-  # program that takes the kernel's speaker interlock. aurora-speaker-upgrade
-  # moves a Mac to it at boot when its own tuning passes the silent
-  # self-check; a refused Mac keeps its speakers at the kernel's floor. Both
-  # are on with the platform, as the Fedora and ALARM packages require them.
-  # They are defaults, like the speakersafetyd mask below, so that a user's
-  # own explicit choice of speaker stack can still be expressed in options.
-  aurora.speakerguardd.v2.enable = lib.mkDefault true;
-  aurora.speakerguardd.upgrade.enable = lib.mkDefault true;
+  services.upower.enable = lib.mkDefault true;
+  hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
   # speakersafetyd does not run by default: nixos-apple-silicon's sound module
   # adds its unit (overlay.nix ships that attribute empty and keeps nixpkgs'
   # build as speakersafetyd-nixpkgs), and this masks speakersafetyd.service.
+  # Setting aurora.speakers.stack = "speakersafetyd" unmasks and wires it.
   systemd.services.speakersafetyd.enable = lib.mkDefault false;
   services.udev.packages = [
     # Keep the firmware's product name unchanged in ID_MODEL (hostnamed's
@@ -85,6 +87,7 @@ in {
     })
     accelRules
   ];
+  systemd.tmpfiles.packages = [ mthp2mTmpfiles ];
   users.groups.accel = { };
   # A switch gives an existing /dev/accel node the rule's group and mode, not
   # only the next boot: NixOS restarts udevd when the rules change but replays
@@ -143,9 +146,4 @@ in {
   };
   environment.etc."NetworkManager/conf.d/80-aurora-neo-mt7932.conf".source =
     "${pkgs.aurora-neo-platform-config}/lib/NetworkManager/conf.d/80-aurora-neo-mt7932.conf";
-  # The MacBook Neo trackpad quirk (it matches only the J700 device tree).
-  # libinput reads quirks from its own store path and from this file only,
-  # so it goes here; a system that sets its own local overrides wins.
-  environment.etc."libinput/local-overrides.quirks".source = lib.mkDefault
-    "${pkgs.aurora-neo-platform-config}/share/libinput/60-aurora-neo-j700.quirks";
 }

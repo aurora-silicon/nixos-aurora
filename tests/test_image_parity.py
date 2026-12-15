@@ -40,6 +40,8 @@ class ImageParityTests(unittest.TestCase):
             self.write(f'/nix/store/fexMesa/usr/{arch}/libvulkan_asahi.so', b'ELF')
         self.write('/nix/store/alsaUtils/bin/alsactl', b'ELF')
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf',
+                   'Include.arraymic.File "/conf.d/aop_audio/ArrayMic.conf"\n')
+        self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/ArrayMic.conf',
                    'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"\n')
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf',
                    'True.SectionDevice."Mic".Value.JackControl "Internal Mic Jack"\n')

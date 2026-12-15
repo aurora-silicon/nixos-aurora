@@ -1139,6 +1139,12 @@ def cmd_select(args: argparse.Namespace) -> int:
                     subprocess.run(["nixos-rebuild", "switch"])
                     say(f"restored previous {dropin} and rebuilt")
                     return 1
+            elif Path("/etc/nixos/flake.nix").is_file():
+                say(
+                    f'add `aurora.speakers.stack = "{stack}";` to /etc/nixos/owner.nix '
+                    "(or import /etc/nixos/aurora-speaker-stack.nix) "
+                    "and run `sudo nixos-rebuild switch --flake /etc/nixos#aurora`"
+                )
             else:
                 say(
                     f'add `aurora.speakers.stack = "{stack}";` to your NixOS flake '

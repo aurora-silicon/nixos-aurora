@@ -298,6 +298,8 @@ with (root / "commands.jsonl").open("a") as log:
     log.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
 if pathlib.Path(sys.argv[0]).name == "fake nix":
     action = sys.argv[2] if sys.argv[1] == "flake" else sys.argv[1]
+    if settings.get("failure") == action:
+        sys.exit(19)
     if action == "metadata":
         print(json.dumps({{"resolvedUrl": settings["reference"]}}))
     elif action == "update":
@@ -318,10 +320,10 @@ if pathlib.Path(sys.argv[0]).name == "fake nix":
                        "original": {"type": "github", "owner": "aurora-silicon", "repo": "nixos-aurora",
                                     "ref": ref}}}}
 
-    def update(self, lock, *arguments, history=None, git="git"):
+    def update(self, lock, *arguments, history=None, git="git", failure=None):
         self.settings.write_text(json.dumps({
             "reference": "path:" + urllib.parse.quote(str(self.consumer)), "lock": lock,
-            "system": str(self.system)}))
+            "system": str(self.system), "failure": failure}))
         error = io.StringIO()
         with mock.patch.object(updater.os, "geteuid", return_value=0), contextlib.redirect_stderr(error):
             status = updater.main(["--flake", "./consumer#host", *arguments], state_dir=self.root / "state",
@@ -461,3 +463,18 @@ if pathlib.Path(sys.argv[0]).name == "fake nix":
         self.saved = self.lock.read_bytes()
         status, error = self.update(self.lock_for(self.unreviewed, ref="channel-edge"), "--allow-downgrade")
         self.assert_refused(status, error, "not in the reviewed history")
+
+    def test_unpublished_channel_ref_explains_and_restores_lock(self):
+        self.lock.write_text(json.dumps(self.lock_for(self.commits[1], ref="channel-edge")))
+        self.saved = self.lock.read_bytes()
+        status, error = self.update(self.lock_for(self.commits[2], ref="channel-edge"), failure="update")
+        self.assert_refused(status, error, "channel-edge is not published yet")
+        self.assertIn("channel-testing", error)
+        self.assertIn("aurora.edge.enable", error)
+
+    def test_published_channel_ref_preserves_nix_update_failure(self):
+        status, error = self.update(self.lock_for(self.commits[2], ref="channel-testing"), failure="update")
+        self.assertEqual(status, 1)
+        self.assertNotIn("is not published yet", error)
+        self.assertEqual(self.lock.read_bytes(), self.saved)
+        self.assertEqual(self.actions(), ["metadata", "update"])

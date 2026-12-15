@@ -254,6 +254,10 @@ in {
 
   config = lib.mkMerge [
     (lib.mkIf (cfg.enable || cfg.adoptInstallerKey) {
+      assertions = [{
+        assertion = !(lib.hasPrefix builtins.storeDir cfg.keyDir);
+        message = "aurora.secureBoot.keyDir must not be in the Nix store, which every user can read.";
+      }];
       environment.systemPackages = [ withAura ];
       systemd.tmpfiles.settings.aurora-secboot.${cfg.keyDir}.d = {
         mode = "0700";
@@ -291,10 +295,6 @@ in {
           assertion = !(cfg.securePath && cfg.keyOwner == "aurora");
           message = "aurora.secureBoot.securePath needs keyOwner = \"owner\" or \"both\": "
             + "no Aurora-signed UKIs exist yet, and under keyOwner = \"aurora\" this Mac holds no key to sign its own.";
-        }
-        {
-          assertion = !(lib.hasPrefix builtins.storeDir cfg.keyDir);
-          message = "aurora.secureBoot.keyDir must not be in the Nix store, which every user can read.";
         }
         {
           assertion = !config.boot.loader.systemd-boot.enable;

@@ -109,6 +109,28 @@ def current_build(record, expected):
             and set(record[0]['outputs'].values()) == set(expected['outputs']))
 
 
+SIGNED_FIELDS = ('StorePath', 'NarHash', 'NarSize', 'References')
+TRANSPORT_FIELDS = ('Compression', 'FileHash', 'FileSize')
+
+
+def cache_fields(text):
+    result = {}
+    for line in text.splitlines():
+        name, value = line.split(': ', 1)
+        if name != 'Sig' and name in result:
+            raise ValueError('duplicate cache metadata field: ' + name)
+        if name != 'Sig':
+            result[name] = value
+    for name in (*SIGNED_FIELDS, *TRANSPORT_FIELDS, 'URL'):
+        if name not in result:
+            raise ValueError('missing cache metadata field: ' + name)
+    return result
+
+
+def signed_identity(values):
+    return tuple(values[name] for name in SIGNED_FIELDS)
+
+
 def narinfo_identity(path):
     """Every narinfo field except signatures, which independent exports may differ in."""
     return [line for line in path.read_text().splitlines() if not line.startswith('Sig: ')]

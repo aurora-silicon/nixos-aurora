@@ -2,8 +2,26 @@
 { lib, mesa, src, version, llvmPackages, spirv-tools, stdenv
 , mesa-libclc, spirv-llvm-translator, lm_sensors, libunwind
 , rustc, rust-bindgen, rust-cbindgen, valgrind-light
+, wayland-protocols, fetchurl
 , commit, guest ? false, nvkCrates ? [ ] }:
-(mesa.override { stdenv = if guest then stdenv else llvmPackages.stdenv; }).overrideAttrs (old: {
+let
+  # Mesa 27.0 requires wayland-protocols >= 1.50; pinned nixpkgs ships 1.49.
+  # Disable tests here because 1.50 tests require wayland-scanner >= 1.25.0.
+  waylandProtocols = if lib.versionAtLeast wayland-protocols.version "1.50"
+    then wayland-protocols
+    else wayland-protocols.overrideAttrs (_: {
+      version = "1.50";
+      doCheck = false;
+      src = fetchurl {
+        url = "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.50/downloads/wayland-protocols-1.50.tar.xz";
+        hash = "sha256-RGDCDPz2i5lKXuIG7RX8Ga0xLxbJYHUYboOw4/SqSKU=";
+      };
+    });
+in
+(mesa.override {
+  stdenv = if guest then stdenv else llvmPackages.stdenv;
+  wayland-protocols = waylandProtocols;
+}).overrideAttrs (old: {
   inherit src version;
   passthru = (old.passthru or { }) // { auroraCommit = commit; };
   env = (old.env or { }) // { MESA_GIT_SHA1_OVERRIDE = commit; }
@@ -34,6 +52,15 @@
     export CC_FOR_BUILD="$CC"
     export CXX_FOR_BUILD="$CXX"
     "$CC" --version
+    # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
+    # aurora driver option name.
+    if [ -d src/aurora/clc ]; then
+      agx_driver=aurora
+      mesonFlags=("''${mesonFlags[@]/#-Dgallium-drivers=asahi,/-Dgallium-drivers=aurora,}")
+      mesonFlags=("''${mesonFlags[@]/#-Dvulkan-drivers=asahi,/-Dvulkan-drivers=aurora,}")
+    else
+      agx_driver=asahi
+    fi
   '';
   mesonBuildType = "release";
   # The guest builds use the same native x86 shader tools. In particular,
@@ -49,7 +76,8 @@
     "-Dplatforms=x11,wayland"
     "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe"
     "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau"}"
-    "-Damd-use-llvm=false" "-Ddraw-use-llvm=false"
+    (if lib.versionAtLeast version "27.0" then "-Damd-options=" else "-Damd-use-llvm=false")
+    "-Ddraw-use-llvm=false"
     "-Dgallium-va=${if guest then "disabled" else "enabled"}"
     "-Dvulkan-layers=" "-Dglvnd=enabled" 
     "-Degl=enabled" "-Dgbm=enabled" "-Dglx=dri" "-Dgles1=enabled"

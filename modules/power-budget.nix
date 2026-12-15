@@ -6,22 +6,21 @@ in {
     default = config.services.power-profiles-daemon.enable;
     defaultText = lib.literalExpression "config.services.power-profiles-daemon.enable";
     description = ''
-      Give the Power Saver profile a CPU power budget, as macOS Low Power Mode
-      does: every 100 ms the budget is split across the CPU clusters from the
-      device tree energy model and each cluster is capped to its share.
-      Balanced and Performance are not capped. Where the kernel budgets Power
-      Saver itself (an apple-clpc platform profile), the profile is handed to
-      it instead.
+      Give the Power Saver profile a CPU power budget, similar to macOS Low
+      Power Mode: every 100 ms the budget is split across the CPU clusters
+      from the device tree energy model and each cluster is capped to its
+      share. Balanced and Performance are not capped. Where the kernel
+      budgets Power Saver itself (an `apple-clpc` platform profile), the
+      profile is handed to it instead.
 
-      Also runs aurora-power-modes for the other legs of each profile: in
-      Power Saver the realtime threads lose their top-clock floor and the
-      PCIe links use L1.1/L1.2, and every kernel platform-profile handler
-      follows the profile unless power-profiles-daemon drives the class
-      itself. `/etc/aurora/power-modes.conf` has macOS's optional "Low Power
-      Mode on battery" setting (default: never); set
-      `environment.etc."aurora/power-modes.conf".text` to change it.
-      `systemd.services.aurora-power-modes.enable = false` keeps the budget
-      without these legs.
+      Also runs `aurora-power-modes` to propagate the active profile to
+      kernel platform-profile handlers and apply optional battery Low Power
+      Mode scheduling (plus RT floor and PCIe ASPM toggles if
+      `aurora-power-defaults` is disabled). `/etc/aurora/power-modes.conf`
+      controls "Low Power Mode on battery" (default: `never`); set
+      `environment.etc."aurora/power-modes.conf".text` to change it. Set
+      `systemd.services.aurora-power-modes.enable = false` to keep the CPU
+      budget without `aurora-power-modes`.
     '';
   };
 
@@ -50,7 +49,7 @@ in {
     # unit as aurora-platform's power/aurora-power-modes.service, which
     # Fedora and ALARM enable by preset beside the budget.
     systemd.services.aurora-power-modes = {
-      description = "Power profile legs beyond the CPU budget, and Low Power Mode scheduling (Apple silicon)";
+      description = "Apple silicon power profile hooks and Low Power Mode scheduling";
       documentation = [ "https://github.com/aurora-silicon/aurora-platform/blob/main/power/README.md" ];
       wantedBy = [ "multi-user.target" ];
       # Let multi-user.target pull in this service without waiting for it
