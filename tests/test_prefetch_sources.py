@@ -22,6 +22,15 @@ class PrefetchSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
+    def test_camera_variants_share_one_pinned_archive(self):
+        for packages in (['camera-denoise'], ['camera-denoise-framing'],
+                         ['camera-denoise', 'camera-denoise-framing']):
+            with self.subTest(packages=packages):
+                self.assertEqual(module.select_sources(packages, self.archives), ['camera-denoise'])
+
+    def test_libinput_fetches_its_sources_directly_in_the_overlay(self):
+        self.assertEqual(module.select_sources(['libinput'], self.archives), [])
+
     def test_userpages_and_steam_fetch_only_their_pinned_sources(self):
         self.assertEqual(module.select_sources(['userpages'], self.archives), ['kernel-aurora'])
         self.assertEqual(module.select_sources(['steam'], self.archives), ['aurora-steam-native'])
