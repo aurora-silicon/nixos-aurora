@@ -18,7 +18,24 @@ in {
         the selected package's `lib/aurora-camera-denoise` directory.
       '';
     };
-    package = lib.mkPackageOption pkgs "aurora-camera-denoise" { };
+    framing.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.aurora.desktop != "minimal";
+      defaultText = lib.literalExpression ''config.aurora.desktop != "minimal"'';
+      description = ''
+        Include the Center Stage face-framing effects plugin and YuNet model
+        (OpenCV) in the default camera denoise package. Enabled by default on
+        desktop profiles (KDE and GNOME) and off on minimal, matching Fedora
+        and Debian's recommended framing package. Setting
+        `aurora.cameraDenoise.package` overrides this selection.
+      '';
+    };
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = if cfg.framing.enable then pkgs.aurora-camera-denoise-framing else pkgs.aurora-camera-denoise;
+      defaultText = lib.literalExpression "if config.aurora.cameraDenoise.framing.enable then pkgs.aurora-camera-denoise-framing else pkgs.aurora-camera-denoise";
+      description = "The aurora-camera-denoise package to use.";
+    };
     settings = lib.mkOption {
       type = lib.types.submodule {
         freeformType = lib.types.attrsOf (lib.types.oneOf [ lib.types.str lib.types.int lib.types.float ]);
