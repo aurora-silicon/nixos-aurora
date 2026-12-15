@@ -40,7 +40,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Run Python, cache signature and Stage 2 tests
         run: nix shell --inputs-from . nixpkgs#openssl nixpkgs#dtc -c python3 -m unittest discover -s tests
@@ -112,7 +112,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Exercise installed Steam and Proton launchers in a NixOS VM
         run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
@@ -133,7 +133,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Build option browser
         run: nix build --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
@@ -160,7 +160,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
   hardware:
@@ -191,7 +191,7 @@ jobs:
             auto-allocate-uids = true
             use-cgroups = true
             extra-system-features = uid-range
-            extra-substituters = https://aurorasilicon.org/nixos-aurora/cache
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
         if: matrix.package == 'flatpak-gl'

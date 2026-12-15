@@ -72,7 +72,7 @@ def import_build(commit, packages):
     # does not build foreign code on the ARM host or change Nix's trust policy.
     guests_available = set()
     for package in sorted(GUEST_PACKAGES.intersection(packages)):
-        cached = subprocess.run(['nix', 'copy', '--from', 'https://aurorasilicon.org/nixos-aurora/cache',
+        cached = subprocess.run(['nix', 'copy', '--from', 'https://pkgs.aurorasilicon.org/nixos-aurora/cache',
                                  *expected[package]['outputs']], capture_output=True, text=True)
         if cached.returncode == 0:
             guests_available.add(package)

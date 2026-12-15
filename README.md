@@ -22,7 +22,7 @@ NixOS modules and pinned Aurora packages for Apple Silicon. The [Aurora Installe
 
 ## Binary cache
 
-Prebuilt hardware packages are served from `https://aurorasilicon.org/nixos-aurora/cache` with signing key `aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=`.
+Prebuilt hardware packages are served from `https://pkgs.aurorasilicon.org/nixos-aurora/cache` with signing key `aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=`.
 `nixosModules.default` configures this substituter and trusted key automatically alongside `cache.nixos.org`.
 Channel refs advance only after the live cache covers that commit's hardware outputs.
 

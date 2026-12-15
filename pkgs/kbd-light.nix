@@ -10,6 +10,7 @@ stdenv.mkDerivation {
     "UNITDIR=${placeholder "out"}/lib/systemd/system"
     "USERUNITDIR=${placeholder "out"}/lib/systemd/user"
   ];
+  installTargets = [ "install-core" ];
   doCheck = true;
   postInstall = ''
     substituteInPlace $out/lib/systemd/system/aurora-kbd-light.service \
