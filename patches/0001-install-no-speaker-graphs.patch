@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index a2cf38a..b63c4ed 100644
+index bee0999..4c02dc2 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -57,7 +57,6 @@ core:
@@ -10,7 +10,7 @@ index a2cf38a..b63c4ed 100644
  	install -pm0644 conf/asahi-unplugged-routes.lua $(DESTDIR)/$(DATA_DIR)/wireplumber/scripts/device/asahi-unplugged-routes.lua
  	install -pm0644 conf/asahi-hide-devices.lua $(DESTDIR)/$(DATA_DIR)/wireplumber/scripts/device/asahi-hide-devices.lua
  	install -pm0644 conf/asahi-jack-switch.lua $(DESTDIR)/$(DATA_DIR)/wireplumber/scripts/device/asahi-jack-switch.lua
-@@ -74,15 +73,12 @@ j%: core
+@@ -75,15 +74,12 @@ j%: core
  	install -pm0644 -t $(DESTDIR)/$(DATA_DIR)/asahi-audio/$@/ $(wildcard firs/$@/*)
  
  
@@ -33,7 +33,7 @@ index a2cf38a..b63c4ed 100644
  uninstall:
  	rm -rf $(DESTDIR)/$(DATA_DIR)/asahi-audio/
 diff --git a/conf/wireplumber.conf b/conf/wireplumber.conf
-index a20dd79..1711cd6 100644
+index 430f66d..c78c657 100644
 --- a/conf/wireplumber.conf
 +++ b/conf/wireplumber.conf
 @@ -14,35 +14,6 @@ context.modules = [
@@ -42,7 +42,7 @@ index a20dd79..1711cd6 100644
  monitor.alsa.rules = [
 -    {
 -        matches = [
--            { api.alsa.path = "~hw:AppleJ[0-9][0-9][0-9][a-z]?,1" }
+-            { api.alsa.path = "~hw:Apple[JK][0-9][0-9][0-9][a-z]?,1" }
 -        ]
 -        actions = {
 -            update-props = {
@@ -72,7 +72,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              # The built-in microphone standard: the array (HQAI) is PCM 0
-@@ -272,17 +243,6 @@ monitor.alsa.rules = [
+@@ -392,17 +363,6 @@ monitor.alsa.rules = [
  
  node.software-dsp.rules = [
      # J293 (MacBook Pro 13", M1, 2020)
@@ -90,7 +90,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ293HPAI,0" }
-@@ -297,17 +257,6 @@ node.software-dsp.rules = [
+@@ -417,17 +377,6 @@ node.software-dsp.rules = [
      }
  
      # J493 (MacBook Pro 13", M2, 2022)
@@ -108,7 +108,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ493HPAI,0" }
-@@ -322,17 +271,6 @@ node.software-dsp.rules = [
+@@ -442,17 +391,6 @@ node.software-dsp.rules = [
      }
  
      # J313 (MacBook Air 13", M1, 2020)
@@ -126,7 +126,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ313HPAI,0" }
-@@ -347,8 +285,6 @@ node.software-dsp.rules = [
+@@ -467,8 +405,6 @@ node.software-dsp.rules = [
      }
  
      # J413 (MacBook Air 15", M2, 2023)
@@ -135,7 +135,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ413HPAI,0" }
-@@ -363,17 +299,6 @@ node.software-dsp.rules = [
+@@ -483,17 +419,6 @@ node.software-dsp.rules = [
      }
  
      # J415 (MacBook Air 15", M2, 2023)
@@ -153,7 +153,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ415HPAI,0" }
-@@ -388,17 +313,6 @@ node.software-dsp.rules = [
+@@ -508,17 +433,6 @@ node.software-dsp.rules = [
      }
  
      # J314 (MacBook Pro 14", M1 Pro/Max, 2021)
@@ -171,7 +171,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ314HPAI,0" }
-@@ -413,17 +327,6 @@ node.software-dsp.rules = [
+@@ -533,17 +447,6 @@ node.software-dsp.rules = [
      }
  
      # J414 (MacBook Pro 14", M2 Pro/Max, 2023)
@@ -189,7 +189,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ414HPAI,0" }
-@@ -438,8 +341,6 @@ node.software-dsp.rules = [
+@@ -558,8 +461,6 @@ node.software-dsp.rules = [
      }
  
      # J316 (MacBook Pro 16", M1 Pro/Max, 2021)
@@ -198,7 +198,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ316HPAI,0" }
-@@ -454,17 +355,6 @@ node.software-dsp.rules = [
+@@ -574,17 +475,6 @@ node.software-dsp.rules = [
      }
  
      # J416 (MacBook Pro 16", M2 Pro/Max, 2023)
@@ -216,7 +216,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ416HPAI,0" }
-@@ -478,83 +368,7 @@ node.software-dsp.rules = [
+@@ -598,83 +488,7 @@ node.software-dsp.rules = [
          }
      }
  
@@ -300,7 +300,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ504HPAI,0" }
-@@ -570,17 +384,6 @@ node.software-dsp.rules = [
+@@ -690,17 +504,6 @@ node.software-dsp.rules = [
  
  
      # J514 (MacBook Pro 14", M3 Pro/Max, 2023)
@@ -318,7 +318,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ514HPAI,0" }
-@@ -596,17 +399,6 @@ node.software-dsp.rules = [
+@@ -716,17 +519,6 @@ node.software-dsp.rules = [
  
  
      # J516 (MacBook Pro 16", M3 Pro/Max, 2023)
@@ -336,7 +336,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ516HPAI,0" }
-@@ -621,17 +413,6 @@ node.software-dsp.rules = [
+@@ -741,17 +533,6 @@ node.software-dsp.rules = [
      }
  
      # J613 (MacBook Air 13", M3, 2023)
@@ -354,7 +354,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ613HPAI,0" }
-@@ -645,19 +426,7 @@ node.software-dsp.rules = [
+@@ -765,19 +546,7 @@ node.software-dsp.rules = [
          }
      }
  
@@ -375,7 +375,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ713HPAI,0" }
-@@ -672,17 +441,6 @@ node.software-dsp.rules = [
+@@ -792,17 +561,6 @@ node.software-dsp.rules = [
      }
  
      # J615 (MacBook Air 15", M3, 2023)
@@ -393,7 +393,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ615HPAI,0" }
-@@ -712,19 +470,6 @@ node.software-dsp.rules = [
+@@ -832,19 +590,6 @@ node.software-dsp.rules = [
          }
      }
  
@@ -413,7 +413,7 @@ index a20dd79..1711cd6 100644
      # J614s (MacBook Pro 14", M4 Pro, 2024)
      {
          matches = [
-@@ -766,12 +511,8 @@ node.software-dsp.rules = [
+@@ -886,12 +631,8 @@ node.software-dsp.rules = [
              }
          }
      }
@@ -426,7 +426,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ704HPAI,0" }
-@@ -786,17 +527,6 @@ node.software-dsp.rules = [
+@@ -906,17 +647,6 @@ node.software-dsp.rules = [
      }
  
      # J714 (MacBook Pro 14", M5 Pro/Max)
@@ -444,7 +444,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              # t8140-aop-audio: PCM 0 of the AOP card
-@@ -815,8 +545,6 @@ node.software-dsp.rules = [
+@@ -935,8 +665,6 @@ node.software-dsp.rules = [
      }
  
      # J700 (MacBook Neo, A18 Pro, 2026)
@@ -453,7 +453,7 @@ index a20dd79..1711cd6 100644
      {
          matches = [
              { api.alsa.path = "hw:AppleJ700AOP,1" }
-@@ -833,10 +561,6 @@ node.software-dsp.rules = [
+@@ -953,10 +681,6 @@ node.software-dsp.rules = [
  ]
  
  wireplumber.components = [
@@ -464,7 +464,7 @@ index a20dd79..1711cd6 100644
      # A hook script must be loaded before the event source starts, or it
      # misses the events of the devices and nodes that already exist by then.
      {
-@@ -878,7 +602,6 @@ wireplumber.components = [
+@@ -1005,7 +729,6 @@ wireplumber.components = [
  
  wireplumber.profiles = {
      main = {
