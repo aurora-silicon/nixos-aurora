@@ -72,7 +72,7 @@ def validate_payload(root, commit):
                  'lib/libLLVM.so.22.1', 'lib/dri/aurora_dri.so', 'lib/dri/asahi_dri.so',
                  'lib/dri/zink_dri.so', 'lib/dri/swrast_dri.so',
                  'lib/dri/v4l2_request_drv_video.so', 'lib/dri/aurora_drv_video.so',
-                 'lib/dri/asahi_drv_video.so'):
+                 'lib/dri/aurora-agx_drv_video.so', 'lib/dri/asahi_drv_video.so'):
         path = (root / name).resolve(strict=True)
         if not path.is_relative_to(root):
             raise ValueError(f'{name}: symlink escapes the payload')

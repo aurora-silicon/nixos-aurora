@@ -32,7 +32,7 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      && builtins.elem "multi-user.target" (unit "aurora-speaker-upgrade.service").wantedBy)
      "aurora-speaker-upgrade must run at boot on the image";
    pkgs.runCommand "speakerguardd-v2-package-check" { } ''
-     p=${pkgs.speakerguardd-v2}
+     p=${pkg}
      lx=$p/libexec/speakerguardd-v2
      test -x $lx/speakerguardd
      test -x $lx/speakerguardd-provision
