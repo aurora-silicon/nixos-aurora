@@ -240,6 +240,7 @@
       "post-install": [
         "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/asahi_drv_video.so",
         "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/aurora_drv_video.so",
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/aurora-agx_drv_video.so",
         "strip --strip-unneeded ${FLATPAK_DEST}/lib/dri/v4l2_request_drv_video.so",
         "install -Dm644 ../COPYING ${FLATPAK_DEST}/share/licenses/libva-v4l2-request-avd/COPYING"
       ]
