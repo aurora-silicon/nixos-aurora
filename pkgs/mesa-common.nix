@@ -52,6 +52,15 @@ in
     export CC_FOR_BUILD="$CC"
     export CXX_FOR_BUILD="$CXX"
     "$CC" --version
+    # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
+    # aurora driver option name.
+    if [ -d src/aurora/clc ]; then
+      agx_driver=aurora
+      mesonFlags=("''${mesonFlags[@]/#-Dgallium-drivers=asahi,/-Dgallium-drivers=aurora,}")
+      mesonFlags=("''${mesonFlags[@]/#-Dvulkan-drivers=asahi,/-Dvulkan-drivers=aurora,}")
+    else
+      agx_driver=asahi
+    fi
   '';
   mesonBuildType = "release";
   # The guest builds use the same native x86 shader tools. In particular,
