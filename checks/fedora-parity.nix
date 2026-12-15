@@ -20,6 +20,14 @@ let
         "a stalled reboot or kexec is reset by the hardware watchdog within its 178 s range" =
           config.systemd.settings.Manager.RebootWatchdogSec == "2min"
           && config.systemd.settings.Manager.KExecWatchdogSec == "2min";
+        "shutdown and user-session stop timeouts are bounded, as on Fedora, ALARM, and Debian" =
+          config.systemd.settings.Manager.DefaultTimeoutStopSec == "15s"
+          && config.systemd.settings.Manager.DefaultTimeoutAbortSec == "10s"
+          && config.systemd.settings.Manager.DefaultDeviceTimeoutSec == "30s"
+          && lib.hasInfix "DefaultTimeoutStopSec=10s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
+          && lib.hasInfix "DefaultTimeoutAbortSec=5s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text;
         "power defaults (ASPM powersupersave, no RT utilization floor) on every Apple silicon Mac, as on Fedora and ALARM" =
           config.systemd.services.aurora-power-defaults.enable
           && lib.elem "sysinit.target" config.systemd.services.aurora-power-defaults.wantedBy
