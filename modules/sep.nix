@@ -121,8 +121,10 @@ in {
         description = "Touch ID after a restart (require_password_after_boot)";
         wantedBy = [ "multi-user.target" ];
         wants = [ "aurora-sep-ready.service" ];
-        after = [ "aurora-sep-ready.service" ];
-        before = [ "fprintd.service" ];
+        after = [ "sysinit.target" "aurora-sep-ready.service" ];
+        before = [ "fprintd.service" "shutdown.target" ];
+        conflicts = [ "shutdown.target" ];
+        unitConfig.DefaultDependencies = false;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
