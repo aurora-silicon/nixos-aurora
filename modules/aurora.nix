@@ -65,6 +65,9 @@
     # Keep the Apple/USB/NVMe initrd set explicit. Native module additions
     # (including audio, sensors and systemd) still merge into this list.
     boot.initrd.includeDefaultModules = false;
+    boot.initrd.kernelModules = [ "apple-mailbox" "nvme_apple" ];
+    boot.initrd.compressor = lib.mkDefault "zstd";
+    boot.initrd.compressorArgs = lib.mkDefault [ "-1" "-T0" ];
     boot.initrd.availableKernelModules = [
       "apple-mailbox" "apple_nvmem_spmi" "nvme_apple" "pinctrl-apple-gpio"
       "macsmc" "macsmc-power" "macsmc-input" "macsmc-hwmon" "macsmc-reboot"
