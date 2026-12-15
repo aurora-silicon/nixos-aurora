@@ -18,8 +18,7 @@ REPOSITORY = 'aurora-silicon/nixos-aurora'
 WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
-# checks.yml builds these packages on this runner group on main (ci-plan.py and
-# .github/ci/build-nix-on-gcp.sh take the same list).
+# Preserve the package allowlist shared by the planner and receipt verifier.
 GCP_PACKAGES = frozenset({
     'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
     'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
@@ -110,6 +109,28 @@ def current_build(record, expected):
             and set(record[0]['outputs'].values()) == set(expected['outputs']))
 
 
+SIGNED_FIELDS = ('StorePath', 'NarHash', 'NarSize', 'References')
+TRANSPORT_FIELDS = ('Compression', 'FileHash', 'FileSize')
+
+
+def cache_fields(text):
+    result = {}
+    for line in text.splitlines():
+        name, value = line.split(': ', 1)
+        if name != 'Sig' and name in result:
+            raise ValueError('duplicate cache metadata field: ' + name)
+        if name != 'Sig':
+            result[name] = value
+    for name in (*SIGNED_FIELDS, *TRANSPORT_FIELDS, 'URL'):
+        if name not in result:
+            raise ValueError('missing cache metadata field: ' + name)
+    return result
+
+
+def signed_identity(values):
+    return tuple(values[name] for name in SIGNED_FIELDS)
+
+
 def narinfo_identity(path):
     """Every narinfo field except signatures, which independent exports may differ in."""
     return [line for line in path.read_text().splitlines() if not line.startswith('Sig: ')]
@@ -193,14 +214,20 @@ def gcp_build_invocations(metadata, package, *, repository=REPOSITORY, jobs=None
         for job in jobs
         if job.get('name') == name and job.get('run_id') == run
         and job.get('status') == 'completed' and job.get('conclusion') == 'success'
-        and job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ())
+        # Keep the existing receipt schema for carried snapshots. A new
+        # profile must match GitHub's exact assignment as well as the job.
+        and ((job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ()))
+             or (package != 'firefox'
+                 and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                 and job.get('labels') == ['namespace-profile-linux-arm64-8x16']
+                 and (job.get('runner_name') or '').startswith('nsc-runner-')))
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
         and type(job.get('id')) is int and job['id'] > 0
     }
 
 
 def verify_attestation(archive, commit, gcp_invocations=None, *, repository=REPOSITORY):
-    """Return the attested GCP invocation, or None for a verified hosted artifact."""
+    """Return the attested managed runner invocation, or None for a verified hosted artifact."""
     command = ['gh', 'attestation', 'verify', str(archive), '--repo', repository,
                '--signer-workflow', f'{repository}/{WORKFLOW}', '--source-digest', commit]
     if not gcp_invocations:

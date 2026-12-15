@@ -136,6 +136,23 @@
       ]
     },
     {
+      "name": "wayland-protocols",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dtests=false"
+      ],
+      "cleanup": [
+        "*"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.50/downloads/wayland-protocols-1.50.tar.xz",
+          "sha256": "4460c20cfcf68b994a5ee206ed15fc19ad312f16c96075186e83b0e3f4aa48a5"
+        }
+      ]
+    },
+    {
       "name": "mesa",
       "buildsystem": "meson",
       "builddir": true,
@@ -192,6 +209,7 @@
         "mv ${FLATPAK_DEST}/share/glvnd/egl_vendor.d ${FLATPAK_DEST}/glvnd/egl_vendor.d",
         "sed -i \"s|\\\"libEGL_mesa.so.0\\\"|\\\"${FLATPAK_DEST}/lib/libEGL_mesa.so.0\\\"|\" ${FLATPAK_DEST}/glvnd/egl_vendor.d/50_mesa.json",
         "install -m644 /usr/lib/sdk/llvm22/lib/libLLVM.so.22.1 ${FLATPAK_DEST}/lib/",
+        "(cd \"${FLATPAK_DEST}/lib\" && mkdir -p mesa && for so in libEGL_mesa.so.0 libGLX_mesa.so.0 libgbm.so.1 libgallium*.so*; do test -f \"$so\" && ln -s \"../$so\" \"mesa/$so\" || exit 1; done)",
         "find ${FLATPAK_DEST}/lib -name '*.so*' -type f -exec strip --strip-unneeded {} +",
         "install -Dm644 -t ${FLATPAK_DEST}/share/licenses/llvm /usr/lib/sdk/llvm22/share/licenses/llvm/* || true",
         "install -Dm644 ../docs/license.rst ${FLATPAK_DEST}/share/licenses/mesa/license.rst"

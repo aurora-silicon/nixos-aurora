@@ -7,16 +7,14 @@ in {
       type = lib.types.bool;
       default = false;
       description = ''
-        Install the userspace for AirDrop over AWDL, the Wi-Fi link AirDrop
-        runs over, on Macs with Broadcom Wi-Fi (BCM4378, BCM4387, BCM4388;
-        not the Neo's MediaTek). The firmware implements AWDL and the kernel's
-        brcmfmac exposes it as awdl0. Enabling this installs the tools, the
-        airdrop-receiver user unit and the sleep hook, and keeps awdl0 out of
-        NetworkManager. It does not create awdl0 or make the Mac
-        discoverable: run `sudo awdl-up`, then
+        Install the userspace tools for AirDrop over AWDL on Macs with
+        Broadcom Wi-Fi (BCM4378, BCM4387, BCM4388; not the MacBook Neo's
+        MediaTek radio). Enables the tools, the `airdrop-receiver` user unit,
+        and the suspend/resume sleep hook, and keeps `awdl0` unmanaged by
+        NetworkManager. It does not create `awdl0` or make the Mac
+        discoverable automatically: run `sudo awdl-up`, then
         `pkexec omdrop-discoverable start 600` for a ten-minute window, and
-        `systemctl --user start airdrop-receiver` to receive. See
-        share/doc/omdrop-awdl/README.md. Off by default.
+        `systemctl --user start airdrop-receiver` to receive.
       '';
     };
     package = lib.mkPackageOption pkgs "omdrop-awdl" { };

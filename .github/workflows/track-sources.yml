@@ -24,8 +24,8 @@ defaults:
   run:
     shell: bash
 concurrency:
-  group: track-sources
-  cancel-in-progress: false
+  group: track-sources-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   mode:
     runs-on: ubuntu-24.04

@@ -36,21 +36,30 @@ let
   auroraSecure = withSettings { enable = true; securePath = true; };
   storeKeys = withSettings { enable = true; keyDir = "${builtins.storeDir}/keys"; };
   noAdopt = withSettings { adoptInstallerKey = false; };
-  # The packaged aurora-secboot with keys and an ESP in the sandbox build
-  # directory (/build), for a real ukify + sbsign round trip.
+  # The packaged aurora-secboot with keys and an ESP under the derivation's
+  # build directory ($NIX_BUILD_TOP, falling back to $TMPDIR/$PWD), for a real
+  # ukify + sbsign round trip on both sandboxed and unsandboxed Nix builders.
+  realPkg = (pkgs.writeShellScriptBin "aurora-secboot" ''
+    if [[ -n ''${AURORA_SECBOOT_TEST_CONFIG:-} && ''${1:-} == --config && $# -ge 2 ]]; then
+      shift 2
+      set -- --config "$AURORA_SECBOOT_TEST_CONFIG" "$@"
+    fi
+    exec ${base.config.aurora.secureBoot.package}/bin/aurora-secboot "$@"
+  '').overrideAttrs (_: {
+    passthru = base.config.aurora.secureBoot.package.passthru or { };
+  });
   real = (base.extendModules {
     modules = [ {
       boot.loader.efi.efiSysMountPoint = lib.mkForce "/build/real/esp";
-      aurora.secureBoot = { enable = true; keyOwner = "owner"; securePath = true; keyDir = "/build/real/keys"; generations = 1; };
+      aurora.secureBoot = { enable = true; package = realPkg; keyOwner = "owner"; securePath = true; keyDir = "/build/real/keys"; generations = 1; };
     } ];
   }).config;
   realOff = (base.extendModules {
     modules = [ {
       boot.loader.efi.efiSysMountPoint = lib.mkForce "/build/real/esp";
-      aurora.secureBoot = { enable = true; keyOwner = "owner"; keyDir = "/build/real/keys"; generations = 1; };
+      aurora.secureBoot = { enable = true; package = realPkg; keyOwner = "owner"; keyDir = "/build/real/keys"; generations = 1; };
     } ];
   }).config;
-  realSecboot = "${real.aurora.secureBoot.package}/bin/aurora-secboot --config ${real.system.build.auroraSecureBootConfig}";
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   installCommands = c: c.boot.loader.grub.extraInstallCommands;
   hasHook = c: lib.hasInfix "aurora-secboot-install" (installCommands c);
@@ -224,10 +233,14 @@ in pkgs.runCommand "aurora-secure-boot-module" { } ''
   # Real round trip: owner keys from `keys create`, a UKI from ukify + sbsign
   # (the systemd stub stands in for the kernel: any PE image will do), then
   # sbverify against db.crt and the secure path switched on and off.
-  check "[[ -w /build ]]" "the sandbox build directory is /build"
-  r=/build/real
+  buildTop=''${NIX_BUILD_TOP:-''${TMPDIR:-$PWD}}
+  check "[[ -w $buildTop ]]" "the build directory is writable"
+  r=$buildTop/real
   g=$r/store/$(printf 'r%031d' 1)-nixos-system-real
   mkdir -p $r/profiles $r/esp/EFI/BOOT $r/tmp $g/kernel-modules/lib/modules/6.19.0-aurora
+  sed "s|/build/real|$r|g" ${real.system.build.auroraSecureBootConfig} > $r/real.conf
+  sed "s|/build/real|$r|g" ${realOff.system.build.auroraSecureBootConfig} > $r/realOff.conf
+  realSecboot="${real.aurora.secureBoot.package}/bin/aurora-secboot --config $r/real.conf"
   cp ${real.aurora.secureBoot.package.stub} $g/kernel
   echo initrd > $g/initrd
   printf 'root=fstab systemd.debug_shell=1 panic=10 loglevel=4' > $g/kernel-params
@@ -235,11 +248,12 @@ in pkgs.runCommand "aurora-secure-boot-module" { } ''
   mkdir -p $g/etc && echo 'PRETTY_NAME="Aurora NixOS round trip"' > $g/etc/os-release
   ln -s $g $r/profiles/system-1-link
   echo GRUB > $r/esp/EFI/BOOT/BOOTAA64.EFI
-  ${realSecboot} keys create
-  env AURORA_SECBOOT_ESP=$r/esp AURORA_SECBOOT_PROFILES=$r/profiles AURORA_SECBOOT_TMP=$r/tmp \
-    AURORA_SECBOOT_KEY_DIR= ${run real} $r/profiles/system-1-link
+  $realSecboot keys create
+  env AURORA_SECBOOT_TEST_CONFIG=$r/real.conf AURORA_SECBOOT_ESP=$r/esp \
+    AURORA_SECBOOT_PROFILES=$r/profiles AURORA_SECBOOT_TMP=$r/tmp \
+    AURORA_SECBOOT_KEY_DIR=$r/keys ${run real} $r/profiles/system-1-link
   realUki=$r/esp/EFI/Linux/aurora-nixos-$(printf 'r%031d' 1).efi
-  check "${realSecboot} uki verify $realUki | grep -q ': verified$'" "the UKI verifies against db.crt"
+  check "$realSecboot uki verify $realUki | grep -q ': verified$'" "the UKI verifies against db.crt"
   check "cmp -s $realUki $r/esp/EFI/BOOT/BOOTAA64.EFI && [[ $(cat $r/esp/EFI/BOOT/BOOTAA64.EFI.aurora-shim) == GRUB ]]" \
     "the UKI is BOOTAA64.EFI and GRUB is kept"
   check "grep -aq 'init=$g/init lockdown=integrity' $realUki && ! grep -aq systemd.debug_shell $realUki && ! grep -aq panic= $realUki" \
@@ -247,8 +261,9 @@ in pkgs.runCommand "aurora-secure-boot-module" { } ''
   check "grep -aq 'Aurora NixOS round trip' $realUki" "the UKI carries the generation's os-release"
   check "grep -aq 'aurora.vendorfw=none' $realUki" "the signed command line keeps the vendor firmware binding"
   sha256sum $realUki
-  env AURORA_SECBOOT_ESP=$r/esp AURORA_SECBOOT_PROFILES=$r/profiles AURORA_SECBOOT_TMP=$r/tmp \
-    AURORA_SECBOOT_KEY_DIR= ${run realOff} $r/profiles/system-1-link
+  env AURORA_SECBOOT_TEST_CONFIG=$r/realOff.conf AURORA_SECBOOT_ESP=$r/esp \
+    AURORA_SECBOOT_PROFILES=$r/profiles AURORA_SECBOOT_TMP=$r/tmp \
+    AURORA_SECBOOT_KEY_DIR=$r/keys ${run realOff} $r/profiles/system-1-link
   check "[[ $(cat $r/esp/EFI/BOOT/BOOTAA64.EFI) == GRUB && ! -e $r/esp/EFI/BOOT/BOOTAA64.EFI.aurora-shim ]]" \
     "turning the secure path off puts GRUB back"
   rm -rf $r/keys

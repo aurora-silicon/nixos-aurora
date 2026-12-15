@@ -30,7 +30,10 @@ fex.overrideAttrs (_finalAttrs: old: {
   inherit src;
   # FEX reads /run/fex-emu/Config.json over its global config, which
   # modules/fex-mesa.nix writes while the guest graphics provider is mounted.
-  patches = (old.patches or [ ]) ++ [ ./patches/fex-runtime-config.patch ];
+  patches = (old.patches or [ ]) ++ [
+    ./patches/fex-runtime-config.patch
+    ./patches/fex-apitests-tune-flags.patch
+  ];
   # nixpkgs' postPatch renames CONFIG_THUNK{HOST,GUEST}LIBS to UNUSEDTHUNK* in
   # Config.json.in and Config.cpp; apply the same rename to SecureExecution.cpp
   # added in aurora-silicon/fex#42 so APITests keep building with thunks wired

@@ -26,7 +26,7 @@
   };
   config = {
     hardware.asahi.enable = true;
-    nixpkgs.hostPlatform = "aarch64-linux";
+    nixpkgs.hostPlatform = lib.mkDefault "aarch64-linux";
     # Keep Steam's GTK 2 runtime available with a warning, as in flake.nix.
     # Remove this exception when Steam no longer needs GTK 2.
     # https://github.com/NixOS/nixpkgs/issues/410814
@@ -34,8 +34,11 @@
     nix.settings.extra-substituters = [ "https://aurorasilicon.org/nixos-aurora/cache" ];
     nix.settings.extra-trusted-public-keys = [ (lib.removeSuffix "\n" (builtins.readFile ../keys/cache.pub)) ];
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
+    # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
+    # against the binary cache while staying overridable.
+    nix.settings.http-connections = lib.mkDefault 8;
     networking.hostName = lib.mkDefault "aurora";
-    networking.networkmanager.enable = true;
+    networking.networkmanager.enable = lib.mkDefault true;
     boot.loader.grub.enable = lib.mkDefault (!config.boot.loader.systemd-boot.enable);
     boot.loader.grub.efiSupport = lib.mkDefault true;
     boot.loader.grub.efiInstallAsRemovable = lib.mkDefault true;
@@ -92,18 +95,27 @@
     # status only when a unit fails or stalls.
     boot.consoleLogLevel = lib.mkDefault 3;
     boot.kernelParams = [ "quiet" "rd.udev.log_level=3" "udev.log_level=3" "systemd.show_status=auto" ];
-    hardware.graphics.enable = true;
+    hardware.graphics.enable = lib.mkDefault true;
     hardware.graphics.extraPackages = [
       pkgs.aurora-rusticl
       pkgs.aurora-lavapipe
       pkgs.libvaV4l2RequestAvd
     ];
-    services.desktopManager.plasma6.enable = config.aurora.desktop == "kde";
+    # Enable non-Intel/AMD/NVIDIA VA-API drivers (v4l2_request / Apple AVD) in
+    # GStreamer's gst-plugin-va without replacing an explicit user choice.
+    environment.extraInit = ''
+      export GST_VA_ALL_DRIVERS="''${GST_VA_ALL_DRIVERS:-1}"
+    '';
+    environment.etc."environment.d/60-aurora-vaapi.conf".text = ''
+      GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}
+    '';
+    services.desktopManager.plasma6.enable = lib.mkDefault (config.aurora.desktop == "kde");
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
-    services.displayManager.plasma-login-manager.enable = config.aurora.desktop == "kde";
-    services.desktopManager.gnome.enable = config.aurora.desktop == "gnome";
-    services.displayManager.gdm.enable = config.aurora.desktop == "gnome";
+    services.displayManager.plasma-login-manager.enable = lib.mkDefault (config.aurora.desktop == "kde");
+    services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
+    services.desktopManager.gnome.enable = lib.mkDefault (config.aurora.desktop == "gnome");
+    services.displayManager.gdm.enable = lib.mkDefault (config.aurora.desktop == "gnome");
     # USB4 and Thunderbolt devices get their PCIe tunnel only once userspace
     # authorizes them (the kernel's domain is at security level "user"), as on
     # Fedora and ALARM. boltd starts at the first Thunderbolt device and enrolls
@@ -117,11 +129,47 @@
     # Fedora and ALARM do. Super still opens the overview, and a user's own
     # value for the binding wins.
     services.desktopManager.gnome.extraGSettingsOverrides = ''
+      [org.gnome.shell]
+      enabled-extensions=['aurora-topbar@aurorasilicon.org']
+
       [org.gnome.shell.keybindings]
       toggle-overview=['XF86LaunchA']
     '';
+    programs.dconf.profiles.gdm.databases = lib.mkIf config.services.desktopManager.gnome.enable [
+      {
+        lockAll = true;
+        settings."org/gnome/shell" = {
+          disable-user-extensions = false;
+          enabled-extensions = [ "aurora-topbar@aurorasilicon.org" ];
+        };
+      }
+    ];
+    systemd.services.display-manager = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig.ExecStartPre = [
+        "-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync"
+      ];
+    };
+    systemd.services."user@" = lib.mkIf config.services.displayManager.gdm.enable {
+      serviceConfig = {
+        ExecStartPre = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --uid %i" ];
+        ExecStopPost = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i" ];
+      };
+    };
+    systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {
+      description = "Enable Aurora Top Bar GNOME Shell extension once for existing users";
+      wantedBy = [ "graphical-session-pre.target" ];
+      partOf = [ "graphical-session-pre.target" ];
+      before = [ "org.gnome.Shell@user.service" "org.gnome.Shell@gdm.service" "org.gnome.Shell@wayland.service" ];
+      unitConfig.ConditionPathExists = "!%E/aurora-topbar-enabled";
+      path = [ pkgs.glib ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-gnome-topbar}/libexec/aurora-gnome-topbar-enable";
+      };
+    };
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
-    programs.firefox.enable = config.aurora.desktop != "minimal";
+    programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
     # Every image has the OpenSSH server, but nothing starts it: no unit at
     # boot wants sshd or its host key generation, and the firewall keeps
     # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild
@@ -135,6 +183,11 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ];
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+      ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
+      # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
+      # splits it into a standalone package. Pull it in automatically once
+      # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
+      ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
   };
 }

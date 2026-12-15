@@ -18,11 +18,17 @@
 import json,sys
 assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the selected Clang toolchain"
 '
+    # Mesa moves the AGX sources from src/asahi to src/aurora; the tool keeps its name.
+    if [ -d src/aurora/clc ]; then
+      asahi_clc=src/aurora/clc/asahi_clc
+    else
+      asahi_clc=src/asahi/clc/asahi_clc
+    fi
     ninja -C tools -j "$NIX_BUILD_CORES" src/compiler/clc/mesa_clc \
-      src/compiler/spirv/vtn_bindgen2 src/asahi/clc/asahi_clc
+      src/compiler/spirv/vtn_bindgen2 "$asahi_clc"
     printf "[binaries]\nmesa_clc = '%s'\nvtn_bindgen2 = '%s'\nasahi_clc = '%s'\n" \
       "$PWD/tools/src/compiler/clc/mesa_clc" "$PWD/tools/src/compiler/spirv/vtn_bindgen2" \
-      "$PWD/tools/src/asahi/clc/asahi_clc" > tools.ini
+      "$PWD/tools/$asahi_clc" > tools.ini
   '' + lib.optionalString (compilerTools != null) ''
     printf "[binaries]\nmesa_clc = '%s/bin/mesa_clc'\nvtn_bindgen2 = '%s/bin/vtn_bindgen2'\nasahi_clc = '%s/bin/asahi_clc'\n" \
       ${compilerTools} ${compilerTools} ${compilerTools} > tools.ini
@@ -30,6 +36,7 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
     meson setup build --prefix=${if guest then "/usr" else "\"$out\""} \
       --libdir=${if guest && llvmPackages.stdenv.hostPlatform.is64bit then "lib64" else "lib"} \
       --buildtype=release "''${mesonFlags[@]}" \
+      ${lib.optionalString (!guest) "-Dvulkan-layers=device-select"} \
       --native-file tools.ini -Dllvm=disabled -Dspirv-tools=disabled \
       -Dmesa-clc=system -Dprecomp-compiler=system -Dbuild-tests=true
     runHook postConfigure
@@ -91,6 +98,15 @@ for path in (root / "share/vulkan/icd.d").glob("*.json"):
     path.write_text(json.dumps(data, indent=2) + "\n")
     seen.add(name)
 assert seen - aurora == expected and len(seen & aurora) == 1, (seen, expected)
+layer_json = root / "share/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json"
+assert layer_json.is_file(), layer_json
+layer_data = json.loads(layer_json.read_text())
+layer_name = pathlib.Path(layer_data["layer"]["library_path"]).name
+assert layer_name == "libVkLayer_MESA_device_select.so", layer_name
+layer_lib = root / "lib" / layer_name
+assert layer_lib.is_file(), layer_lib
+layer_data["layer"]["library_path"] = str(layer_lib)
+layer_json.write_text(json.dumps(layer_data, indent=2) + "\n")
 PYFIX
     patchelf --add-rpath ${vulkan-loader}/lib "$out"/lib/libgallium*.so
   '';

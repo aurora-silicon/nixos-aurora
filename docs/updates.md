@@ -2,248 +2,177 @@
 
 ## Installed systems
 
-Factory images write `/etc/nixos/flake.nix` and lock the Aurora input to the
-image's source commit. The default input follows `channel-testing`; images can
-also follow `channel-stable` or remain pinned. Rebuilds start from those locked
-inputs and include the machine's current `machine.nix` and `owner.nix`.
+Factory images write `/etc/nixos/flake.nix` and lock the `aurora` input to the
+image's source commit. Images follow one of three channels — `channel-testing`,
+`channel-stable`, or `channel-edge` — or remain pinned to a commit. Rebuilds
+start from those locked inputs and include your machine's `machine.nix` and
+`owner.nix`.
 
-Take the newest update from the configured channel:
+### Everyday updates and local rebuilds
+
+Update to the latest commit on your configured channel:
 
 ```sh
 sudo aurora-update
 ```
 
-On factory images this updates the `aurora` input and runs `nixos-rebuild switch
---flake /etc/nixos#aurora`. Other consumer flakes should declare their source in
-the installed configuration:
+On factory images this updates the `aurora` input in `/etc/nixos/flake.lock`
+and runs `nixos-rebuild switch --flake /etc/nixos#aurora`. Nothing updates
+unattended.
+
+To apply local edits in `/etc/nixos/owner.nix` without moving the channel lock:
+
+```sh
+sudo nixos-rebuild switch --flake /etc/nixos#aurora
+```
+
+Use `test` instead of `switch` to activate changes immediately without touching
+GRUB or Stage 2.
+
+If you manage a custom consumer flake outside `/etc/nixos`, declare its flake
+reference in your configuration:
 
 ```nix
 aurora.update.flake = "/home/owner/nixos#macbook";
 ```
 
-Set `aurora.update.inputName` if the input has a name other than `aurora`.
-The flake must have a writable local lockfile. A reference without `#CONFIG`
-uses the host name as its configuration selector, like `nixos-rebuild`.
-
-You can also select a source explicitly:
+Set `aurora.update.inputName` if the input is not named `aurora`. The flake
+must have a writable local lockfile; omitting `#CONFIG` defaults to the
+hostname, as in `nixos-rebuild`. You can also pass a source once:
 
 ```sh
 sudo aurora-update --flake '/home/owner/my flake#macbook'
 ```
 
-When the Aurora input follows `channel-testing` or `channel-stable`, the
-channel ref is only a pointer. `aurora-update` takes the commit it names only if
-that commit is in the history of nixos-aurora's `main` branch, which changes
-only through reviewed pull requests, and only if it includes the commit
-installed now. It fetches `main`'s commit graph (no files) from GitHub to check,
-on every update, also when the channel has not moved. If the check fails, is
-interrupted, or GitHub cannot be reached, it puts the lockfile back exactly as
-it was and changes nothing. To take an announced rollback, pass
-`--allow-downgrade`; the commit must still be on `main`. Inputs that follow
-anything else (a fork, a local path, an exact commit) are not checked.
+After a successful local switch, `aurora-update` remembers that canonical
+source for the exact `/run/current-system` generation. Selection order is:
+explicit `--flake`, matching-generation memory, `aurora.update.flake`, then
+`/etc/nixos#aurora` when `aurora.imageLayout` is set. Direct `nixos-rebuild`
+does not record a flake reference, so declare `aurora.update.flake` if you mix
+both commands. Extra arguments are forwarded to `nixos-rebuild switch`.
 
-After a successful local activation, this command remembers the canonical
-source for that exact `/run/current-system` target. Selection order is explicit
-`--flake`, matching-generation memory, `aurora.update.flake`, then the factory
-`/etc/nixos#aurora` fallback when `aurora.imageLayout` is set. Other systems do
-not guess a source. Additional arguments pass to `nixos-rebuild switch`; remote
-switches do not create local source memory.
+When the `aurora` input follows `channel-testing`, `channel-stable`, or
+`channel-edge`, `aurora-update` verifies the channel pointer against
+`nixos-aurora`'s `main` branch commit graph on every run (fetching graph
+metadata only, no files). It accepts the target only if that commit is on
+`main` and is a descendant of the currently installed commit. If verification
+fails, is interrupted, or GitHub is unreachable, `flake.lock` is restored
+unchanged. Inputs pointing to a fork, local path, or exact commit skip this
+check.
 
-NixOS does not retain the consumer reference from a direct `nixos-rebuild`
-invocation. Declare `aurora.update.flake` for that workflow; a direct rebuild
-or rollback to another generation cannot inherit unrelated remembered state.
-To apply local configuration changes without updating the factory lock:
+### Switching channels
 
-```sh
-sudo nixos-rebuild switch --flake /etc/nixos#aurora
-```
-
-Nothing updates unattended. The Aurora module configures the signed cache at
-`https://aurorasilicon.org/nixos-aurora/cache` and trusts `keys/cache.pub`;
-`cache.nixos.org` remains available. Channel refs advance after the live cache
-covers that commit's hardware outputs, so installed systems can substitute them.
-
-### Stage 2 on rebuild
-
-`nixosModules.installed` (`modules/installed.nix`) refreshes the ESP Stage 2 on every bootloader install
-(`nixos-rebuild switch` or `boot`), exactly as `update-m1n1` does on ALARM and Fedora: aura, every Mac
-device tree of the system's kernel (`t6*.dtb` and `t81*.dtb`, as `update-m1n1` selects them) and U-Boot in
-one `m1n1/boot.bin`, the same layout on every Mac including the MacBook Neo. The Apple Silicon module's
-own `system.build.m1n1` also carries the kernel's iPhone, iPad and T2 trees, and with the symbols Nixpkgs
-builds into every tree it no longer fits aura's 16 MiB slot on Mach-O Macs, so it is not used.
-
-- At build time `scripts/check-stage2.py` requires the file to start with the system's aura build, carry
-  only device trees, one gzip U-Boot member and m1n1 option lines, and include the device trees of
-  `aurora.stage2.requiredBoards` (`j700`, `j616s` and `j614s` by default). The build fails otherwise, so a rebuild stops before
-  it switches.
-- At install time `aurora-install-stage2` (`scripts/install-stage2.sh`) checks the input against its
-  recorded digest and that the ESP is the mounted FAT partition this Mac booted from
-  (`/proc/device-tree/chosen/asahi,efi-system-partition` when present) with an `m1n1` directory, then
-  hands the write to `aurora-stage2 install` (below). An unchanged file is left alone. Any refusal
-  leaves the ESP unchanged and fails the bootloader install loudly.
-- With `aurora.secureBoot.enable` and an `aurora-secboot` that has `stage2 hook`, `aurora-stage2` first
-  passes the built file through it (`AURORA_STAGE2_SIGNER`), as `update-m1n1` does on Fedora. The hook signs it
-  with the owner's Stage 2 key when `STAGE2_SIGN` allows (by default: `stage2.key` in `keyDir` and
-  `keyOwner` `owner` or `both`) and returns it unchanged otherwise; receipts and trials name the signed
-  bytes. A signing failure keeps the live Stage 2. The module then also writes `/etc/aurora/stage2-sign-hook`,
-  which `aurora-secboot stage1 build --enforce` looks for before it builds a Stage 1 that refuses unsigned
-  Stage 2s. The installed `aurora-secboot` finds the Stage 1 images and aura's tools in the system's aura
-  build (`AURORA_SECBOOT_AURA_DIR`).
-- The aura build carries `share/aura/monitor-free` once its pinned source has no monitor. `overlay.nix`
-  declares that in `auraMonitorFree`, and the aura build refuses a source that disagrees (`src/ctxr_exec.c`,
-  or no `src/monitor.c`). aura 1.0.0b7 is the first pin without the monitor (aura#77), so `auraMonitorFree`
-  is true.
-- Such an aura moves the kernel into the CTXR window, which only a kernel built with
-  `CONFIG_ARM64_CTXR_EXECMEM` keeps its code inside. Evaluation refuses `auraMonitorFree` without
-  `kernelCtxrExecmem`, and the kernel build checks that flag against its resolved configuration, so it can
-  be set only with a kernel pin that has aurora-silicon/linux#985. Every kernel pin since 4731456 has it, and
-  `kernel/config` turns it on, so `kernelCtxrExecmem` is true.
-- With the marker, a Mac that boots a Mach-O Stage 1 (`/proc/device-tree/compatible` names one of the chips
-  in the installer's `AuraStage1Format.usesMachO`: T8130 and later, T6040 and later) gets
-  `m1n1/boot-ctxr.bin`, from the build's `ctxr/boot-ctxr-<board>.bin`, with only this board's device trees.
-  `m1n1/boot.bin` is never touched, because the padded Stage 1 these Macs enroll chainloads `boot-ctxr.bin`.
-  M1 to M3 Macs only ever use `boot.bin`.
-- A problem with one board's file never stops a rebuild. `scripts/build-ctxr-stage2.sh` warns and leaves the
-  file out, and a Mach-O Mac whose board has no file gets a warning and an unchanged ESP.
-- An image build has no device tree to read, because its Stage 2 comes from the Apple Silicon module's
-  `extraFiles`. If its aura has the marker, `scripts/prepare-ctxr-stage2.py` adds `boot-ctxr.bin`, a copy of
-  `boot.bin`, to the image's ESP, and `boot-ctxr-<board>.bin`, a copy of `boot-<board>.bin`, for each Mach-O
-  board. The installer picks the board's file over the combined one. The script fails the image if any of
-  them is over 16 MiB. Without the marker the image has no `boot-ctxr.bin`, and the installer refuses it on
-  Mach-O Macs, so no Mac gets a `boot-ctxr.bin` that rebuilds don't refresh.
-- Stage 1 (`aurora/stage1.bin`, `aurora/stage1.macho` and the boot object) is never written; it belongs
-  to the installer.
-- The Apple Silicon module's own copy (`boot.loader.grub.extraFiles`, an unchecked overwrite with no
-  backup) is removed on installed systems. `aurora.stage2.enable = false` stops Stage 2 updates, the trial
-  units and the pre-switch check entirely.
-
-### Device trees and the next boot
-
-The device trees in Stage 2 are shared by every configuration GRUB lists, so a new set is tried before it
-replaces the working one. This is fedora-aurora's updater
-([fedora-aurora#193](https://github.com/aurora-silicon/fedora-aurora/pull/193), its `docs/updates.md`):
-`stage2/bootchain.py` and its test suite are copied unchanged (`stage2/provenance.json` records the source
-commit and digests, and a test fails if the copies drift), and `stage2/nixos_stage2.py` adapts it to NixOS
-generations. `pkgs.aurora-stage2` packages both.
-
-With aura Stage 1 1.0.0b4 or later (read from `/proc/device-tree/chosen`, not from the aura package),
-`aurora-stage2 install` leaves the working file in place. It writes `m1n1/<name>.next`, reads it back,
-checks its DTB headers, that a tree for this Mac's root compatible is there and that it keeps the display
-aliases (`dcp`, `disp0`) the running tree has, records a receipt (`<name>.next.json`) and an attempt under
-`/var/lib/aurora-stage2/attempts`, flushes the ESP, and only then writes the ESP root file `aura-try` as
-`armed\n<ESP-relative .next path>\n` through `aura-try.tmp`. Stage 1 marks it `spent` before it loads the
-candidate, so any failure boots the configured file next time. Older Stage 1 gets the file directly: it is
-written beside the target, verified, the previous file kept as `m1n1/<name>.old` and the new one renamed
-into place.
-
-On the trial boot `aurora-stage2-commit.service` runs once, after `multi-user.target`, when the ESP has an
-`aura-try` marker. It commits only when `/proc/device-tree/chosen/aurora,trial` names the candidate, the
-candidate still matches its receipt, root is on NVMe, no device-tree device is left in deferred probe
-(debugfs `devices_deferred`) and every enabled DCP has a bound driver. It then saves `<name>.prev`, renames
-`.next` over the live file, flushes the ESP, checks the live file's SHA-256 and removes the marker; a failed
-write or read-back puts the previous file back and keeps the candidate. `aurora-stage2-guard.timer` reboots
-a trial boot that has not committed after twelve minutes (a Linux that feeds the watchdog but cannot pass
-the checks), which boots the configured file. After a fallback the commit service logs that once per boot
-and leaves `.next` and `.next.json` for inspection. `journalctl -u aurora-stage2-commit -u
-aurora-stage2-guard` shows what happened.
-
-NixOS generations and rollback:
-
-- The trial is decided by the bootloader install of the configuration that becomes GRUB's default
-  (`nixos-rebuild switch` or `boot`, and `switch --rollback`). Its Stage 2 is the one built with that
-  configuration's kernel. `nixos-rebuild test` installs no bootloader and changes nothing on the ESP.
-- One attempt per candidate image (its SHA-256, recorded in the receipt's `kernel` field), not per kernel
-  version: an image that fell back is never armed again automatically, and any other image (new device
-  trees, aura, U-Boot or m1n1 options) gets its own trial, keeping the failed one as
-  `<name>.failed-<sha256>`.
-- The newest install decides: an armed candidate that never booted is withdrawn, with its attempt record,
-  when a later install selects other bytes, so `nixos-rebuild boot` twice before a reboot trials the second
-  image, and going back to a configuration whose Stage 2 is the live file disarms the newer candidate.
-- A trial boot that has not committed refuses a new install (wait for the commit, or reboot). Once it has
-  committed, the next install may arm the next image.
-- Booting another generation from GRUB does not change Stage 2: every entry boots with the live device
-  trees, which is what the DT ABI guard protects.
-- A switch back to a configuration from before this change runs that configuration's own installer, which
-  replaces the file directly and does not know about `aura-try`. Do that only without an armed trial.
-- Only the file this boot's Stage 1 loads (fedora-aurora#452). A Stage 1 from aura 1.0.0b12 on records the
-  SHA-256 of the image it loaded in `/chosen/aurora,boot-security`, and the target must have it. With an
-  older Stage 1 that has `aura-try`, the target must exist and carry the running Stage 2's version.
-  Otherwise nothing is written to the ESP, the bootloader install still succeeds, and the installer says which
-  file Stage 1 loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin`.
-- Never an older aura: an image whose aura release is older than the running Stage 2's is not installed
-  unless `/var/lib/aurora-stage2/allow-downgrade` exists for that run (`sudo touch` it, then `sudo nixos-rebuild boot`; the install removes it once it has written or armed the older image, since `nixos-rebuild` does not pass the caller's environment through). An armed candidate that never booted and
-  fails either check is withdrawn, even when the same image is installed again.
-
-### DT ABI generations
-
-`kernel/dtb-abi` is the kernel's DT ABI generation, the integer fedora-aurora ships as
-`packages/kernel-aurora/dtb-abi` (currently 1); `overlay.nix` exposes it as the kernel's `auroraDtbAbi`,
-and `modules/aurora.nix` writes it into every generation as `aurora-dtb-abi`. Device trees change within a
-generation; only a change older kernels cannot boot with raises it.
-
-A changed Stage 2 is refused while a configuration GRUB lists (every profile's newest
-`boot.loader.grub.configurationLimit` generations, named profiles under `system-profiles`, and their
-specialisations) has a lower generation. A configuration without `aurora-dtb-abi`, built before this
-change, has the generation of a listed configuration that boots the same kernel store path, or 0. The
-refusal comes from `system.preSwitchChecks` before GRUB's menu changes, again at install time, and again
-before a commit, and names the configurations and the `nix-env --delete-generations` command that removes
-them. Nothing is removed automatically: keep a configuration you know boots. An unchanged Stage 2 is never
-refused, as the listed configurations already boot with it.
-
-So the first kernel update after this lands is refused while a listed configuration from before it has a
-different kernel and a later DT ABI generation: those count as generation 1, as Fedora counts kernels
-without the file.
-
-### What differs from Fedora
-
-The behaviour above is Fedora's, except: the Stage 2 is the one built and checked with the configuration
-instead of one composed from `/boot`; the retained kernels are the configurations GRUB lists instead of
-the installed kernel packages, with same-kernel inheritance for undeclared ones; the guard applies only when
-the ESP file would change; an untried armed candidate is withdrawn by a later install instead of refusing
-it; and there is no `/boot/dtb` link, because each NixOS generation boots its own kernel's trees through
-Stage 2. As on Fedora since fedora-aurora#207, attempts are recorded per image (its SHA-256), so an aura,
-U-Boot or option change gets its own trial on the same kernel; an image that fell back is never armed
-again automatically, while one that committed may be after a rollback to it; and a trial boot that
-committed stages the next image like an ordinary boot.
-
-Recovery: boot the previous NixOS generation from GRUB if the new kernel misbehaves. If a committed Stage 2
-does not boot, restore `m1n1/<name>.prev` (after a trial) or `m1n1/<name>.old` (after a direct update) over
-`m1n1/<name>` from macOS or the recovery environment, and remove `aura-try`.
-
-### Tests
-
-`tests/test_stage2.py` runs the real installer script against a temporary ESP (only the mount and partition
-queries are stubbed) and covers update with backup, no-op, refusal on every failed check, the hand-off to
-the trial updater, DT ABI refusal over listed generations, Stage 1 left untouched, and the channel lock
-rewrite. `stage2/test_nixos_stage2.py` covers the NixOS transactions: arming, the trial-boot commit, fallback
-without re-arming, the guard reboot, the CTXR slot, DT ABI refusal (limits, specialisations, named profiles,
-same-kernel inheritance, a configuration added after arming) and the newest-install rules;
-`stage2/test_bootchain.py` is fedora-aurora's suite for the shared code. `tests/test_stage2_trial.py` runs
-both with the repository tests when `dtc` is installed. `checks.stage2-trial` (CI) runs both suites against
-the packaged copies and checks the units, the pre-switch check and the generation record by evaluation;
-`checks.stage2-tools` shellchecks the installed commands; `images.yml` builds `checks.stage2`, the checked
-Stage 2 itself, next to every image.
-
-### Moving an existing install to the channel (one-time)
-
-Images before Alpha 10 used an exact-commit input. To follow testing:
+To switch between `channel-testing`, `channel-stable`, and `channel-edge` — or
+move an older pinned install onto a channel — change the `inputs.aurora.url`
+ref in `/etc/nixos/flake.nix`, update the lockfile, and switch:
 
 ```sh
-sudo sed -i 's|github:aurora-silicon/nixos-aurora/[0-9a-f]\{40\}|github:aurora-silicon/nixos-aurora/channel-testing|' /etc/nixos/flake.nix
+# Replace channel-testing with channel-stable or channel-edge as desired:
+sudo sed -i -E 's|github:aurora-silicon/nixos-aurora/([^"]+)|github:aurora-silicon/nixos-aurora/channel-testing|' /etc/nixos/flake.nix
 sudo nix flake update aurora --flake /etc/nixos
 sudo nixos-rebuild switch --flake /etc/nixos#aurora
 ```
 
-The first switch installs `aurora-update` and the checked Stage 2 updater;
-later updates use `sudo aurora-update`.
+When switching onto `channel-edge`, also enable the Edge kernel and Mesa stack
+in `/etc/nixos/owner.nix`:
+
+```nix
+aurora.edge.enable = true;
+```
+
+When moving off `channel-edge` back to `channel-testing` or `channel-stable`,
+remove `aurora.edge.enable = true;` (if your image originally came from Edge,
+`machine.nix` sets it, so remove that line or override it with
+`aurora.edge.enable = lib.mkForce false;` in `owner.nix`). On older installs
+that predate `aurora-update`, the first `nixos-rebuild switch` installs
+`aurora-update` and the checked Stage 2 updater; subsequent updates use
+`sudo aurora-update`.
+
+### Rolling back and recovery
+
+- **Previous NixOS generation**: press `Esc` at boot to select an earlier
+  generation in GRUB, or run `sudo nixos-rebuild switch --rollback`.
+- **Announced channel downgrade**: run `sudo aurora-update --allow-downgrade`
+  (the target commit must still be on `main`).
+- **Stage 2 trial diagnostics**: after a kernel or Stage 2 update, check
+  `journalctl -u aurora-stage2-commit -u aurora-stage2-guard`.
+- **Manual ESP Stage 2 recovery**: if a committed Stage 2 fails to boot,
+  restore `m1n1/<name>.prev` (after a trial update) or `m1n1/<name>.old` (after
+  a direct update) over `m1n1/<name>` from macOS or the recovery environment,
+  and remove `aura-try` from the ESP root.
+
+### Binary cache
+
+`nixosModules.default` automatically configures Aurora's signed binary cache
+alongside `cache.nixos.org`:
+
+- **Substituter**: `https://aurorasilicon.org/nixos-aurora/cache`
+- **Public key**: `aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=` (`keys/cache.pub`)
+
+Channel refs advance only after the live cache covers that commit's hardware
+outputs, so installed systems can substitute them without compiling locally.
+
+### Stage 2 on rebuild
+
+`nixosModules.installed` (`modules/installed.nix`) refreshes the ESP Stage 2
+image (`aura`, the kernel's Mac device trees, and U-Boot) on every bootloader
+install (`nixos-rebuild switch`, `boot`, or `switch --rollback`). `nixos-rebuild
+test` does not install a bootloader and leaves the ESP untouched. Stage 1
+(`aurora/stage1.bin`, `aurora/stage1.macho` and the boot object) belongs to the
+installer and is never modified.
+
+- **Layout and target file**: M1–M3 Macs use `m1n1/boot.bin`. Macs with a
+  Mach-O Stage 1 (T8130 and later, T6040 and later) use `m1n1/boot-ctxr.bin`,
+  built with only that board's device trees so it stays within aura's 16 MiB
+  CTXR slot. Older Mach-O installs whose Stage 1 still loads `m1n1/boot.bin`
+  can set `aurora.stage2.bootFile = "boot.bin";` after verifying the loaded
+  file; the updater checks that the target exists and matches what Stage 1
+  loaded before writing anything.
+- **Checks and signing**: build-time validation ensures the Stage 2 image starts
+  with the system's aura build and includes the device trees listed in
+  `aurora.stage2.requiredBoards` (`j700`, `j616s` and `j614s` by default). At
+  install time `aurora-install-stage2` verifies the image digest, confirms the
+  ESP matches the booted FAT partition, skips unchanged files, and refuses to
+  downgrade aura unless `/var/lib/aurora-stage2/allow-downgrade` exists for
+  that run (`sudo touch` it before `sudo nixos-rebuild boot`; it is removed
+  afterward). When `aurora.secureBoot.enable` is set, the Stage 2 image is
+  signed with the owner's Stage 2 key before installation. Set
+  `aurora.stage2.enable = false;` to disable Stage 2 management entirely.
+- **Trial-then-commit on next boot**: with aura Stage 1 1.0.0b4 or later, the
+  updater leaves the working Stage 2 in place, writes `m1n1/<name>.next` with a
+  receipt (`<name>.next.json`), verifies its DTB headers and display aliases
+  (`dcp`, `disp0`), and arms `aura-try` on the ESP root. Stage 1 marks
+  `aura-try` as `spent` before loading the candidate, so a boot failure falls
+  back automatically to the previous Stage 2. On a successful trial boot,
+  `aurora-stage2-commit.service` verifies the receipt, NVMe root, deferred
+  probes, and bound DCP drivers, saves `<name>.prev`, atomically replaces the
+  live file, and removes `aura-try`. If a trial boot does not commit within
+  twelve minutes, `aurora-stage2-guard.timer` reboots into the working Stage 2.
+  Older Stage 1 releases receive a verified direct write with `<name>.old` kept
+  as backup.
+- **Generations and attempts**: attempts are tracked per candidate image
+  SHA-256; an image that fell back is saved as `<name>.failed-<sha256>` and is
+  never re-armed automatically, while a newer candidate replaces an untried
+  armed one. A trial boot that has not yet committed refuses a new install
+  until it commits or reboots. Booting another GRUB generation does not rewrite
+  Stage 2.
+- **DT ABI guard**: every generation records its kernel's DT ABI integer in
+  `aurora-dtb-abi` (from `kernel/dtb-abi`). When Stage 2 would change,
+  `system.preSwitchChecks`, the installer, and the commit service refuse the
+  update if any GRUB-listed generation (across profiles and specialisations)
+  requires an older DT ABI, and print the exact `nix-env --delete-generations`
+  command needed to prune incompatible entries. Nothing is deleted
+  automatically; an unchanged Stage 2 is never refused.
 
 ## Channels and cache publication
 
-One cumulative cache serves both channels. Deploying a cache release can advance
-`channel-testing`; `promote.yml` advances `channel-stable` after its approval,
-soak-time and signed-cache coverage checks. Both move a channel only to a commit
-on `main`, as installed systems require. The `channels` branch records the
-live release and channel history in `channels.json`.
+One cumulative cache serves all three channels (`channel-testing`,
+`channel-stable` and `channel-edge`). Deploying a cache release can advance
+`channel-testing` or `channel-edge`; `promote.yml` advances `channel-stable`
+after its approval, soak-time and signed-cache coverage checks. All channel
+advances move only to a commit on `main`, as installed systems require. The
+`channels` branch records the live release and channel history in
+`channels.json`.
 
 Build jobs export **unsigned** candidate caches. Collection checks eligible source
 commits and artifact digests, verifies build attestations where emitted, requires
@@ -299,6 +228,21 @@ See [development](development.md) for local checks and the
 [shared update policy](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/updates.md)
 for cross-distribution signing procedures. Artifact verification and physical
 installation or hardware qualification remain separate results.
+
+### Tests
+
+`tests/test_stage2.py` runs the real installer script against a temporary ESP (only the mount and partition
+queries are stubbed) and covers update with backup, no-op, refusal on every failed check, the hand-off to
+the trial updater, DT ABI refusal over listed generations, Stage 1 left untouched, and the channel lock
+rewrite. `stage2/test_nixos_stage2.py` covers the NixOS transactions: arming, the trial-boot commit, fallback
+without re-arming, the guard reboot, the CTXR slot, DT ABI refusal (limits, specialisations, named profiles,
+same-kernel inheritance, a configuration added after arming) and the newest-install rules;
+`stage2/test_bootchain.py` is fedora-aurora's suite for the shared code (`stage2/provenance.json` records
+the upstream commit and digests, and a test fails if the copies drift). `tests/test_stage2_trial.py` runs
+both with the repository tests when `dtc` is installed. `checks.stage2-trial` (CI) runs both suites against
+the packaged copies and checks the units, the pre-switch check and the generation record by evaluation;
+`checks.stage2-tools` shellchecks the installed commands; `images.yml` builds `checks.stage2`, the checked
+Stage 2 itself, next to every image.
 
 ## Edge
 

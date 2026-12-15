@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Sync the most recently updated regular user's ~/.config/monitors.xml into
+# GDM's greeter config directory (/var/lib/gdm/seat*/config/monitors.xml and,
+# if present, /var/lib/gdm/.config/monitors.xml) so display scaling and layout
+# choices carry over to the GDM login screen.
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import pwd
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+MAX_BYTES = 256 * 1024
+GDM_ROOT = Path('/var/lib/gdm')
+
+
+def is_human_account(pw: pwd.struct_passwd) -> bool:
+    if not (1000 <= pw.pw_uid < 60000):
+        return False
+    shell = pw.pw_shell or ''
+    if shell.endswith(('nologin', '/false')):
+        return False
+    return bool(pw.pw_dir)
+
+
+def is_gdm_uid(uid: int, gdm_root: Path = GDM_ROOT) -> bool:
+    if uid == 0:
+        return False
+    try:
+        pw = pwd.getpwuid(uid)
+        if pw.pw_name == 'gdm' or pw.pw_name.startswith('gdm-greeter'):
+            return True
+    except KeyError:
+        pass
+    for cfg in gdm_config_dirs(gdm_root):
+        try:
+            if os.lstat(cfg).st_uid == uid:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def gdm_config_dirs(gdm_root: Path = GDM_ROOT) -> list[Path]:
+    dirs: list[Path] = []
+    if not gdm_root.is_dir() or gdm_root.is_symlink():
+        return dirs
+    for seat in sorted(gdm_root.glob('seat*')):
+        if seat.is_symlink() or not seat.is_dir():
+            continue
+        cfg = seat / 'config'
+        if cfg.is_dir() and not cfg.is_symlink():
+            dirs.append(cfg)
+    legacy = gdm_root / '.config'
+    if legacy.is_dir() and not legacy.is_symlink():
+        dirs.append(legacy)
+    return dirs
+
+
+def read_valid_monitors_xml(path: Path, expected_uid: int) -> tuple[int, bytes] | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if st.st_uid != expected_uid:
+            return None
+        if st.st_size <= 0 or st.st_size > MAX_BYTES:
+            return None
+        data = os.read(fd, MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+    if len(data) == 0 or len(data) > MAX_BYTES:
+        return None
+    # Reject DOCTYPE / entity declarations before parsing.
+    if b'<!DOCTYPE' in data or b'<!ENTITY' in data:
+        return None
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return None
+    if root.tag != 'monitors' or root.find('configuration') is None:
+        return None
+    return (st.st_mtime_ns, data)
+
+
+def find_latest_user_monitors(accounts: list[pwd.struct_passwd] | None = None) -> bytes | None:
+    if accounts is None:
+        accounts = pwd.getpwall()
+    best_mtime = -1
+    best_data: bytes | None = None
+    for pw in accounts:
+        if not is_human_account(pw):
+            continue
+        home = Path(pw.pw_dir)
+        cfg = home / '.config'
+        if home.is_symlink() or cfg.is_symlink():
+            continue
+        found = read_valid_monitors_xml(cfg / 'monitors.xml', pw.pw_uid)
+        if found is None:
+            continue
+        mtime_ns, data = found
+        if mtime_ns > best_mtime:
+            best_mtime = mtime_ns
+            best_data = data
+    return best_data
+
+
+def sync_to_dir(cfg_dir: Path, data: bytes) -> bool:
+    try:
+        dir_st = os.lstat(cfg_dir)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(dir_st.st_mode):
+        return False
+
+    dst = cfg_dir / 'monitors.xml'
+    try:
+        existing_fd = os.open(dst, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            existing = os.read(existing_fd, MAX_BYTES + 1)
+            if hashlib.sha256(existing).digest() == hashlib.sha256(data).digest():
+                return False
+        finally:
+            os.close(existing_fd)
+    except OSError:
+        pass
+
+    tmp_path: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix='.monitors.xml.', dir=cfg_dir)
+        tmp_path = Path(tmp_name)
+        try:
+            os.write(fd, data)
+            os.fchmod(fd, 0o644)
+            if os.geteuid() == 0:
+                os.fchown(fd, dir_st.st_uid, dir_st.st_gid)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, dst)
+        tmp_path = None
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return False
+
+    restorecon = shutil.which('restorecon')
+    if restorecon:
+        subprocess.run([restorecon, '-q', str(dst)], check=False)
+    return True
+
+
+def is_human_uid(uid: int) -> bool:
+    if not (1000 <= uid < 60000):
+        return False
+    try:
+        return is_human_account(pwd.getpwuid(uid))
+    except KeyError:
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description='Sync the latest user monitors.xml to GDM greeter config.')
+    parser.add_argument('--uid', type=int, default=None,
+                        help='Only sync when this UID is a GDM greeter user.')
+    parser.add_argument('--from-uid', type=int, default=None,
+                        help='Only sync when this UID is a regular human user.')
+    parser.add_argument('--gdm-root', type=Path, default=GDM_ROOT,
+                        help='GDM state root (default: /var/lib/gdm).')
+    args = parser.parse_args(argv)
+
+    if args.uid is not None and not is_gdm_uid(args.uid, args.gdm_root):
+        return 0
+    if args.from_uid is not None and not is_human_uid(args.from_uid):
+        return 0
+
+    targets = gdm_config_dirs(args.gdm_root)
+    if not targets:
+        return 0
+
+    data = find_latest_user_monitors()
+    if data is None:
+        return 0
+
+    for cfg_dir in targets:
+        sync_to_dir(cfg_dir, data)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -20,6 +20,28 @@ class BuildImportTests(unittest.TestCase):
                     'head_repository': {'full_name': module.REPOSITORY},
                     'path': '.github/workflows/checks.yml', 'event': 'workflow_dispatch'}
 
+    def test_firefox_import_matches_desktop_profiles_on_each_channel(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            base = module.EDGE_IMAGE_PACKAGES if channel == 'edge' else module.IMAGE_PACKAGES
+            self.assertNotIn('firefox', base)
+            for desktop in (None, 'minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    extra = ('firefox',) if desktop in ('gnome', 'kde') else ()
+                    self.assertEqual(module.image_packages(channel, desktop), base + extra)
+
+    def test_all_images_request_the_native_uboot_export_once(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            for desktop in (None, 'minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    self.assertEqual(module.image_packages(channel, desktop).count('uboot'), 1)
+
+    def test_firefox_and_uboot_allow_normal_substitution_without_candidates(self):
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}, 'uboot': {}}), \
+             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}):
+            proof = module.import_build(self.commit, ['firefox', 'uboot'])
+        self.assertEqual(proof['inputs'], [])
+        self.assertEqual(proof['narHashes'], {})
+
     def test_image_import_accepts_only_the_explicit_commit(self):
         module.validate_run(self.run, self.commit)
         with self.assertRaises(ValueError):
@@ -85,6 +107,27 @@ class BuildImportTests(unittest.TestCase):
             self.assertTrue(any(call.args[0][:3] == ['nix', 'copy', '--no-check-sigs']
                                 for call in run.call_args_list))
 
+    def test_shared_kernel_prefers_newest_run_then_collector_order(self):
+        shared = {'drvPath': 'linux.drv', 'outputs': ['out', 'modules', 'dev']}
+        expected = {'kernel': shared, 'kernel-edge': {**shared, 'outputs': ['modules', 'dev', 'out']}}
+        available = {
+            'nix-kernel-edge-closure': [({'id': 5}, 'edge5'), ({'id': 4}, 'edge4')],
+            'nix-kernel-closure': [({'id': 4}, 'regular4')],
+        }
+        for name in expected:
+            with self.subTest(name=name):
+                candidates = module.candidates_for(name, expected, available)
+                self.assertEqual([artifact for _, artifact, _ in candidates], ['edge5', 'regular4', 'edge4'])
+
+    def test_distinct_derivation_or_partial_outputs_never_supply_the_other_kernel(self):
+        shared = {'drvPath': 'linux.drv', 'outputs': ['out', 'modules', 'dev']}
+        for other in ({**shared, 'drvPath': 'edge.drv'}, {**shared, 'outputs': ['out', 'modules']}):
+            expected = {'kernel': shared, 'kernel-edge': other}
+            for name, alias in (('kernel', 'kernel-edge'), ('kernel-edge', 'kernel')):
+                with self.subTest(name=name, other=other):
+                    available = {f'nix-{alias}-closure': [({'id': 4}, 'other')]}
+                    self.assertEqual(module.candidates_for(name, expected, available), [])
+
     def test_gcp_built_kernel_passes_gcp_invocations_and_records_provenance(self):
         path = '/nix/store/' + 'b' * 32 + '-kernel'
         expected = {'kernel': {'drvPath': '/nix/store/current-kernel.drv', 'outputs': [path]}}
@@ -133,7 +176,13 @@ class BuildImportTests(unittest.TestCase):
                  patch.object(module.subprocess, 'check_output', return_value=json.dumps({
                      path: {'narHash': 'sha256-' + 'B' * 43 + '='}})):
                 proof = module.import_build(self.commit, ['kernel'])
-            self.assertEqual(seen_invocations, [{uri: 73}])
+                expected['kernel-edge'] = expected['kernel']
+                edge = module.import_build(self.commit, ['kernel-edge'])
+            self.assertEqual(seen_invocations, [{uri: 73}, {uri: 73}])
+            self.assertEqual(edge['inputs'][0], {
+                **proof['inputs'][0], 'package': 'kernel-edge', 'source_package': 'kernel',
+            })
+            self.assertEqual(edge['narHashes'], proof['narHashes'])
             self.assertEqual(proof['inputs'][0]['gcp_provenance'], {
                 'schema': 1, 'source_sha': self.commit, 'run_id': 42,
                 'invocation_uri': uri, 'job_id': 73,

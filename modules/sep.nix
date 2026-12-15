@@ -91,11 +91,13 @@ in {
           '';
         }
         {
-          sudo.fprintAuth = true;
-          polkit-1.fprintAuth = true;
-          login.fprintAuth = false;
-          su.fprintAuth = false;
-          sshd = lib.mkIf config.services.openssh.enable { fprintAuth = false; };
+          # Priority 999 beats the per-service mkDefault false above while still
+          # allowing plain user overrides (`sudo.fprintAuth = false;`).
+          sudo.fprintAuth = lib.mkOverride 999 true;
+          polkit-1.fprintAuth = lib.mkOverride 999 true;
+          login.fprintAuth = lib.mkDefault false;
+          su.fprintAuth = lib.mkDefault false;
+          sshd = lib.mkIf config.services.openssh.enable { fprintAuth = lib.mkDefault false; };
         }
       ];
       systemd.sockets.aurora-touchid-rearm = {
@@ -178,7 +180,7 @@ in {
         HandlePowerKeyLongPress = lib.mkDefault "poweroff";
       };
       environment.etc."xdg/powerdevilrc" = lib.mkIf config.services.desktopManager.plasma6.enable {
-        source = ../sep/powerdevilrc;
+        source = lib.mkDefault ../sep/powerdevilrc;
       };
       # One mem request; preserve explicit kernel/user mode selection.
       # mkDefault leaves owner settings authoritative. MemorySleepMode was
@@ -292,6 +294,10 @@ in {
       };
     }
     (lib.mkIf cfg.greeterFingerprint.enable {
+      assertions = [{
+        assertion = config.services.displayManager.gdm.enable;
+        message = "aurora.sep.greeterFingerprint.enable requires GDM (services.displayManager.gdm.enable = true).";
+      }];
       systemd.services.aurora-sep-greeter-fingerprint = {
         description = "Offer fingerprint at the GNOME login screen";
         documentation = [ "file://${pkgs.aurora-sep}/share/doc/aurora-sep/README.md" ];

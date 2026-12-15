@@ -108,6 +108,9 @@ let
 
             libdrm
             libgbm
+            # GE expects WinePulse's audio clients in the host runtime.
+            libpulseaudio
+            alsa-lib
             udev
             libudev0-shim
             libva

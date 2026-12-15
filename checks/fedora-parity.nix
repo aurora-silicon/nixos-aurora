@@ -34,6 +34,29 @@ let
           config.aurora.desktop != "gnome"
           || lib.hasInfix "[org.gnome.shell.keybindings]\ntoggle-overview=['XF86LaunchA']"
             config.services.desktopManager.gnome.extraGSettingsOverrides;
+        "aurora-gnome-topbar splits the GNOME clock around display cutouts, as on Fedora and ALARM" =
+          config.aurora.desktop != "gnome"
+          || (lib.elem value.pkgs.aurora-gnome-topbar config.environment.systemPackages
+            && lib.hasInfix "enabled-extensions=['aurora-topbar@aurorasilicon.org']"
+              config.services.desktopManager.gnome.extraGSettingsOverrides
+            && lib.any (db: (db.lockAll or false)
+              && (db.settings."org/gnome/shell".disable-user-extensions or true) == false
+              && lib.elem "aurora-topbar@aurorasilicon.org"
+                (db.settings."org/gnome/shell".enabled-extensions or [ ]))
+              config.programs.dconf.profiles.gdm.databases
+            && lib.elem "graphical-session-pre.target"
+              config.systemd.user.services.aurora-gnome-topbar-enable.wantedBy
+            && lib.elem "org.gnome.Shell@user.service"
+              config.systemd.user.services.aurora-gnome-topbar-enable.before
+            && lib.any (lib.hasInfix "aurora-gdm-monitors-sync")
+              (config.systemd.services.display-manager.serviceConfig.ExecStartPre or [ ]));
+        "GNOME installs include the Extensions app, as on Fedora, ALARM and Debian" =
+          config.aurora.desktop != "gnome"
+          || (if value.pkgs ? gnome-extensions-app
+            then lib.elem value.pkgs.gnome-extensions-app config.environment.systemPackages
+            else lib.elem value.pkgs.gnome-shell config.environment.systemPackages
+              && lib.versionOlder value.pkgs.gnome-shell.version "51"
+              && !(lib.elem "-Dextensions_app=false" (value.pkgs.gnome-shell.mesonFlags or [ ])));
         "/dev/accel is group accel, mode 0660, with the session user's ACL, without aurora.ane, as on Fedora and ALARM" =
           config.users.groups ? accel
           && lib.any (package: (package.name or "") == "aurora-accel-rules"
@@ -41,6 +64,12 @@ let
             config.services.udev.packages
           && config.systemd.services.aurora-accel-permissions.enable
           && lib.elem "multi-user.target" config.systemd.services.aurora-accel-permissions.wantedBy;
+        "16 KiB kernels demote 32 MiB PMD THP to madvise, enable 2 MiB contpte mTHP, and cap khugepaged max_ptes_none at 256, as on Fedora, ALARM and Debian" =
+          lib.any (package: (package.name or "") == "aurora-mthp-2m"
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/hugepages-32768kB/enabled - - - - madvise" (package.text or "")
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled - - - - always" (package.text or "")
+            && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none - - - - 256" (package.text or ""))
+            config.systemd.tmpfiles.packages;
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;

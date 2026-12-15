@@ -19,6 +19,12 @@
 { config, lib, pkgs, ... }:
 let
   udevadm = "${config.boot.initrd.systemd.package}/bin/udevadm";
+  auroraSplashEnabled = config.boot.plymouth.enable && config.boot.plymouth.theme == "aurora";
+  prepareSplashGeometry = ''
+    PATH=${lib.makeBinPath [ pkgs.coreutils ]} ${pkgs.runtimeShell} \
+      ${pkgs.plymouth-theme-aurora}/libexec/aurora-plymouth \
+      ${pkgs.plymouth-theme-aurora}/share/plymouth/themes/aurora
+  '';
   readlink = "${pkgs.coreutils}/bin/readlink";
   earlyKms = pkgs.writeShellScript "aurora-early-kms" ''
     set -u
@@ -27,10 +33,11 @@ let
       [ -r "$dev/modalias" ] || continue
       read -r alias < "$dev/modalias" || continue
       case "$alias" in
-        *Capple,display-subsystem*|*Capple,dcp*) ;;
+        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*) ;;
         # appledrm waits for every DCP; an external one binds only after its
-        # Type-C PHY, whose retimer or PD controller sits on an I2C bus.
-        *Capple,*atcphy*|*Capple,*-i2cC*|*Capple,i2c) ;;
+        # Type-C/DP PHY, display crossbar, I2C/SPMI PD controller, and for
+        # Thunderbolt/USB4 dock displays the ACIO/NHI controllers.
+        *Capple,*atcphy*|*Capple,*-dp-phy|*Capple,*-dp-phyC*|*Capple,*-combo-phy|*Capple,*-combo-phyC*|*Capple,*-dptx-phy|*Capple,*-dptx-phyC*|*Capple,*-display-crossbar|*Capple,*-display-crossbarC*|*Capple,*-i2cC*|*Capple,i2c|*Capple,*spmi|*Capple,*spmiC*|*Capple,*-usb4-acio|*Capple,*-usb4-acioC*|*Capple,*-usb4-nhi|*Capple,*-usb4-nhiC*) ;;
         *) continue ;;
       esac
       devices+=("$(${readlink} -f "$dev")")
@@ -44,6 +51,7 @@ let
     # more to start and the root file system does not need them. Plymouth
     # adds appledrm's card from its udev add event.
     ${udevadm} trigger --action=add "''${devices[@]}"
+    ${udevadm} trigger --action=add --subsystem-match=spmi --subsystem-match=i2c --subsystem-match=typec --subsystem-match=thunderbolt
     ${udevadm} trigger --action=add --subsystem-match=drm
   '';
   # Before the pivot: wait, briefly, for appledrm's DRM card and for udev to
@@ -77,19 +85,14 @@ in {
   # pixel; Plymouth's own 2x scale on Retina panels would double it.
   boot.plymouth.extraConfig = lib.mkIf (config.boot.plymouth.theme == "aurora") "DeviceScale=1";
   # Each boot supplies the live DT geometry, including image builds and
-  # rebuilds done on another machine. Keep the store and /etc immutable.
-  boot.initrd.systemd.services.plymouth-start.preStart = lib.mkIf
-    (config.boot.plymouth.enable && config.boot.plymouth.theme == "aurora") (lib.mkAfter ''
-      PATH=${lib.makeBinPath [ pkgs.coreutils ]} ${pkgs.runtimeShell} \
-        ${pkgs.plymouth-theme-aurora}/libexec/aurora-plymouth \
-        ${pkgs.plymouth-theme-aurora}/share/plymouth/themes/aurora
-    '');
-  systemd.services.plymouth-start.preStart = lib.mkIf
-    (config.boot.plymouth.enable && config.boot.plymouth.theme == "aurora") ''
-      PATH=${lib.makeBinPath [ pkgs.coreutils ]} ${pkgs.runtimeShell} \
-        ${pkgs.plymouth-theme-aurora}/libexec/aurora-plymouth \
-        ${pkgs.plymouth-theme-aurora}/share/plymouth/themes/aurora
-    '';
+  # rebuilds done on another machine. Guard the whole unit definition so
+  # disabling Plymouth leaves no empty plymouth-start.service behind.
+  boot.initrd.systemd.services.plymouth-start = lib.mkIf auroraSplashEnabled {
+    preStart = lib.mkAfter prepareSplashGeometry;
+  };
+  systemd.services.plymouth-start = lib.mkIf auroraSplashEnabled {
+    preStart = prepareSplashGeometry;
+  };
 
   # Plasma Login, like GDM, owns the splash until its greeter starts. Its
   # display-manager.service is an alias, not a second service definition.

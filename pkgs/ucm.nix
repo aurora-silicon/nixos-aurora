@@ -20,8 +20,10 @@ in symlinkJoin {
   paths = [ models alsa-ucm-conf ];
   postBuild = ''
     test "$(cat "$out/.aurora-ucm-commit")" = ${pin.commit}
-    grep -qF 'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' \
+    grep -qF 'Include.arraymic.File "/conf.d/aop_audio/ArrayMic.conf"' \
       "$out/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf"
+    grep -qF 'Include.micjack.File "/conf.d/aop_audio/MicJack.conf"' \
+      "$out/share/alsa/ucm2/conf.d/aop_audio/ArrayMic.conf"
     grep -qF 'JackControl "Internal Mic Jack"' \
       "$out/share/alsa/ucm2/conf.d/aop_audio/MicJack.conf"
     test -f "$out/share/alsa/ucm2/conf.d/macaudio/MacBook Neo J700.conf"
