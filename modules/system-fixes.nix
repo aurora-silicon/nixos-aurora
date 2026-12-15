@@ -66,6 +66,14 @@ in {
         DefaultTimeoutStopSec=10s
         DefaultTimeoutAbortSec=5s
       '';
+      # Raise systemd's mount-monitor-dispatch burst above its 5/s default
+      # (same drop-in as Fedora, ALARM, and Debian) so early-boot API and
+      # local-fs mounts do not trip mount_subsystem_ratelimited() twice in a
+      # row and stall sysinit.target / basic.target / graphical.target by >1.1 s.
+      environment.etc."systemd/system.conf.d/90-aurora-mount-ratelimit.conf".text = lib.mkDefault ''
+        [Manager]
+        ManagerEnvironment=SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50
+      '';
       # Mount binfmt_misc eagerly before local-fs.target completes so
       # systemd-binfmt does not stall sysinit.target for ~1 s waiting on the
       # automount ratelimit.
