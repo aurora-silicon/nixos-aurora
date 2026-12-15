@@ -101,6 +101,7 @@
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;
+        camera-denoise-framing = pkgs.aurora-camera-denoise-framing;
         kbd-light = pkgs.aurora-kbd-light;
         panel-nits = pkgs.aurora-panel-nits;
         nvram = pkgs.aurora-nvram;

@@ -121,11 +121,14 @@ let
           && lib.elem config.aurora.fexMesa.package config.systemd.services.aurora-fex-mesa.restartTriggers;
         "the camera denoise filter starts with every PipeWire session" = config.aurora.cameraDenoise.enable
           && config.services.pipewire.enable
-          && lib.elem value.pkgs.aurora-camera-denoise config.systemd.packages
+          && lib.elem config.aurora.cameraDenoise.package config.systemd.packages
           && lib.elem "pipewire.service" config.systemd.user.services.aurora-camera-denoise.wantedBy;
+        "desktop profiles ship Center Stage framing, matching Fedora and Debian" =
+          config.aurora.cameraDenoise.framing.enable == (config.aurora.desktop != "minimal")
+          && config.aurora.cameraDenoise.package.enableFraming == (config.aurora.desktop != "minimal");
         "the camera denoise unit skips root and system users, as on Fedora and ALARM" =
-          value.pkgs.aurora-camera-denoise.doCheck
-          && value.pkgs.aurora-camera-denoise.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
+          config.aurora.cameraDenoise.package.doCheck
+          && config.aurora.cameraDenoise.package.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
         "the keyboard backlight follows the light sensor from boot" = config.aurora.kbdLight.enable
           && lib.elem value.pkgs.aurora-kbd-light config.systemd.packages
           && lib.elem value.pkgs.aurora-kbd-light config.services.udev.packages

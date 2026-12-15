@@ -17,6 +17,12 @@ let
   noSpeakerUpgrade = installed.extendModules {
     modules = [ { aurora.speakerguardd.upgrade.enable = false; } ];
   };
+  minimalWithFraming = installed.extendModules {
+    modules = [ { aurora.cameraDenoise.framing.enable = true; } ];
+  };
+  kdeWithoutFraming = (makeSystem "kde").extendModules {
+    modules = [ { aurora.cameraDenoise.framing.enable = false; } ];
+  };
   userOverrides = (makeSystem "kde").extendModules {
     modules = [ {
       programs.firefox.enable = false;
@@ -131,6 +137,11 @@ assert lib.assertMsg
     && !(refusesAvdFirmware installed) && refusesAvdFirmware olderAvdFirmware
     && lib.hasInfix "('v4-t0', 0x10000, '" (builtins.readFile ../firmware/check-avd.py))
   "The kernel must require the avd-fw whose 64 KiB v4 image fits the T8122 SRAM window, and refuse an older one";
+assert lib.assertMsg
+  (!installed.config.aurora.cameraDenoise.package.enableFraming
+    && minimalWithFraming.config.aurora.cameraDenoise.package.enableFraming
+    && !kdeWithoutFraming.config.aurora.cameraDenoise.package.enableFraming)
+  "aurora.cameraDenoise.framing.enable must toggle between the framing and lean camera-denoise packages";
 assert lib.assertMsg
   ((awdl.config.environment.etc.${awdlSleepHook}.source or null)
       == "${awdl.pkgs.omdrop-awdl}/lib/systemd/system-sleep/omdrop-awdl"

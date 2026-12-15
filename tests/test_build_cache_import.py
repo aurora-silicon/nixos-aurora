@@ -37,10 +37,59 @@ class BuildImportTests(unittest.TestCase):
 
     def test_firefox_and_uboot_allow_normal_substitution_without_candidates(self):
         with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}, 'uboot': {}}), \
-             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}):
+             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': [], 'artifacts': []}):
             proof = module.import_build(self.commit, ['firefox', 'uboot'])
         self.assertEqual(proof['inputs'], [])
         self.assertEqual(proof['narHashes'], {})
+
+    def test_recent_firefox_skips_older_runs(self):
+        firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
+        responses = [{'workflow_runs': [{**self.run, 'id': 1}]},
+                     {'total_count': 1, 'artifacts': [firefox]}]
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}}), \
+             patch.object(module.cache_inputs, 'gh_json', side_effect=responses), \
+             patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+             patch.object(module.cache_inputs, 'authenticated_artifact') as auth, \
+             patch.object(module.cache_inputs, 'verified_cache', return_value=None):
+            module.import_build(self.commit, ['firefox'])
+        auth.assert_called_once_with(firefox, self.commit)
+
+    def test_older_lookup_ignores_expired_unlinked_and_recent_uploads(self):
+        firefox = {'name': 'nix-firefox-closure', 'expired': False}
+        listing = {'artifacts': [firefox, {**firefox, 'workflow_run': {'id': 1}},
+                                 {**firefox, 'expired': True, 'workflow_run': {'id': 2}}]}
+        with patch.object(module.cache_inputs, 'gh_json', side_effect=[listing]):
+            self.assertEqual(module.older_firefox_runs([{'id': 1}]), [])
+
+    def test_desktop_recovers_only_firefox_from_an_older_validated_run(self):
+        expected = {'firefox': {}, 'uboot': {}}
+        firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
+        recent = [{**self.run, 'id': i, 'conclusion': 'cancelled'} for i in range(10, 110)]
+        history = [{**self.run, 'id': 1}, {**self.run, 'id': 2, 'event': 'pull_request'}]
+        actions = f'repos/{module.REPOSITORY}/actions'
+        responses = {
+            f'{actions}/workflows/checks.yml/runs?per_page=100': {'workflow_runs': recent},
+            f'{actions}/artifacts?name=nix-firefox-closure&per_page=100': {
+                'artifacts': [{**firefox, 'id': i, 'workflow_run': {'id': i}} for i in (1, 2)]},
+            f'{actions}/workflows/checks.yml/runs?status=success&per_page=100': {'workflow_runs': history},
+            f'{actions}/runs/1/artifacts?per_page=100': {'total_count': 3, 'artifacts': [
+                {**firefox, 'id': 41}, firefox, {**firefox, 'id': 43, 'name': 'nix-uboot-closure'}]},
+        }
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+             patch.object(module.cache_inputs, 'gh_json', side_effect=responses.__getitem__), \
+             patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+             patch.object(module.cache_inputs, 'authenticated_artifact') as auth, \
+             patch.object(module.cache_inputs, 'verified_cache', return_value=None) as verify:
+            proof = module.import_build(self.commit, ['firefox', 'uboot'])
+        auth.assert_called_once_with(firefox, self.commit)
+        verify.assert_called_once_with(auth.return_value.__enter__.return_value, expected['firefox'])
+        self.assertEqual(proof['inputs'], [])
+
+    def test_native_import_without_firefox_never_queries_older_runs(self):
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'uboot': {}}), \
+             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}) as api:
+            module.import_build(self.commit, ['uboot'])
+        api.assert_called_once_with(f'repos/{module.REPOSITORY}/actions/workflows/checks.yml/runs?per_page=100')
 
     def test_image_import_accepts_only_the_explicit_commit(self):
         module.validate_run(self.run, self.commit)
