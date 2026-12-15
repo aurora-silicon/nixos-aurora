@@ -106,7 +106,7 @@ that predate `aurora-update`, the first `nixos-rebuild switch` installs
 `nixosModules.default` automatically configures Aurora's signed binary cache
 alongside `cache.nixos.org`:
 
-- **Substituter**: `https://aurorasilicon.org/nixos-aurora/cache`
+- **Substituter**: `https://pkgs.aurorasilicon.org/nixos-aurora/cache`
 - **Public key**: `aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=` (`keys/cache.pub`)
 
 Channel refs advance only after the live cache covers that commit's hardware
