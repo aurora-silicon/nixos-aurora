@@ -54,7 +54,18 @@ in {
       systemd.settings.Manager = {
         RebootWatchdogSec = lib.mkDefault "2min";
         KExecWatchdogSec = lib.mkDefault "2min";
+        # Bound shutdown/reboot stop and device timeouts (same policy as
+        # Fedora, ALARM, and Debian). Units needing longer override
+        # TimeoutStopSec= in their own unit.
+        DefaultTimeoutStopSec = lib.mkDefault "15s";
+        DefaultTimeoutAbortSec = lib.mkDefault "10s";
+        DefaultDeviceTimeoutSec = lib.mkDefault "30s";
       };
+      environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text = lib.mkDefault ''
+        [Manager]
+        DefaultTimeoutStopSec=10s
+        DefaultTimeoutAbortSec=5s
+      '';
       # Mount binfmt_misc eagerly before local-fs.target completes so
       # systemd-binfmt does not stall sysinit.target for ~1 s waiting on the
       # automount ratelimit.
