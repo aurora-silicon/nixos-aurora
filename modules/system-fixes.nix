@@ -55,6 +55,10 @@ in {
         RebootWatchdogSec = lib.mkDefault "2min";
         KExecWatchdogSec = lib.mkDefault "2min";
       };
+      # Mount binfmt_misc eagerly before local-fs.target completes so
+      # systemd-binfmt does not stall sysinit.target for ~1 s waiting on the
+      # automount ratelimit.
+      systemd.services.systemd-binfmt.wants = [ "proc-sys-fs-binfmt_misc.mount" ];
     }
     (lib.mkIf config.aurora.systemFixes.malcontentSignal {
       systemd.units = lib.genAttrs (map (name: "${name}.service")
