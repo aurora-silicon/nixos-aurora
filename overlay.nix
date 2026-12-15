@@ -621,7 +621,7 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora22";
+    version = "${pins.aurora-audio.version}-aurora23";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
@@ -639,17 +639,18 @@ in {
     # nixpkgs' fixup phase rewrites /usr paths to this output first.
     postFixup = (old.postFixup or "") + ''
       wp="$out/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
-      # No speaker graph, speaker FIR or speaker rule of the Asahi stack.
+      # No speaker graph, speaker FIR or speaker rule of the Asahi stack (ignore comments).
       test -z "$(find "$out/share/asahi-audio" \( -name 'graph*.json' -o -name '*.wav' \) -print)"
-      if grep -Eq 'graph[^"/]*\.json|RawSpeakers|asahi-lock-volume' "$wp"; then
+      if grep -Ev '^[[:space:]]*#' "$wp" | grep -Eq 'graph[^"/]*\.json|RawSpeakers|asahi-lock-volume'; then
         echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
       fi
       test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
       grep -qF 'session.dont-restore-off-profile = true' "$wp"
       grep -qF 'event:get_properties () ["node.name"]' \
         "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
-      ! grep -qF 'event:get_subject ().properties' \
-        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+      ! awk '/asahi-jack-switch-node-removed/,/\}:register \(\)/' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua" \
+        | grep -qF 'event:get_subject ().properties'
       # Every filter the rules create is installed: the microphone graphs.
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
@@ -659,6 +660,8 @@ in {
       test -s "$out/share/wireplumber/scripts/device/asahi-headphone-law.lua"
       test -s "$out/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
       test -s "$out/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+      test -s "$out/share/wireplumber/scripts/node/aurora-speaker-default.lua"
+      grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
       test -s "$out/share/asahi-audio/j714/headphones.json"
       for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
         test -s "$out/share/asahi-audio/$board/mic.json"
