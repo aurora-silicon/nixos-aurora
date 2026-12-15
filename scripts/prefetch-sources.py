@@ -60,6 +60,7 @@ NEEDS = {
     'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
     'cec': ['aurora-cec'],
+    'libinput': [],  # overlay.nix pins both the release and patch archive directly
     'libfprint': ['libfprint'],
     'fprintd': [],  # nixpkgs' pinned release, with the local companion patch
     'avd-fw': ['avd-fw'],
@@ -82,6 +83,7 @@ NEEDS = {
     'neo-platform': ['aurora-neo-platform-config'],
     'aurora-bless': ['aurora-bless'],
     'camera-denoise': ['camera-denoise'],
+    'camera-denoise-framing': ['camera-denoise'],
     'kbd-light': ['kbd-light'],
     'panel-nits': ['aurora-bless'],
     'nvram': ['aurora-bless'],
