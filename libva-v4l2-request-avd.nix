@@ -26,8 +26,10 @@ stdenv.mkDerivation {
   '';
 
   postInstall = ''
-    # Aurora kernels name the AGX render node driver "aurora".
+    # Aurora kernels name the AGX render node driver "aurora" (drm/asahi) or
+    # "aurora-agx" (drm/aurora).
     ln -s v4l2_request_drv_video.so "$out/lib/dri/aurora_drv_video.so"
+    ln -s v4l2_request_drv_video.so "$out/lib/dri/aurora-agx_drv_video.so"
   '';
 
   doInstallCheck = true;
@@ -36,6 +38,8 @@ stdenv.mkDerivation {
     test ! -e "$out/lib/dri/asahi_drv_video.so"
     test -L "$out/lib/dri/aurora_drv_video.so"
     test "$(readlink "$out/lib/dri/aurora_drv_video.so")" = v4l2_request_drv_video.so
+    test -L "$out/lib/dri/aurora-agx_drv_video.so"
+    test "$(readlink "$out/lib/dri/aurora-agx_drv_video.so")" = v4l2_request_drv_video.so
   '';
 
   meta = {

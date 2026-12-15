@@ -34,7 +34,7 @@ class PayloadFixture:
         for name in ('aurora', 'asahi', 'zink', 'swrast'):
             self.write('lib/dri/' + name + '_dri.so', elf)
         self.write('lib/dri/v4l2_request_drv_video.so', elf)
-        for alias in ('aurora_drv_video.so', 'asahi_drv_video.so'):
+        for alias in ('aurora_drv_video.so', 'aurora-agx_drv_video.so', 'asahi_drv_video.so'):
             (self.root / 'lib/dri' / alias).symlink_to('v4l2_request_drv_video.so')
         for path, lib in (('vulkan/icd.d/asahi_icd.aarch64.json', 'libvulkan_asahi.so'),
                           ('vulkan/icd.d/lvp_icd.aarch64.json', 'libvulkan_lvp.so'),
@@ -231,5 +231,10 @@ class RepositoryValidationTests(PayloadFixture, unittest.TestCase):
 
     def test_missing_vaapi_driver_is_rejected(self):
         (self.root / 'lib/dri/aurora_drv_video.so').unlink()
+        with self.assertRaises(FileNotFoundError):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_aurora_agx_vaapi_alias_is_rejected(self):
+        (self.root / 'lib/dri/aurora-agx_drv_video.so').unlink()
         with self.assertRaises(FileNotFoundError):
             validator.validate_payload(self.root, COMMIT)
