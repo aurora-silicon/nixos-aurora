@@ -214,6 +214,35 @@
         "install -Dm644 -t ${FLATPAK_DEST}/share/licenses/llvm /usr/lib/sdk/llvm22/share/licenses/llvm/* || true",
         "install -Dm644 ../docs/license.rst ${FLATPAK_DEST}/share/licenses/mesa/license.rst"
       ]
+    },
+    {
+      "name": "libva-v4l2-request-avd",
+      "buildsystem": "meson",
+      "builddir": true,
+      "config-opts": [
+        "--buildtype=release",
+        "-Ddriverdir=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri",
+        "-Dstrip=false",
+        "-Dcodec_h264=enabled",
+        "-Dcodec_hevc=enabled",
+        "-Dcodec_vp9=enabled",
+        "-Dcodec_av1=enabled"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
+          "dest-filename": "libva-v4l2-request-avd-961df5dfeb9ebd7756106eb42edd12ebd584a5a2.tar.gz",
+          "sha256": "dc3ac255e02cb3d618708550f787571559d558e212c4fa3855bae9f088c3195d",
+          "archive-type": "tar-gzip"
+        }
+      ],
+      "post-install": [
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/asahi_drv_video.so",
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/aurora_drv_video.so",
+        "strip --strip-unneeded ${FLATPAK_DEST}/lib/dri/v4l2_request_drv_video.so",
+        "install -Dm644 ../COPYING ${FLATPAK_DEST}/share/licenses/libva-v4l2-request-avd/COPYING"
+      ]
     }
   ]
 }
