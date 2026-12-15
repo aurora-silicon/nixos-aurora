@@ -28,6 +28,11 @@ let
             config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
           && lib.hasInfix "DefaultTimeoutAbortSec=5s"
             config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text;
+        "systemd mount-monitor burst is raised to 50 to avoid early-boot stalls, as on Fedora, ALARM, and Debian" =
+          lib.hasInfix "[Manager]"
+            config.environment.etc."systemd/system.conf.d/90-aurora-mount-ratelimit.conf".text
+          && lib.hasInfix "ManagerEnvironment=SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50"
+            config.environment.etc."systemd/system.conf.d/90-aurora-mount-ratelimit.conf".text;
         "power defaults (ASPM powersupersave, no RT utilization floor) on every Apple silicon Mac, as on Fedora and ALARM" =
           config.systemd.services.aurora-power-defaults.enable
           && lib.elem "sysinit.target" config.systemd.services.aurora-power-defaults.wantedBy
