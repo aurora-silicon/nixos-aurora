@@ -31,7 +31,7 @@
     # Remove this exception when Steam no longer needs GTK 2.
     # https://github.com/NixOS/nixpkgs/issues/410814
     nixpkgs.config.problems.handlers."gtk+".broken = lib.mkDefault "warn";
-    nix.settings.extra-substituters = [ "https://aurorasilicon.org/nixos-aurora/cache" ];
+    nix.settings.extra-substituters = [ "https://pkgs.aurorasilicon.org/nixos-aurora/cache" ];
     nix.settings.extra-trusted-public-keys = [ (lib.removeSuffix "\n" (builtins.readFile ../keys/cache.pub)) ];
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
