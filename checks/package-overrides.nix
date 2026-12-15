@@ -18,6 +18,10 @@ assert pkgs.lib.assertMsg
   (builtins.elem (pkgs.lib.cmakeBool "BUILD_FEXCONFIG" false) fexWithoutQt.cmakeFlags)
   "Aurora FEX must preserve the upstream withQt override";
 assert pkgs.lib.assertMsg
+  (builtins.all (drv: builtins.elem (pkgs.lib.cmakeBool "ENABLE_VIXL_DISASSEMBLER" true) drv.cmakeFlags)
+    [ pkgs.fex fexWithoutQt ])
+  "FEX API tests need VIXL disassembly with and without Qt";
+assert pkgs.lib.assertMsg
   (pkgs.nqptp.version == "1.2.9"
     && builtins.any (patch: pkgs.lib.hasSuffix "-nqptp-1.2.9-idle-wakeups.patch" (toString patch)) pkgs.nqptp.patches)
   "nqptp must carry Fedora's idle-wakeup patch, which is made for 1.2.9";
