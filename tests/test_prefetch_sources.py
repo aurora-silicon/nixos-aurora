@@ -65,7 +65,7 @@ class PrefetchSourcesTests(unittest.TestCase):
             self.assertEqual(self.archives[key][1], [self.pins[key]['source_url']])
 
     def test_aura_prefetches_stage2_and_pinned_stage1_archives(self):
-        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1'])
+        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1', 'aura/aura-stage1-release'])
         aura = self.pins['aura']
         stage1 = aura['extra_sources']['aura-stage1']
         name, urls, digest = self.archives['aura']
@@ -78,6 +78,12 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertEqual(s1_urls, [stage1['source_url']])
         self.assertEqual(s1_digest, stage1['sha256'])
         self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
+        rel = aura['extra_sources']['aura-stage1-release']
+        r_name, r_urls, r_digest = self.archives['aura/aura-stage1-release']
+        self.assertEqual(r_name, rel['archive_file'])
+        self.assertEqual(r_urls, [rel['source_url']])
+        self.assertEqual(r_digest, rel['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(r_digest), rel['nix_hash'])
 
     def test_proton_build_uses_host_fex_source(self):
         recipe = (ROOT / 'pkgs/proton/fex-wine.nix').read_text()
