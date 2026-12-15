@@ -31,16 +31,23 @@ in
   # The i686 BO-bind test fix is upstream since aurora-silicon/mesa#174, and
   # the i686 host image copy test and host alias offset fixes since
   # aurora-silicon/mesa#1154.
-  patches = [
-    ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
-  ];
+  # Mesa 2805 uses the device's virtual address alignment for RADV padding.
+  patches = [ ];
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
   # IDs the drivers need explicitly, while shipping stripped guest libraries.
   separateDebugInfo = if guest then false else old.separateDebugInfo;
   mesonAutoFeatures = "auto";
   # Nix splits Clang's library output from LLVM's library directory.
-  postPatch = (old.postPatch or "") + lib.optionalString (!guest) ''
+  postPatch = (old.postPatch or "") + ''
+    gpuDir=src/asahi
+    if [ -f src/aurora/vulkan/meson.build ]; then
+      gpuDir=src/aurora
+    fi
+    patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-submit-packing-timeout.patch}
+  '' + lib.optionalString guest ''
+    patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-guest-driver-info.patch}
+  '' + lib.optionalString (!guest) ''
     substituteInPlace meson.build --replace-fail 'dirs : llvm_libdir' \
       "dirs : [llvm_libdir, '${lib.getLib llvmPackages.clang-unwrapped}/lib']"
     mkdir -p subprojects/packagecache
