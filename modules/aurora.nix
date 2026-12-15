@@ -31,7 +31,7 @@
     # Remove this exception when Steam no longer needs GTK 2.
     # https://github.com/NixOS/nixpkgs/issues/410814
     nixpkgs.config.problems.handlers."gtk+".broken = lib.mkDefault "warn";
-    nix.settings.extra-substituters = [ "https://aurorasilicon.org/nixos-aurora/cache" ];
+    nix.settings.extra-substituters = [ "https://pkgs.aurorasilicon.org/nixos-aurora/cache" ];
     nix.settings.extra-trusted-public-keys = [ (lib.removeSuffix "\n" (builtins.readFile ../keys/cache.pub)) ];
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
@@ -65,6 +65,9 @@
     # Keep the Apple/USB/NVMe initrd set explicit. Native module additions
     # (including audio, sensors and systemd) still merge into this list.
     boot.initrd.includeDefaultModules = false;
+    boot.initrd.kernelModules = [ "apple-mailbox" "nvme_apple" ];
+    boot.initrd.compressor = lib.mkDefault "zstd";
+    boot.initrd.compressorArgs = lib.mkDefault [ "-1" "-T0" ];
     boot.initrd.availableKernelModules = [
       "apple-mailbox" "apple_nvmem_spmi" "nvme_apple" "pinctrl-apple-gpio"
       "macsmc" "macsmc-power" "macsmc-input" "macsmc-hwmon" "macsmc-reboot"

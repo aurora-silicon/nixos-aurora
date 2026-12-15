@@ -38,4 +38,7 @@ assert pkgs.lib.assertMsg
   "libfprint reports DATA_FULL only beside an fprintd that never deletes a SEP print to make room";
 assert pkgs.lib.assertMsg compilerSelected
   "Aurora Mesa must honor the caller's llvmPackages override";
+assert pkgs.lib.assertMsg (!pkgs.aurora-camera-denoise.enableFraming
+  && pkgs.aurora-camera-denoise-framing.enableFraming)
+  "aurora-camera-denoise-framing must enable Center Stage framing while the minimal package stays lean";
 pkgs.runCommand "aurora-package-overrides" { } "touch $out"

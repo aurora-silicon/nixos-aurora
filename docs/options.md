@@ -134,13 +134,27 @@ the selected package's `lib/aurora-camera-denoise` directory.
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 
+## `aurora.cameraDenoise.framing.enable`
+
+Include the Center Stage face-framing effects plugin and YuNet model
+(OpenCV) in the default camera denoise package. Enabled by default on
+desktop profiles (KDE and GNOME) and off on minimal, matching Fedora
+and Debian's recommended framing package. Setting
+`aurora.cameraDenoise.package` overrides this selection.
+
+**Type:** boolean
+
+**Default:** `config.aurora.desktop != "minimal"`
+
+**Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
+
 ## `aurora.cameraDenoise.package`
 
 The aurora-camera-denoise package to use.
 
 **Type:** package
 
-**Default:** `pkgs.aurora-camera-denoise`
+**Default:** `if config.aurora.cameraDenoise.framing.enable then pkgs.aurora-camera-denoise-framing else pkgs.aurora-camera-denoise`
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 

@@ -20,6 +20,14 @@ let
         "a stalled reboot or kexec is reset by the hardware watchdog within its 178 s range" =
           config.systemd.settings.Manager.RebootWatchdogSec == "2min"
           && config.systemd.settings.Manager.KExecWatchdogSec == "2min";
+        "shutdown and user-session stop timeouts are bounded, as on Fedora, ALARM, and Debian" =
+          config.systemd.settings.Manager.DefaultTimeoutStopSec == "15s"
+          && config.systemd.settings.Manager.DefaultTimeoutAbortSec == "10s"
+          && config.systemd.settings.Manager.DefaultDeviceTimeoutSec == "30s"
+          && lib.hasInfix "DefaultTimeoutStopSec=10s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
+          && lib.hasInfix "DefaultTimeoutAbortSec=5s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text;
         "power defaults (ASPM powersupersave, no RT utilization floor) on every Apple silicon Mac, as on Fedora and ALARM" =
           config.systemd.services.aurora-power-defaults.enable
           && lib.elem "sysinit.target" config.systemd.services.aurora-power-defaults.wantedBy
@@ -113,11 +121,14 @@ let
           && lib.elem config.aurora.fexMesa.package config.systemd.services.aurora-fex-mesa.restartTriggers;
         "the camera denoise filter starts with every PipeWire session" = config.aurora.cameraDenoise.enable
           && config.services.pipewire.enable
-          && lib.elem value.pkgs.aurora-camera-denoise config.systemd.packages
+          && lib.elem config.aurora.cameraDenoise.package config.systemd.packages
           && lib.elem "pipewire.service" config.systemd.user.services.aurora-camera-denoise.wantedBy;
+        "desktop profiles ship Center Stage framing, matching Fedora and Debian" =
+          config.aurora.cameraDenoise.framing.enable == (config.aurora.desktop != "minimal")
+          && config.aurora.cameraDenoise.package.enableFraming == (config.aurora.desktop != "minimal");
         "the camera denoise unit skips root and system users, as on Fedora and ALARM" =
-          value.pkgs.aurora-camera-denoise.doCheck
-          && value.pkgs.aurora-camera-denoise.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
+          config.aurora.cameraDenoise.package.doCheck
+          && config.aurora.cameraDenoise.package.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
         "the keyboard backlight follows the light sensor from boot" = config.aurora.kbdLight.enable
           && lib.elem value.pkgs.aurora-kbd-light config.systemd.packages
           && lib.elem value.pkgs.aurora-kbd-light config.services.udev.packages

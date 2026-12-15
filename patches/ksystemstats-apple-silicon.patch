@@ -1,0 +1,893 @@
+diff --git a/plugins/cpu/linuxcpuplugin.cpp b/plugins/cpu/linuxcpuplugin.cpp
+index 9c1642b..61b0637 100644
+--- a/plugins/cpu/linuxcpuplugin.cpp
++++ b/plugins/cpu/linuxcpuplugin.cpp
+@@ -193,6 +193,8 @@ void LinuxCpuPluginPrivate::update()
+ 
+ void LinuxCpuPluginPrivate::addSensors()
+ {
++    const sensors_chip_name *appleSmc = nullptr;
++    const sensors_chip_name *applePmp = nullptr;
+     int number = 0;
+     while (const sensors_chip_name * const chipName = sensors_get_detected_chips(nullptr, &number)) {
+         char name[100];
+@@ -201,8 +203,15 @@ void LinuxCpuPluginPrivate::addSensors()
+             addSensorsIntel(chipName);
+         } else if (qstrcmp(chipName->prefix, "k10temp") == 0) {
+             addSensorsAmd(chipName);
++        } else if (qstrcmp(chipName->prefix, "macsmc_hwmon") == 0) {
++            appleSmc = chipName;
++        } else if (qstrcmp(chipName->prefix, "apple_pmp") == 0) {
++            applePmp = chipName;
+         }
+     }
++    if (appleSmc || applePmp) {
++        addSensorsApple(appleSmc, applePmp);
++    }
+ }
+ 
+ // Documentation: https://www.kernel.org/doc/html/latest/hwmon/coretemp.html
+@@ -281,3 +290,121 @@ void LinuxCpuPluginPrivate::addSensorsAmd(const sensors_chip_name * const chipNa
+         setSingleSensor(tctl);
+     }
+ }
++
++static unsigned int readCpuMaxFreqKhz(int cpuId)
++{
++    QFile file(QStringLiteral("/sys/devices/system/cpu/cpu%1/cpufreq/cpuinfo_max_freq").arg(cpuId));
++    if (!file.open(QIODevice::ReadOnly)) {
++        return 0;
++    }
++    bool ok = false;
++    const unsigned int freq = file.readAll().trimmed().toUInt(&ok);
++    return ok ? freq : 0;
++}
++
++void LinuxCpuPluginPrivate::addSensorsApple(const sensors_chip_name * const smcChip, const sensors_chip_name * const pmpChip)
++{
++    if (m_cpus.isEmpty()) {
++        return;
++    }
++
++    QList<const sensors_feature *> eClusterNamed;
++    QList<const sensors_feature *> eClusterRaw;
++    QList<const sensors_feature *> pClusterNamed;
++    QList<const sensors_feature *> pClusterRaw;
++    const sensors_feature *dieFallback = nullptr;
++
++    if (smcChip) {
++        int featureNumber = 0;
++        while (const sensors_feature * const feature = sensors_get_features(smcChip, &featureNumber)) {
++            if (feature->type != SENSORS_FEATURE_TEMP) {
++                continue;
++            }
++            char *rawLabel = sensors_get_label(smcChip, feature);
++            const QString label = rawLabel ? QString::fromUtf8(rawLabel) : QString();
++            free(rawLabel);
++
++            if (label.contains("E-cluster Temperature"_L1)) {
++                eClusterNamed.append(feature);
++            } else if (label.startsWith("E-cluster Te"_L1) || label.startsWith("CPU Te"_L1)) {
++                eClusterRaw.append(feature);
++            } else if (label.contains("P-cluster Temperature"_L1) || label.startsWith("P-core "_L1)) {
++                pClusterNamed.append(feature);
++            } else if (label.startsWith("P-cluster Tp"_L1) || label.startsWith("CPU Tp"_L1)) {
++                pClusterRaw.append(feature);
++            } else if (!dieFallback && (label == "CPU Die Max"_L1 || label == "SoC Die Temperature"_L1)) {
++                dieFallback = feature;
++            }
++        }
++    }
++
++    const QList<const sensors_feature *> &eSensors = !eClusterNamed.isEmpty() ? eClusterNamed : eClusterRaw;
++    const QList<const sensors_feature *> &pSensors = !pClusterNamed.isEmpty() ? pClusterNamed : pClusterRaw;
++
++    const sensors_feature *pmpHotspot = nullptr;
++    if (pmpChip) {
++        int featureNumber = 0;
++        while (const sensors_feature * const feature = sensors_get_features(pmpChip, &featureNumber)) {
++            if (feature->type != SENSORS_FEATURE_TEMP) {
++                continue;
++            }
++            char *rawLabel = sensors_get_label(pmpChip, feature);
++            const QString label = rawLabel ? QString::fromUtf8(rawLabel) : QString();
++            free(rawLabel);
++
++            if (label.contains("hotspot"_L1, Qt::CaseInsensitive)) {
++                pmpHotspot = feature;
++                break;
++            }
++            if (!pmpHotspot) {
++                pmpHotspot = feature;
++            }
++        }
++    }
++
++    QList<int> cpuIds = m_cpus.keys();
++    std::sort(cpuIds.begin(), cpuIds.end());
++
++    QHash<int, unsigned int> maxFreqs;
++    unsigned int minMaxFreq = 0;
++    unsigned int maxMaxFreq = 0;
++    for (int id : std::as_const(cpuIds)) {
++        const unsigned int f = readCpuMaxFreqKhz(id);
++        maxFreqs.insert(id, f);
++        if (f > 0) {
++            minMaxFreq = (minMaxFreq == 0) ? f : std::min(minMaxFreq, f);
++            maxMaxFreq = std::max(maxMaxFreq, f);
++        }
++    }
++
++    QList<LinuxCpuObject *> eCpus;
++    QList<LinuxCpuObject *> pCpus;
++    const bool heterogeneous = (minMaxFreq > 0 && minMaxFreq < maxMaxFreq);
++    for (int id : std::as_const(cpuIds)) {
++        auto *cpu = m_cpus.value(id);
++        if (heterogeneous && maxFreqs.value(id) == minMaxFreq) {
++            eCpus.append(cpu);
++        } else {
++            pCpus.append(cpu);
++        }
++    }
++
++    auto assignGroup = [&](const QList<LinuxCpuObject *> &group,
++                           const QList<const sensors_feature *> &primary,
++                           const QList<const sensors_feature *> &secondary) {
++        for (int i = 0; i < group.size(); ++i) {
++            if (!primary.isEmpty()) {
++                group[i]->makeTemperatureSensor(smcChip, primary[i % primary.size()]);
++            } else if (!secondary.isEmpty()) {
++                group[i]->makeTemperatureSensor(smcChip, secondary[i % secondary.size()]);
++            } else if (dieFallback) {
++                group[i]->makeTemperatureSensor(smcChip, dieFallback);
++            } else if (pmpHotspot) {
++                group[i]->makeTemperatureSensor(pmpChip, pmpHotspot);
++            }
++        }
++    };
++
++    assignGroup(eCpus, eSensors, pSensors);
++    assignGroup(pCpus, pSensors, eSensors);
++}
+diff --git a/plugins/cpu/linuxcpuplugin.h b/plugins/cpu/linuxcpuplugin.h
+index ca61f5b..25aa168 100644
+--- a/plugins/cpu/linuxcpuplugin.h
++++ b/plugins/cpu/linuxcpuplugin.h
+@@ -23,6 +23,7 @@ private:
+     void addSensors();
+     void addSensorsIntel(const sensors_chip_name * const chipName);
+     void addSensorsAmd(const sensors_chip_name * const chipName);
++    void addSensorsApple(const sensors_chip_name * const smcChip, const sensors_chip_name * const pmpChip);
+ 
+     LinuxAllCpusObject *m_allCpus;
+     QHash<int, LinuxCpuObject *> m_cpus;
+diff --git a/plugins/gpu/CMakeLists.txt b/plugins/gpu/CMakeLists.txt
+index 894c9d3..36a0cd7 100644
+--- a/plugins/gpu/CMakeLists.txt
++++ b/plugins/gpu/CMakeLists.txt
+@@ -12,7 +12,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+     include(CheckIncludeFile)
+     check_include_file("drm/xe_drm.h" HAVE_XE_DRM_H)
+ 
+-    target_sources(ksystemstats_plugin_gpu PRIVATE LinuxAmdGpu.cpp LinuxIntelGpu.cpp LinuxNvidiaGpu.cpp LinuxBackend.cpp NvidiaGpu.cpp NvidiaSmiProcess.cpp)
++    target_sources(ksystemstats_plugin_gpu PRIVATE LinuxAmdGpu.cpp LinuxAppleAgxGpu.cpp LinuxIntelGpu.cpp LinuxNvidiaGpu.cpp LinuxBackend.cpp NvidiaGpu.cpp NvidiaSmiProcess.cpp)
+ 
+     if(HAVE_XE_DRM_H)
+         target_sources(ksystemstats_plugin_gpu PRIVATE LinuxXeGpu.cpp)
+diff --git a/plugins/gpu/LinuxAppleAgxGpu.cpp b/plugins/gpu/LinuxAppleAgxGpu.cpp
+new file mode 100644
+index 0000000..930ed25
+--- /dev/null
++++ b/plugins/gpu/LinuxAppleAgxGpu.cpp
+@@ -0,0 +1,449 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ * SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
++
++#include "LinuxAppleAgxGpu.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++
++#include <QByteArray>
++#include <QFile>
++#include <QStringBuilder>
++
++#include <KLocalizedString>
++
++#include <libudev.h>
++#include <sensors/sensors.h>
++
++using namespace Qt::StringLiterals;
++
++namespace
++{
++bool readFileBytes(const QString &path, QByteArray &out)
++{
++    QFile file(path);
++    if (!file.open(QIODevice::ReadOnly)) {
++        return false;
++    }
++    out = file.readAll();
++    return true;
++}
++
++bool parseU64(const QByteArray &value, quint64 &out)
++{
++    bool ok = false;
++    const quint64 parsed = value.toULongLong(&ok);
++    if (!ok) {
++        return false;
++    }
++    out = parsed;
++    return true;
++}
++
++bool parseU32(const QByteArray &value, quint32 &out)
++{
++    bool ok = false;
++    const quint32 parsed = value.toUInt(&ok);
++    if (!ok) {
++        return false;
++    }
++    out = parsed;
++    return true;
++}
++
++bool readHwmonValue(const sensors_chip_name *chip, int subfeatureNumber, double &out)
++{
++    if (!chip || subfeatureNumber < 0) {
++        return false;
++    }
++    double val = 0.0;
++    if (sensors_get_value(chip, subfeatureNumber, &val) != 0) {
++        return false;
++    }
++    if (!std::isfinite(val)) {
++        return false;
++    }
++    out = val;
++    return true;
++}
++} // namespace
++
++QString LinuxAppleAgxGpu::gpuNameFromCompatible(const QByteArray &compatible, int gpuNumber)
++{
++    struct SocEntry {
++        const char *token;
++        const char *name;
++    };
++    static constexpr SocEntry kSocTable[] = {
++        {"apple,agx-t8103", "Apple M1 GPU"},
++        {"apple,agx-t6000", "Apple M1 Pro GPU"},
++        {"apple,agx-t6001", "Apple M1 Max GPU"},
++        {"apple,agx-t6002", "Apple M1 Ultra GPU"},
++        {"apple,agx-t8112", "Apple M2 GPU"},
++        {"apple,agx-t6020", "Apple M2 Pro GPU"},
++        {"apple,agx-t6021", "Apple M2 Max GPU"},
++        {"apple,agx-t6022", "Apple M2 Ultra GPU"},
++        {"apple,agx-t8122", "Apple M3 GPU"},
++        {"apple,agx-t6030", "Apple M3 Pro GPU"},
++        {"apple,agx-t6031", "Apple M3 Max GPU"},
++        {"apple,agx-t6034", "Apple M3 Max GPU"},
++        {"apple,agx-t8132", "Apple M4 GPU"},
++        {"apple,agx-t6040", "Apple M4 Pro GPU"},
++        {"apple,agx-t6041", "Apple M4 Max GPU"},
++        {"apple,agx-t8140", "Apple A18 Pro GPU"},
++        {"apple,agx-t8150", "Apple M5 GPU"},
++        {"apple,agx-t6050", "Apple M5 Pro GPU"},
++        {"apple,agx-t6051", "Apple M5 Max GPU"},
++    };
++
++    const QByteArray trimmed = compatible.trimmed();
++    for (const auto &entry : kSocTable) {
++        if (trimmed == entry.token) {
++            return QString::fromLatin1(entry.name);
++        }
++    }
++
++    if (gpuNumber == 0) {
++        return i18nc("@title", "Apple AGX GPU");
++    }
++    return i18nc("@title %1 is GPU number", "Apple AGX GPU %1", gpuNumber + 1);
++}
++
++QString LinuxAppleAgxGpu::detectGpuName(udev_device *device, int gpuNumber)
++{
++    if (device) {
++        const char *compat = udev_device_get_property_value(device, "OF_COMPATIBLE_0");
++        if (compat && *compat) {
++            return gpuNameFromCompatible(QByteArray(compat), gpuNumber);
++        }
++    }
++    return gpuNameFromCompatible(QByteArray(), gpuNumber);
++}
++
++AgxStatsSample LinuxAppleAgxGpu::parseAgxStats(const QByteArray &data)
++{
++    AgxStatsSample sample;
++    bool hasAchievedFreq = false;
++    quint64 achievedFreq = 0;
++    bool hasRequestedFreq = false;
++    quint64 requestedFreq = 0;
++    bool hasTempRaw = false;
++    quint32 tempRaw = 0;
++    bool hasTempScale = false;
++    quint32 tempScale = 0;
++
++    const auto lines = data.split('\n');
++    for (const QByteArray &rawLine : lines) {
++        const QByteArray line = rawLine.trimmed();
++        if (line.isEmpty()) {
++            continue;
++        }
++        const int sep = line.indexOf(' ');
++        if (sep <= 0) {
++            continue;
++        }
++        const QByteArray key = line.left(sep);
++        const QByteArray val = line.mid(sep + 1).trimmed();
++
++        if (key == "busy_ns") {
++            sample.hasBusyNs = parseU64(val, sample.busyNs);
++        } else if (key == "utilisation_status") {
++            sample.utilValid = (val == "valid");
++        } else if (key == "util_device_percent") {
++            sample.hasUtilDevice = parseU32(val, sample.utilDevice);
++        } else if (key == "util_renderer_percent") {
++            sample.hasUtilRenderer = parseU32(val, sample.utilRenderer);
++        } else if (key == "util_tiler_percent") {
++            sample.hasUtilTiler = parseU32(val, sample.utilTiler);
++        } else if (key == "achieved_frequency_hz") {
++            hasAchievedFreq = parseU64(val, achievedFreq);
++        } else if (key == "requested_frequency_hz") {
++            hasRequestedFreq = parseU64(val, requestedFreq);
++        } else if (key == "power_mw") {
++            sample.hasPowerMw = parseU32(val, sample.powerMw);
++        } else if (key == "temperature_raw") {
++            hasTempRaw = parseU32(val, tempRaw);
++        } else if (key == "temperature_scale") {
++            hasTempScale = parseU32(val, tempScale);
++        }
++    }
++
++    if (hasAchievedFreq) {
++        sample.hasFrequencyHz = true;
++        sample.frequencyHz = achievedFreq;
++    } else if (hasRequestedFreq) {
++        sample.hasFrequencyHz = true;
++        sample.frequencyHz = requestedFreq;
++    }
++
++    if (hasTempRaw && hasTempScale && tempScale > 0) {
++        const double tempC = static_cast<double>(tempRaw) / static_cast<double>(tempScale);
++        if (tempC >= -40.0 && tempC <= 150.0) {
++            sample.hasTemperatureC = true;
++            sample.temperatureC = tempC;
++        }
++    }
++
++    return sample;
++}
++
++AgxMemorySample LinuxAppleAgxGpu::parseGpuMemory(const QByteArray &data)
++{
++    AgxMemorySample sample;
++    bool hasUserRes = false;
++    bool hasKernelRes = false;
++    quint64 userRes = 0;
++    quint64 kernelRes = 0;
++    quint64 heldLimit = 0;
++    quint64 limit = 0;
++    quint64 unreclaimableLimit = 0;
++
++    const auto lines = data.split('\n');
++    for (const QByteArray &rawLine : lines) {
++        const QByteArray line = rawLine.trimmed();
++        if (line.isEmpty()) {
++            continue;
++        }
++        const int sep = line.indexOf(' ');
++        if (sep <= 0) {
++            continue;
++        }
++        const QByteArray key = line.left(sep);
++        const QByteArray val = line.mid(sep + 1).trimmed();
++
++        if (key == "user_resident") {
++            hasUserRes = parseU64(val, userRes);
++        } else if (key == "kernel_resident") {
++            hasKernelRes = parseU64(val, kernelRes);
++        } else if (key == "held_limit") {
++            parseU64(val, heldLimit);
++        } else if (key == "limit") {
++            parseU64(val, limit);
++        } else if (key == "unreclaimable_limit") {
++            parseU64(val, unreclaimableLimit);
++        }
++    }
++
++    if (hasUserRes || hasKernelRes) {
++        sample.hasUsedBytes = true;
++        sample.usedBytes = userRes + kernelRes;
++    }
++
++    const quint64 total = heldLimit ? heldLimit : (limit ? limit : unreclaimableLimit);
++    if (total > 0) {
++        sample.hasTotalBytes = true;
++        sample.totalBytes = total;
++    }
++
++    return sample;
++}
++
++LinuxAppleAgxGpu::LinuxAppleAgxGpu(const QString &id, const QString &name, udev_device *device)
++    : GpuDevice(id, name)
++    , m_device(device)
++{
++    if (m_device) {
++        udev_device_ref(m_device);
++        m_sysPath = QString::fromLocal8Bit(udev_device_get_syspath(m_device));
++    }
++}
++
++LinuxAppleAgxGpu::~LinuxAppleAgxGpu()
++{
++    if (m_device) {
++        udev_device_unref(m_device);
++    }
++}
++
++void LinuxAppleAgxGpu::makeSensors()
++{
++    m_nameProperty = new KSysGuard::SensorProperty(QStringLiteral("name"), this);
++    m_usageProperty = new KSysGuard::SensorProperty(QStringLiteral("usage"), QStringLiteral("usage"), 0, this);
++    m_totalVramProperty = new KSysGuard::SensorProperty(QStringLiteral("totalVram"), this);
++    m_usedVramProperty = new KSysGuard::SensorProperty(QStringLiteral("usedVram"), this);
++    m_coreFrequencyProperty = new KSysGuard::SensorProperty(QStringLiteral("coreFrequency"), QStringLiteral("coreFrequency"), 0, this);
++    m_memoryFrequencyProperty = new KSysGuard::SensorProperty(QStringLiteral("memoryFrequency"), this);
++    m_temperatureProperty = new KSysGuard::SensorProperty(QStringLiteral("temperature"), this);
++    m_powerProperty = new KSysGuard::SensorProperty(QStringLiteral("power"), this);
++
++    discoverHwmonSensors();
++}
++
++void LinuxAppleAgxGpu::initialize()
++{
++    GpuDevice::initialize();
++    updateMemory();
++}
++
++void LinuxAppleAgxGpu::discoverHwmonSensors()
++{
++    HwmonChannel socDieFallback;
++    HwmonChannel pmpFallback;
++
++    int chipNumber = 0;
++    while (const sensors_chip_name *chip = sensors_get_detected_chips(nullptr, &chipNumber)) {
++        const bool isSmc = (qstrcmp(chip->prefix, "macsmc_hwmon") == 0);
++        const bool isPmp = (qstrcmp(chip->prefix, "apple_pmp") == 0);
++        if (!isSmc && !isPmp) {
++            continue;
++        }
++
++        int featureNumber = 0;
++        while (const sensors_feature *feature = sensors_get_features(chip, &featureNumber)) {
++            char *rawLabel = sensors_get_label(chip, feature);
++            const QString label = rawLabel ? QString::fromUtf8(rawLabel) : QString();
++            std::free(rawLabel);
++
++            if (feature->type == SENSORS_FEATURE_TEMP) {
++                const sensors_subfeature *sub = sensors_get_subfeature(chip, feature, SENSORS_SUBFEATURE_TEMP_INPUT);
++                if (!sub) {
++                    continue;
++                }
++                const HwmonChannel channel{chip, sub->number};
++                if (isSmc && label.startsWith("GPU "_L1)) {
++                    m_gpuTempChannels.append(channel);
++                } else if (isSmc && !socDieFallback.chip && label == "SoC Die Temperature"_L1) {
++                    socDieFallback = channel;
++                } else if (isPmp && !pmpFallback.chip && (label.contains("hotspot"_L1, Qt::CaseInsensitive) || qstrcmp(feature->name, "temp1") == 0)) {
++                    pmpFallback = channel;
++                }
++            } else if (isSmc && feature->type == SENSORS_FEATURE_POWER) {
++                if (!label.startsWith("GPU "_L1)) {
++                    continue;
++                }
++                const sensors_subfeature *sub = sensors_get_subfeature(chip, feature, SENSORS_SUBFEATURE_POWER_INPUT);
++                if (!sub) {
++                    sub = sensors_get_subfeature(chip, feature, SENSORS_SUBFEATURE_POWER_AVERAGE);
++                }
++                if (sub) {
++                    m_gpuPowerChannels.append(HwmonChannel{chip, sub->number});
++                }
++            }
++        }
++    }
++
++    m_fallbackTempChannel = socDieFallback.chip ? socDieFallback : pmpFallback;
++}
++
++void LinuxAppleAgxGpu::updateMemory()
++{
++    if (m_sysPath.isEmpty()) {
++        return;
++    }
++    QByteArray memData;
++    if (!readFileBytes(m_sysPath % "/gpu_memory"_L1, memData)) {
++        return;
++    }
++    const AgxMemorySample mem = parseGpuMemory(memData);
++    if (mem.hasTotalBytes) {
++        m_totalVramProperty->setValue(mem.totalBytes);
++    }
++    if (mem.hasUsedBytes) {
++        m_usedVramProperty->setValue(mem.usedBytes);
++    }
++}
++
++void LinuxAppleAgxGpu::updateHwmon(bool haveAgxTemp, bool haveAgxPower)
++{
++    if (!haveAgxTemp) {
++        bool haveGpuTemp = false;
++        double maxTemp = -1000.0;
++        for (const auto &channel : std::as_const(m_gpuTempChannels)) {
++            double temp = 0.0;
++            if (readHwmonValue(channel.chip, channel.subfeatureNumber, temp) && temp >= -40.0 && temp <= 150.0) {
++                maxTemp = std::max(maxTemp, temp);
++                haveGpuTemp = true;
++            }
++        }
++        if (haveGpuTemp) {
++            m_temperatureProperty->setValue(maxTemp);
++        } else if (m_fallbackTempChannel.chip) {
++            double temp = 0.0;
++            if (readHwmonValue(m_fallbackTempChannel.chip, m_fallbackTempChannel.subfeatureNumber, temp) && temp >= -40.0 && temp <= 150.0) {
++                m_temperatureProperty->setValue(temp);
++            }
++        }
++    }
++
++    if (!haveAgxPower && !m_gpuPowerChannels.isEmpty()) {
++        bool havePower = false;
++        double totalWatts = 0.0;
++        for (const auto &channel : std::as_const(m_gpuPowerChannels)) {
++            double watts = 0.0;
++            if (readHwmonValue(channel.chip, channel.subfeatureNumber, watts) && watts >= 0.0) {
++                totalWatts += watts;
++                havePower = true;
++            }
++        }
++        if (havePower) {
++            m_powerProperty->setValue(totalWatts);
++        }
++    }
++}
++
++void LinuxAppleAgxGpu::update()
++{
++    if (!isSubscribed()) {
++        m_hasLastBusy = false;
++        return;
++    }
++
++    bool haveAgxTemp = false;
++    bool haveAgxPower = false;
++
++    QByteArray statsData;
++    if (!m_sysPath.isEmpty() && readFileBytes(m_sysPath % "/agx_stats"_L1, statsData)) {
++        const AgxStatsSample stats = parseAgxStats(statsData);
++
++        bool usageSet = false;
++        if (stats.hasBusyNs) {
++            if (m_hasLastBusy && m_busyTimer.isValid()) {
++                const qint64 dtNs = m_busyTimer.nsecsElapsed();
++                if (dtNs > 0 && stats.busyNs >= m_lastBusyNs) {
++                    const double pct = std::clamp(100.0 * static_cast<double>(stats.busyNs - m_lastBusyNs) / static_cast<double>(dtNs), 0.0, 100.0);
++                    m_usageProperty->setValue(pct);
++                    usageSet = true;
++                }
++            }
++            m_lastBusyNs = stats.busyNs;
++            m_hasLastBusy = true;
++            m_busyTimer.restart();
++        } else {
++            m_hasLastBusy = false;
++        }
++
++        if (!usageSet && stats.utilValid) {
++            if (stats.hasUtilDevice) {
++                m_usageProperty->setValue(std::clamp(static_cast<double>(stats.utilDevice), 0.0, 100.0));
++            } else if (stats.hasUtilRenderer || stats.hasUtilTiler) {
++                const quint32 pct = std::max(stats.hasUtilRenderer ? stats.utilRenderer : 0u, stats.hasUtilTiler ? stats.utilTiler : 0u);
++                m_usageProperty->setValue(std::clamp(static_cast<double>(pct), 0.0, 100.0));
++            }
++        }
++
++        if (stats.hasFrequencyHz) {
++            m_coreFrequencyProperty->setValue(static_cast<double>(stats.frequencyHz) / 1000000.0);
++        }
++
++        if (stats.hasPowerMw) {
++            m_powerProperty->setValue(static_cast<double>(stats.powerMw) / 1000.0);
++            haveAgxPower = true;
++        }
++
++        if (stats.hasTemperatureC) {
++            m_temperatureProperty->setValue(stats.temperatureC);
++            haveAgxTemp = true;
++        }
++    } else {
++        m_hasLastBusy = false;
++    }
++
++    updateMemory();
++    updateHwmon(haveAgxTemp, haveAgxPower);
++}
++
++#include "moc_LinuxAppleAgxGpu.cpp"
+diff --git a/plugins/gpu/LinuxAppleAgxGpu.h b/plugins/gpu/LinuxAppleAgxGpu.h
+new file mode 100644
+index 0000000..db66fdf
+--- /dev/null
++++ b/plugins/gpu/LinuxAppleAgxGpu.h
+@@ -0,0 +1,86 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ * SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
++
++#pragma once
++
++#include <QElapsedTimer>
++#include <QList>
++#include <QString>
++
++#include "GpuDevice.h"
++
++struct sensors_chip_name;
++struct udev_device;
++
++struct AgxStatsSample {
++    bool hasBusyNs = false;
++    quint64 busyNs = 0;
++
++    bool utilValid = false;
++    bool hasUtilDevice = false;
++    quint32 utilDevice = 0;
++    bool hasUtilRenderer = false;
++    quint32 utilRenderer = 0;
++    bool hasUtilTiler = false;
++    quint32 utilTiler = 0;
++
++    bool hasFrequencyHz = false;
++    quint64 frequencyHz = 0;
++
++    bool hasPowerMw = false;
++    quint32 powerMw = 0;
++
++    bool hasTemperatureC = false;
++    double temperatureC = 0.0;
++};
++
++struct AgxMemorySample {
++    bool hasUsedBytes = false;
++    quint64 usedBytes = 0;
++    bool hasTotalBytes = false;
++    quint64 totalBytes = 0;
++};
++
++class LinuxAppleAgxGpu : public GpuDevice
++{
++    Q_OBJECT
++
++public:
++    LinuxAppleAgxGpu(const QString &id, const QString &name, udev_device *device);
++    ~LinuxAppleAgxGpu() override;
++
++    void initialize() override;
++    void update() override;
++
++    static QString detectGpuName(udev_device *device, int gpuNumber);
++    static QString gpuNameFromCompatible(const QByteArray &compatible, int gpuNumber);
++    static AgxStatsSample parseAgxStats(const QByteArray &data);
++    static AgxMemorySample parseGpuMemory(const QByteArray &data);
++
++protected:
++    void makeSensors() override;
++
++private:
++    struct HwmonChannel {
++        const sensors_chip_name *chip = nullptr;
++        int subfeatureNumber = -1;
++    };
++
++    void discoverHwmonSensors();
++    void updateMemory();
++    void updateHwmon(bool haveAgxTemp, bool haveAgxPower);
++
++    udev_device *m_device = nullptr;
++    QString m_sysPath;
++
++    bool m_hasLastBusy = false;
++    quint64 m_lastBusyNs = 0;
++    QElapsedTimer m_busyTimer;
++
++    QList<HwmonChannel> m_gpuTempChannels;
++    QList<HwmonChannel> m_gpuPowerChannels;
++    HwmonChannel m_fallbackTempChannel;
++};
+diff --git a/plugins/gpu/LinuxBackend.cpp b/plugins/gpu/LinuxBackend.cpp
+index 64c4eb7..3903789 100644
+--- a/plugins/gpu/LinuxBackend.cpp
++++ b/plugins/gpu/LinuxBackend.cpp
+@@ -13,6 +13,7 @@
+ #include <processcore/gpu_utils.h>
+ 
+ #include "LinuxAmdGpu.h"
++#include "LinuxAppleAgxGpu.h"
+ #include "LinuxIntelGpu.h"
+ #include "LinuxNvidiaGpu.h"
+ #ifdef HAVE_XE_DRM_H
+@@ -97,6 +98,37 @@ void LinuxBackend::start()
+     }
+ 
+     udev_enumerate_unref(enumerate);
++
++    auto platformEnum = udev_enumerate_new(m_udev);
++    udev_enumerate_add_match_subsystem(platformEnum, "platform");
++    udev_enumerate_scan_devices(platformEnum);
++
++    auto platformDevices = udev_enumerate_get_list_entry(platformEnum);
++    for (auto entry = platformDevices; entry; entry = udev_list_entry_get_next(entry)) {
++        auto path = udev_list_entry_get_name(entry);
++        auto platformDevice = udev_device_new_from_syspath(m_udev, path);
++        if (!platformDevice) {
++            continue;
++        }
++
++        const char *driver = udev_device_get_driver(platformDevice);
++        if (!driver || (strcmp(driver, "aurora") != 0 && strcmp(driver, "asahi") != 0)) {
++            udev_device_unref(platformDevice);
++            continue;
++        }
++
++        auto gpuId = QStringLiteral("gpu%1").arg(gpuNumber);
++        QString gpuName = LinuxAppleAgxGpu::detectGpuName(platformDevice, gpuNumber);
++        auto gpu = new LinuxAppleAgxGpu{gpuId, gpuName, platformDevice};
++        gpu->initialize();
++        m_devices.append(gpu);
++        Q_EMIT deviceAdded(gpu);
++        gpuNumber++;
++
++        udev_device_unref(platformDevice);
++    }
++
++    udev_enumerate_unref(platformEnum);
+ }
+ 
+ void LinuxBackend::stop()
+diff --git a/plugins/gpu/autotests/CMakeLists.txt b/plugins/gpu/autotests/CMakeLists.txt
+index f256852..e0f235b 100644
+--- a/plugins/gpu/autotests/CMakeLists.txt
++++ b/plugins/gpu/autotests/CMakeLists.txt
+@@ -5,3 +5,10 @@ ecm_add_test(nvidia.cpp ../NvidiaSmiProcess.cpp
+     TEST_NAME nvidiatest
+     LINK_LIBRARIES Qt::Test
+ )
++
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    ecm_add_test(appleagx.cpp ../LinuxAppleAgxGpu.cpp ../GpuDevice.cpp
++        TEST_NAME appleagxtest
++        LINK_LIBRARIES Qt::Test KF6::I18n KSysGuard::SystemStats UDev::UDev
++    )
++endif()
+diff --git a/plugins/gpu/autotests/appleagx.cpp b/plugins/gpu/autotests/appleagx.cpp
+new file mode 100644
+index 0000000..0d62260
+--- /dev/null
++++ b/plugins/gpu/autotests/appleagx.cpp
+@@ -0,0 +1,99 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ * SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
++
++#include <QTest>
++
++#include "../LinuxAppleAgxGpu.h"
++
++class AppleAgxTest : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void testQualifiedAgxStats()
++    {
++        const QByteArray sample =
++            "utilisation_status valid\n"
++            "util_tiler_percent 2\n"
++            "util_renderer_percent 86\n"
++            "util_device_percent 86\n"
++            "pstate_status valid\n"
++            "pstate 10\n"
++            "requested_frequency_hz unsupported\n"
++            "achieved_frequency_hz 1470000000\n"
++            "busy_ns 1036248285\n"
++            "power_mw unsupported\n"
++            "temperature_raw unsupported\n";
++
++        const AgxStatsSample parsed = LinuxAppleAgxGpu::parseAgxStats(sample);
++        QVERIFY(parsed.utilValid);
++        QVERIFY(parsed.hasUtilDevice);
++        QCOMPARE(parsed.utilDevice, 86u);
++        QVERIFY(parsed.hasUtilRenderer);
++        QCOMPARE(parsed.utilRenderer, 86u);
++        QVERIFY(parsed.hasUtilTiler);
++        QCOMPARE(parsed.utilTiler, 2u);
++        QVERIFY(parsed.hasBusyNs);
++        QCOMPARE(parsed.busyNs, quint64(1036248285ULL));
++        QVERIFY(parsed.hasFrequencyHz);
++        QCOMPARE(parsed.frequencyHz, quint64(1470000000ULL));
++        QVERIFY(!parsed.hasPowerMw);
++        QVERIFY(!parsed.hasTemperatureC);
++    }
++
++    void testLegacyAgxStats()
++    {
++        const QByteArray sample =
++            "busy_ns 5500000000\n"
++            "jobs 1234\n"
++            "pstate 7\n"
++            "power_mw 4250\n"
++            "temperature_raw 4250\n"
++            "temperature_scale 100\n"
++            "requested_frequency_hz 1278000000\n";
++
++        const AgxStatsSample parsed = LinuxAppleAgxGpu::parseAgxStats(sample);
++        QVERIFY(parsed.hasBusyNs);
++        QCOMPARE(parsed.busyNs, quint64(5500000000ULL));
++        QVERIFY(parsed.hasFrequencyHz);
++        QCOMPARE(parsed.frequencyHz, quint64(1278000000ULL));
++        QVERIFY(parsed.hasPowerMw);
++        QCOMPARE(parsed.powerMw, 4250u);
++        QVERIFY(parsed.hasTemperatureC);
++        QCOMPARE(parsed.temperatureC, 42.5);
++    }
++
++    void testGpuMemory()
++    {
++        const QByteArray sample =
++            "user_committed 106385552\n"
++            "user_resident 99388944\n"
++            "kernel_resident 116015104\n"
++            "limit 0\n"
++            "held_limit 3918610432\n"
++            "unreclaimable_limit 5250937978\n";
++
++        const AgxMemorySample mem = LinuxAppleAgxGpu::parseGpuMemory(sample);
++        QVERIFY(mem.hasUsedBytes);
++        QCOMPARE(mem.usedBytes, quint64(99388944ULL + 116015104ULL));
++        QVERIFY(mem.hasTotalBytes);
++        QCOMPARE(mem.totalBytes, quint64(3918610432ULL));
++    }
++
++    void testCompatibleNames()
++    {
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8140", 0), QStringLiteral("Apple A18 Pro GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t6050", 0), QStringLiteral("Apple M5 Pro GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8132", 0), QStringLiteral("Apple M4 GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t6030", 0), QStringLiteral("Apple M3 Pro GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8103", 0), QStringLiteral("Apple M1 GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-unknown", 0), QStringLiteral("Apple AGX GPU"));
++    }
++};
++
++QTEST_MAIN(AppleAgxTest)
++
++#include "appleagx.moc"

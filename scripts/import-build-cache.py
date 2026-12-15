@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_inputs  # noqa: E402
 REPOSITORY = cache_inputs.REPOSITORY
-IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura',
+IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura', 'uboot',
                   'avd-fw', 'alsa-utils', 'graphics', 'lavapipe', 'rusticl')
 EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-edge', 'audio',
-                       'ucm', 'aura', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
+                       'ucm', 'aura', 'uboot', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
                        'userpages-edge')
 GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
 
@@ -62,6 +62,22 @@ def candidates_for(package, expected, available):
     return candidates
 
 
+def older_firefox_runs(recent):
+    # Firefox builds are infrequent. Look up their run IDs by name, then use
+    # checks.yml metadata and the run's own newest upload for admission.
+    actions = f'repos/{REPOSITORY}/actions'
+    listing = cache_inputs.gh_json(f'{actions}/artifacts?name=nix-firefox-closure&per_page=100')
+    ids = {artifact['workflow_run']['id'] for artifact in listing['artifacts']
+           if artifact['name'] == 'nix-firefox-closure' and not artifact['expired']
+           and artifact.get('workflow_run')}
+    ids.difference_update(run['id'] for run in recent)
+    if not ids:
+        return []
+    history = cache_inputs.gh_json(f'{actions}/workflows/checks.yml/runs?status=success&per_page=100')
+    return sorted((run for run in history['workflow_runs'] if run['id'] in ids),
+                  key=lambda run: run['id'], reverse=True)
+
+
 def import_build(commit, packages):
     expected = cache_inputs.expected_outputs()
     if not packages or not set(packages) <= expected.keys():
@@ -72,7 +88,7 @@ def import_build(commit, packages):
     # does not build foreign code on the ARM host or change Nix's trust policy.
     guests_available = set()
     for package in sorted(GUEST_PACKAGES.intersection(packages)):
-        cached = subprocess.run(['nix', 'copy', '--from', 'https://aurorasilicon.org/nixos-aurora/cache',
+        cached = subprocess.run(['nix', 'copy', '--from', 'https://pkgs.aurorasilicon.org/nixos-aurora/cache',
                                  *expected[package]['outputs']], capture_output=True, text=True)
         if cached.returncode == 0:
             guests_available.add(package)
@@ -81,19 +97,26 @@ def import_build(commit, packages):
         f'repos/{REPOSITORY}/actions/workflows/checks.yml/runs?per_page=100')
     runs = sorted(listing['workflow_runs'], key=lambda run: run['id'], reverse=True)
     available = {}
-    for run in runs:
+
+    def collect(run, only=None):
         try:
             validate_run(run, commit, lambda source: subprocess.run(
                 ['git', 'merge-base', '--is-ancestor', source, commit], cwd=ROOT,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
         except ValueError:
-            continue
+            return
         listing = cache_inputs.gh_json(f'repos/{REPOSITORY}/actions/runs/{run["id"]}/artifacts?per_page=100')
         if listing['total_count'] > 100:
             raise ValueError('Unexpected artifact matrix size')
         for artifact in cache_inputs.newest_per_name(listing['artifacts']):
-            if not artifact['expired']:
+            if not artifact['expired'] and (only is None or artifact['name'] == only):
                 available.setdefault(artifact['name'], []).append((run, artifact))
+
+    for run in runs:
+        collect(run)
+    if 'firefox' in packages and 'nix-firefox-closure' not in available:
+        for run in older_firefox_runs(runs):
+            collect(run, only='nix-firefox-closure')
     jobs_cache = {}
 
     def fetch_jobs(route, *, paginate=False):

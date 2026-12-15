@@ -50,7 +50,7 @@
       };
       packages.${system} = {
         inherit (pkgs)
-          plymouth docker libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
+          plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-control-center fwupd;
@@ -103,6 +103,7 @@
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;
+        camera-denoise-framing = pkgs.aurora-camera-denoise-framing;
         kbd-light = pkgs.aurora-kbd-light;
         panel-nits = pkgs.aurora-panel-nits;
         nvram = pkgs.aurora-nvram;
