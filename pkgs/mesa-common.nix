@@ -33,7 +33,6 @@ in
   # aurora-silicon/mesa#1154.
   patches = [
     ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
-    ../patches/mesa-submit-packing-timeout.patch
   ];
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
@@ -41,7 +40,13 @@ in
   separateDebugInfo = if guest then false else old.separateDebugInfo;
   mesonAutoFeatures = "auto";
   # Nix splits Clang's library output from LLVM's library directory.
-  postPatch = (old.postPatch or "") + lib.optionalString (!guest) ''
+  postPatch = (old.postPatch or "") + ''
+    gpuDir=src/asahi
+    if [ -f src/aurora/vulkan/meson.build ]; then
+      gpuDir=src/aurora
+    fi
+    patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-submit-packing-timeout.patch}
+  '' + lib.optionalString (!guest) ''
     substituteInPlace meson.build --replace-fail 'dirs : llvm_libdir' \
       "dirs : [llvm_libdir, '${lib.getLib llvmPackages.clang-unwrapped}/lib']"
     mkdir -p subprojects/packagecache
@@ -53,6 +58,15 @@ in
     export CC_FOR_BUILD="$CC"
     export CXX_FOR_BUILD="$CXX"
     "$CC" --version
+    # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
+    # aurora driver option name.
+    if [ -d src/aurora/clc ]; then
+      agx_driver=aurora
+      mesonFlags=("''${mesonFlags[@]/#-Dgallium-drivers=asahi,/-Dgallium-drivers=aurora,}")
+      mesonFlags=("''${mesonFlags[@]/#-Dvulkan-drivers=asahi,/-Dvulkan-drivers=aurora,}")
+    else
+      agx_driver=asahi
+    fi
   '';
   mesonBuildType = "release";
   # The guest builds use the same native x86 shader tools. In particular,

@@ -33,7 +33,7 @@ import edgelib  # noqa: E402
 TAG = re.compile(r'cache-[A-Za-z0-9._-]+')
 # channel-edge moves only with the adopted aurora-distributions Edge train (edgelib.edge_gate).
 REFS = {'testing': 'channel-testing', 'stable': 'channel-stable', 'edge': 'channel-edge'}
-CACHE_URL = 'https://aurorasilicon.org/nixos-aurora/cache'
+CACHE_URL = 'https://pkgs.aurorasilicon.org/nixos-aurora/cache'
 
 
 def now():

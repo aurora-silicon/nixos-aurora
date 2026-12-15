@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_inputs  # noqa: E402
 REPOSITORY = cache_inputs.REPOSITORY
-IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura',
+IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura', 'uboot',
                   'avd-fw', 'alsa-utils', 'graphics', 'lavapipe', 'rusticl')
 EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-edge', 'audio',
-                       'ucm', 'aura', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
+                       'ucm', 'aura', 'uboot', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
                        'userpages-edge')
 GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
 
@@ -72,7 +72,7 @@ def import_build(commit, packages):
     # does not build foreign code on the ARM host or change Nix's trust policy.
     guests_available = set()
     for package in sorted(GUEST_PACKAGES.intersection(packages)):
-        cached = subprocess.run(['nix', 'copy', '--from', 'https://aurorasilicon.org/nixos-aurora/cache',
+        cached = subprocess.run(['nix', 'copy', '--from', 'https://pkgs.aurorasilicon.org/nixos-aurora/cache',
                                  *expected[package]['outputs']], capture_output=True, text=True)
         if cached.returncode == 0:
             guests_available.add(package)

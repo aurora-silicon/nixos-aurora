@@ -74,6 +74,8 @@ let
   test -f ${pkgs.aurora-proton}/files/bin/wine
   cmp ${pkgs.aurora-proton.patchedNtdll}/lib/ntdll.so \
     ${pkgs.aurora-proton}/files/lib/wine/aarch64-unix/ntdll.so
+  cmp ${pkgs.aurora-proton.patchedNtdll}/lib/winepulse.so \
+    ${pkgs.aurora-proton}/files/lib/wine/aarch64-unix/winepulse.so
   for name in libarm64ecfex libwow64fex; do
     for path in "aarch64-windows/$name.dll" "aarch64-unix/$name.so"; do
       cmp "${pkgs.aurora-proton.fexWine}/lib/wine/$path" "${pkgs.aurora-proton}/files/lib/wine/$path"

@@ -34,7 +34,11 @@ class FexWineAbiTests(unittest.TestCase):
         self.replacement = Path('aurora')
         self.dll = self.replacement / 'aarch64-windows/libwow64fex.dll'
         self.so = self.replacement / 'aarch64-unix/libarm64ecfex.so'
-        self.outputs = {}
+        self.pulse = Path('winepulse.so')
+        self.outputs = {
+            (self.original / 'aarch64-unix/winepulse.so', '--wide'): ELF,
+            (self.pulse, '--wide'): ELF,
+        }
         for root in (self.original, self.replacement):
             for name in ('libarm64ecfex', 'libwow64fex'):
                 dll = root / 'aarch64-windows' / (name + '.dll')
@@ -47,7 +51,12 @@ class FexWineAbiTests(unittest.TestCase):
         self.enterContext(patch.object(module, 'output', side_effect=lambda *args: self.outputs[args[-1], args[1]]))
 
     def verify(self):
-        module.verify(self.original, self.replacement)
+        module.verify(self.original, self.replacement, self.pulse)
+
+    def test_winepulse_must_match_ge_runtime(self):
+        self.outputs[self.pulse, '--wide'] = ELF + '(NEEDED) Shared library: [extra.so]\n'
+        with self.assertRaisesRegex(ValueError, 'NEEDED'):
+            self.verify()
 
     def test_matching_pairs_and_imports_resolved_by_ge(self):
         self.verify()

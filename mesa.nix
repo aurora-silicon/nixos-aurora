@@ -12,17 +12,23 @@
     runHook preConfigure
   '' + lib.optionalString (compilerTools == null) ''
     meson setup tools --prefix="$out" --libdir=lib --buildtype=release "''${mesonFlags[@]}" \
-      -Dgallium-drivers=asahi,zink,softpipe -Dvulkan-drivers=asahi -Dgallium-va=disabled \
+      -Dgallium-drivers="$agx_driver",zink,softpipe -Dvulkan-drivers="$agx_driver" -Dgallium-va=disabled \
       -Dllvm=enabled -Dbuild-tests=false
     meson introspect tools --compilers | python3 -c '
 import json,sys
 assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the selected Clang toolchain"
 '
+    # Mesa moves the AGX sources from src/asahi to src/aurora; the tool keeps its name.
+    if [ -d src/aurora/clc ]; then
+      asahi_clc=src/aurora/clc/asahi_clc
+    else
+      asahi_clc=src/asahi/clc/asahi_clc
+    fi
     ninja -C tools -j "$NIX_BUILD_CORES" src/compiler/clc/mesa_clc \
-      src/compiler/spirv/vtn_bindgen2 src/asahi/clc/asahi_clc
+      src/compiler/spirv/vtn_bindgen2 "$asahi_clc"
     printf "[binaries]\nmesa_clc = '%s'\nvtn_bindgen2 = '%s'\nasahi_clc = '%s'\n" \
       "$PWD/tools/src/compiler/clc/mesa_clc" "$PWD/tools/src/compiler/spirv/vtn_bindgen2" \
-      "$PWD/tools/src/asahi/clc/asahi_clc" > tools.ini
+      "$PWD/tools/$asahi_clc" > tools.ini
   '' + lib.optionalString (compilerTools != null) ''
     printf "[binaries]\nmesa_clc = '%s/bin/mesa_clc'\nvtn_bindgen2 = '%s/bin/vtn_bindgen2'\nasahi_clc = '%s/bin/asahi_clc'\n" \
       ${compilerTools} ${compilerTools} ${compilerTools} > tools.ini
