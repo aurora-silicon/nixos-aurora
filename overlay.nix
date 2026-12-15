@@ -282,6 +282,38 @@ in {
     ];
   });
   aurora-sep = final.callPackage ./sep/package.nix { };
+  # Use the same libinput release and ordered patches as alarm-aurora.
+  # The pinned nixpkgs libinput (1.31.3) predates the gesture changes.
+  libinput = prev.libinput.overrideAttrs (old: let
+    version = "1.32.0";
+    revision = "e6f68066b6ec52df195ec6c8cb1dfb26c45ea1e0";
+    series = final.fetchurl {
+      name = "alarm-aurora-${revision}.tar.gz";
+      url = "https://codeload.github.com/aurora-silicon/alarm-aurora/tar.gz/${revision}";
+      hash = "sha256-yyFGjl4Q8HlyXUprynG+8iQefviUe/VS6YcOhpg6mr8=";
+    };
+  in {
+    inherit version;
+    src = final.fetchurl {
+      url = "https://gitlab.freedesktop.org/libinput/libinput/-/archive/${version}/libinput-${version}.tar.gz";
+      hash = "sha256-fdbBypZMhutoEMzWY5zaY05ovcpDvzr+w56U6UL6yNQ=";
+    };
+    postPatch = (old.postPatch or "") + ''
+      tar -xzf ${series} -C "$TMPDIR" alarm-aurora-${revision}/packages/libinput
+      series="$TMPDIR/alarm-aurora-${revision}/packages/libinput"
+      for p in "$series"/[0-9]*.patch; do
+        patch -p1 --fuzz=0 < "$p"
+      done
+    '';
+    postBuild = (old.postBuild or "") + final.lib.optionalString
+      (final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform) ''
+        $CC -std=c11 -Wall -Wextra -Werror -I../src \
+          "$TMPDIR/alarm-aurora-${revision}/packages/libinput/test-apple-landing.c" \
+          -lm -o test-apple-landing
+        ./test-apple-landing
+      '';
+  });
+
   libfprint = prev.libfprint.overrideAttrs (old: {
     src = source "libfprint";
     version = pins.libfprint.version;
@@ -884,6 +916,10 @@ in {
     doCheck = true;
     checkPhase = "sh tests/run.sh";
     installFlags = [ "PREFIX=$(out)" ];
+    # Older pins install a board-specific palm override alongside Wi-Fi settings.
+    postInstall = ''
+      rm -f "$out/share/libinput/60-aurora-neo-j700.quirks"
+    '';
   };
   # The logind lid policy for kernel-selected deep sleep: the files of
   # fedora-aurora's aurora-m5-platform-config (m5-platform/provenance.json),
