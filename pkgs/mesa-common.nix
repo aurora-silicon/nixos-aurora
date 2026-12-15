@@ -31,9 +31,8 @@ in
   # The i686 BO-bind test fix is upstream since aurora-silicon/mesa#174, and
   # the i686 host image copy test and host alias offset fixes since
   # aurora-silicon/mesa#1154.
-  patches = [
-    ../patches/mesa-radv-amdgpu-pad-page-cpu-page-size.patch
-  ];
+  # Mesa 2805 uses the device's virtual address alignment for RADV padding.
+  patches = [ ];
   outputs = [ "out" ];
   # Guest debug outputs would retain host source paths. Preserve the build
   # IDs the drivers need explicitly, while shipping stripped guest libraries.
