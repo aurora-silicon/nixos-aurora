@@ -40,12 +40,12 @@
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "aaeccb9d4ffb851e510783f5d6bf71892a54902f",
+    "commit": "e99f45b1d5428b5e1e409cff779b74862d934720",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/aaeccb9d4ffb851e510783f5d6bf71892a54902f",
-    "archive_root": "u-boot-aaeccb9d4ffb851e510783f5d6bf71892a54902f",
-    "sha256": "35130dfa23c47ed84fb5e6b2af317e008a22202431d52485db18c3fb4952ae31",
-    "nix_hash": "sha256-NRMN+iPEfthPteayrzF+AIoiICQx1SSF2xjD+0lSrjE="
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/e99f45b1d5428b5e1e409cff779b74862d934720",
+    "archive_root": "u-boot-e99f45b1d5428b5e1e409cff779b74862d934720",
+    "sha256": "42faf48a53a776f07f006bbec40b7c39fe38146a7d521f20a1a604bdf117cb63",
+    "nix_hash": "sha256-Qvr0ilOndvB/AGu+xAt8Of44FGp9Uh8goaYEvfEXy2M="
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
