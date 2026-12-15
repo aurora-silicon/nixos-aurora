@@ -102,11 +102,8 @@ jobs:
           done
           nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
   steam-packaging:
-    runs-on: >-
-      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -119,7 +116,7 @@ jobs:
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Exercise installed Steam and Proton launchers in a NixOS VM
-        run: nix build --no-link --print-build-logs --max-jobs 2 --cores ${{ runner.environment == 'self-hosted' && 8 || 4 }} .#checks.aarch64-linux.steam-packaging
+        run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
   documentation:
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
@@ -150,11 +147,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   lifecycle:
-    runs-on: >-
-      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
       fail-fast: false
