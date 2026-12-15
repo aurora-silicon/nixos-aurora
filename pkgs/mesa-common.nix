@@ -46,6 +46,8 @@ in
       gpuDir=src/aurora
     fi
     patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-submit-packing-timeout.patch}
+  '' + lib.optionalString guest ''
+    patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-guest-driver-info.patch}
   '' + lib.optionalString (!guest) ''
     substituteInPlace meson.build --replace-fail 'dirs : llvm_libdir' \
       "dirs : [llvm_libdir, '${lib.getLib llvmPackages.clang-unwrapped}/lib']"
