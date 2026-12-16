@@ -16,8 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_inputs  # noqa: E402
 REPOSITORY = cache_inputs.REPOSITORY
+# Import the individual drivers. The graphics buildEnv is a CI switch and
+# rollback test. Its separate builds can have different NAR hashes at the
+# same store paths as the drivers the image actually uses.
 IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura', 'uboot',
-                  'avd-fw', 'alsa-utils', 'graphics', 'lavapipe', 'rusticl')
+                  'avd-fw', 'alsa-utils', 'lavapipe', 'rusticl')
 EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-edge', 'audio',
                        'ucm', 'aura', 'uboot', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
                        'userpages-edge')
@@ -71,11 +74,10 @@ def older_firefox_runs(recent):
            if artifact['name'] == 'nix-firefox-closure' and not artifact['expired']
            and artifact.get('workflow_run')}
     ids.difference_update(run['id'] for run in recent)
-    if not ids:
-        return []
-    history = cache_inputs.gh_json(f'{actions}/workflows/checks.yml/runs?status=success&per_page=100')
-    return sorted((run for run in history['workflow_runs'] if run['id'] in ids),
-                  key=lambda run: run['id'], reverse=True)
+    # A retained build can also fall outside the last 100 successful runs.
+    # Resolve only the linked run IDs. collect() applies the same workflow,
+    # event, success and ancestry checks as it does for recent runs.
+    return [cache_inputs.gh_json(f'{actions}/runs/{run_id}') for run_id in sorted(ids, reverse=True)]
 
 
 def import_build(commit, packages):

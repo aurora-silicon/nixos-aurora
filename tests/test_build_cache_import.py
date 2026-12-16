@@ -20,6 +20,16 @@ class BuildImportTests(unittest.TestCase):
                     'head_repository': {'full_name': module.REPOSITORY},
                     'path': '.github/workflows/checks.yml', 'event': 'workflow_dispatch'}
 
+    def test_images_import_each_driver_without_the_graphics_test_environment(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            suffix = '-edge' if channel == 'edge' else ''
+            for desktop in ('minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    packages = module.image_packages(channel, desktop)
+                    self.assertNotIn('graphics', packages)
+                    for driver in ('mesa', 'lavapipe', 'rusticl'):
+                        self.assertEqual(packages.count(driver + suffix), 1)
+
     def test_firefox_import_matches_desktop_profiles_on_each_channel(self):
         for channel in ('testing', 'stable', 'pinned', 'edge'):
             base = module.EDGE_IMAGE_PACKAGES if channel == 'edge' else module.IMAGE_PACKAGES
@@ -61,6 +71,18 @@ class BuildImportTests(unittest.TestCase):
         with patch.object(module.cache_inputs, 'gh_json', side_effect=[listing]):
             self.assertEqual(module.older_firefox_runs([{'id': 1}]), [])
 
+    def test_retained_firefox_build_can_predate_the_successful_run_window(self):
+        actions = f'repos/{module.REPOSITORY}/actions'
+        older = {**self.run, 'id': 7}
+        upload = {'name': 'nix-firefox-closure', 'expired': False, 'workflow_run': {'id': 7}}
+        responses = {
+            f'{actions}/artifacts?name=nix-firefox-closure&per_page=100': {'artifacts': [upload, upload]},
+            f'{actions}/runs/7': older,
+        }
+        with patch.object(module.cache_inputs, 'gh_json', side_effect=responses.__getitem__) as api:
+            self.assertEqual(module.older_firefox_runs([{'id': i} for i in range(100, 200)]), [older])
+        self.assertEqual(api.call_count, 2)
+
     def test_desktop_recovers_only_firefox_from_an_older_validated_run(self):
         expected = {'firefox': {}, 'uboot': {}}
         firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
@@ -71,7 +93,8 @@ class BuildImportTests(unittest.TestCase):
             f'{actions}/workflows/checks.yml/runs?per_page=100': {'workflow_runs': recent},
             f'{actions}/artifacts?name=nix-firefox-closure&per_page=100': {
                 'artifacts': [{**firefox, 'id': i, 'workflow_run': {'id': i}} for i in (1, 2)]},
-            f'{actions}/workflows/checks.yml/runs?status=success&per_page=100': {'workflow_runs': history},
+            f'{actions}/runs/1': history[0],
+            f'{actions}/runs/2': history[1],
             f'{actions}/runs/1/artifacts?per_page=100': {'total_count': 3, 'artifacts': [
                 {**firefox, 'id': 41}, firefox, {**firefox, 'id': 43, 'name': 'nix-uboot-closure'}]},
         }
