@@ -105,6 +105,13 @@ jobs:
           python3 scripts/r2-cache-mirror.py plan --cache site/cache --output r2-mirror \
             --manifest-sha256-out "$RUNNER_TEMP/r2-manifest.sha256" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "manifest-sha256=$(cat "$RUNNER_TEMP/r2-manifest.sha256")" >> "$GITHUB_OUTPUT"
+          python3 scripts/verify-served-cache.py plan "$RUNNER_TEMP/assemble/hardware-narinfo.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cache-readback
+          path: cache-readback.json
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: r2-cache-mirror
@@ -245,9 +252,32 @@ jobs:
           test "$actual_sha" = "$nar_sha"
           echo "Verified nix-cache-info, 20 narinfo files and NAR $nar_key from $url." >> "$GITHUB_STEP_SUMMARY"
 
-  record:
+  verify-live:
     needs: [deploy, mirror-r2]
     if: always() && needs.deploy.result == 'success' && (needs.mirror-r2.result == 'success' || needs.mirror-r2.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cache-readback
+      - name: Verify the deployed channel and hardware indexes
+        env:
+          MIRRORED: ${{ needs.mirror-r2.result }}
+          BASE: ${{ vars.PKGS_BASE_URL }}
+        run: |
+          flags=()
+          if [[ $MIRRORED == success ]]; then flags+=(--mirror "$BASE"); fi
+          python3 scripts/verify-served-cache.py verify "${flags[@]}"
+
+  record:
+    needs: verify-live
+    if: always() && needs.verify-live.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
