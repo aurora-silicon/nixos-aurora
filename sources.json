@@ -220,12 +220,12 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
+    "commit": "ba120ab4dde3b2b4e8a5b7593311eafbd1d1a67b",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "archive_root": "aurora-platform-0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "sha256": "b2b54bf53d87cbeda1c13e14ae6bc14b79238c7cdcbf8548bdf107969bd0f15d",
-    "nix_hash": "sha256-srVL9T2Hy+2hwT4UrmvBS3kjjHzcv4VIvfEHlpvQ8V0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/ba120ab4dde3b2b4e8a5b7593311eafbd1d1a67b",
+    "archive_root": "aurora-platform-ba120ab4dde3b2b4e8a5b7593311eafbd1d1a67b",
+    "sha256": "1cc1b82e03ede343ae25de616e6a1f20137e2da29d980b71e07952cfde1acc5c",
+    "nix_hash": "sha256-HMG4LgPt40OuJd5hbmofIBN+LaKdmAtx4HlSz94azFw="
   },
   "aurora-secboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
