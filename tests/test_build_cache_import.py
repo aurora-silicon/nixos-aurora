@@ -200,6 +200,27 @@ class BuildImportTests(unittest.TestCase):
                     available = {f'nix-{alias}-closure': [({'id': 4}, 'other')]}
                     self.assertEqual(module.candidates_for(name, expected, available), [])
 
+    def test_shared_graphics_match_the_collector_only_for_identical_derivations(self):
+        shared = {'drvPath': 'driver.drv', 'outputs': ['out', 'debug']}
+        for base in ('mesa', 'flatpak-gl', 'lavapipe', 'rusticl'):
+            edge = base + '-edge'
+            available = {
+                f'nix-{edge}-closure': [({'id': 5}, 'edge5'), ({'id': 4}, 'edge4')],
+                f'nix-{base}-closure': [({'id': 4}, 'regular4')],
+            }
+            for other, identical in (({**shared, 'outputs': ['debug', 'out']}, True),
+                                     ({**shared, 'outputs': ['out']}, False),
+                                     ({**shared, 'drvPath': 'other.drv'}, False)):
+                expected = {base: shared, edge: other}
+                for name in expected:
+                    with self.subTest(name=name, other=other):
+                        candidates = module.candidates_for(name, expected, available)
+                        if identical:
+                            self.assertEqual([(artifact, source) for _, artifact, source in candidates],
+                                             [('edge5', edge), ('regular4', base), ('edge4', edge)])
+                        else:
+                            self.assertEqual({source for _, _, source in candidates}, {name})
+
     def test_gcp_built_kernel_passes_gcp_invocations_and_records_provenance(self):
         path = '/nix/store/' + 'b' * 32 + '-kernel'
         expected = {'kernel': {'drvPath': '/nix/store/current-kernel.drv', 'outputs': [path]}}

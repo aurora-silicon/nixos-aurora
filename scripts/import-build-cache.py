@@ -47,15 +47,16 @@ def validate_run(metadata, commit, ancestor=None):
 
 def candidates_for(package, expected, available):
     # The cache collector visits artifacts by name within each run. When
-    # both kernel names cover the same outputs, it keeps the first complete
+    # both channels cover the same outputs, it keeps the first complete
     # export. Independent builds can have different NARs at those paths.
-    kernels = ('kernel', 'kernel-edge')
+    base = package.removesuffix('-edge')
+    pair = (base, base + '-edge')
     sources = (package,)
-    if package in kernels and all(name in expected for name in kernels):
-        regular, edge = (expected[name] for name in kernels)
+    if base in ('kernel', 'mesa', 'flatpak-gl', 'lavapipe', 'rusticl') and all(k in expected for k in pair):
+        regular, edge = (expected[name] for name in pair)
         if (regular['drvPath'] == edge['drvPath']
                 and set(regular['outputs']) == set(edge['outputs'])):
-            sources = kernels
+            sources = pair
     candidates = [(run, artifact, source) for source in sources
                   for run, artifact in available.get('nix-' + source + '-closure', [])]
     if len(sources) > 1:
