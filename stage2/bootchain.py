@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class Refused(RuntimeError):
@@ -204,6 +204,17 @@ UNKEYED_UBOOT_IMAGES = {
     # Fedora 44 and 45 uboot-aurora 2026.07-19 (89daa88a).
     '057d400387e4adf4c1fd90c5d31f5d795722e53c11407dc983c36c0a4d7dda3a': '89daa88a0401f02d3477b3da08ada9f0dd46a10b',
     'd3c5df701ca88dede4ef16626a1c1ba7de435443dd74a89974a84ac5d6c4c32c': '89daa88a0401f02d3477b3da08ada9f0dd46a10b',
+    # Fedora 44 and 45 uboot-aurora 2026.07-22 (870bd781).
+    '3c4786a6473c84706a5c7a62bbce62042187c99430efea883f409e549aa02f84': '870bd78147ddbce0f8ef2e3aceb05f099df3835b',
+    'f367c4a2f91daedf93f9c885b90e35abbf42371528ac96ba1eb4d80641989327': '870bd78147ddbce0f8ef2e3aceb05f099df3835b',
+    # Debian uboot-aurora 2026.07.aurora13-3 (44d2a3e6) and 2026.07.aurora14-2 (870bd781).
+    'f1264405d5041f4493c2a81adac6cdab8986bba2101f312554a098253ddb8027': '44d2a3e6247283cefdc2c94c337f2f69f5f8ccc3',
+    '61f3b7c7e5b7a2befaf995c410fbb4dd7abc2dadf90698037495acca9dd4b89a': '870bd78147ddbce0f8ef2e3aceb05f099df3835b',
+    # NixOS Testing (84382f65) and its binary cache (1ee10f7e).
+    '056316c0eb9ce672e5c1a588298c1418f9dfed0bef2cd9c189212b8f4a3ec2a1': '84382f65f6725263f1bdb3c9594607cef610e0a7',
+    '1d16026c8e49cf4a98401ccdbfac6e845eadea65e75bca75e81c270ef7b2e694': '1ee10f7efb8b5b282f10a8c6322addfe2d606164',
+    # NixOS main (870bd781).
+    '4ab705a83a1b428a8eca9e5c57ca5de2db317254721dbb3abe8a501de9e792f8': '870bd78147ddbce0f8ef2e3aceb05f099df3835b',
     # Fedora 44 and 45 and NixOS builds of 1a09488a.
     '74b550691c853d65de8c4b3db31283f91d7d4e573de8a5223eb99bf0541a8404': '1a09488a581da791e2acb853dc8934cf9394049d',
     '0341219dfdaab536acf6095f5709086dc95e9a097c495d0d8d726ae9254747f9': '1a09488a581da791e2acb853dc8934cf9394049d',
@@ -905,9 +916,7 @@ class Update:
         newer one installed some other way (an installer image, a hand-built
         Stage 2). Sources are ordered by the source key in the version banner
         (uboot_source), never by build time. The same image, or the same
-        source, is no change. A candidate of unknown source cannot be shown
-        to be no older, so it is held. A live U-Boot of unknown source
-        predates keyed builds and is replaced by any candidate of known source.
+        source, is no change. Hold a change if either source is unknown.
         """
         if target is None or not target.is_file() or target.is_symlink():
             return None
@@ -924,7 +933,9 @@ class Update:
                     f"({uboot_version(current) or 'no version banner'}) {allow}")
         old = uboot_source(current)
         if old is None:
-            return None
+            # SOURCE_DATE_EPOCH can predate the source by years.
+            return (f"the U-Boot in {where} ({uboot_version(current) or 'no version banner'}) is of unknown source "
+                    f"and the candidate cannot be shown to be no older {allow}")
         (new_time, new_commit), (old_time, old_commit) = new, old
         if new_commit and old_commit and (new_commit.startswith(old_commit) or old_commit.startswith(new_commit)):
             return None

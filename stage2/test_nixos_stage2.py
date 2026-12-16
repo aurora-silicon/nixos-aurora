@@ -922,6 +922,20 @@ class NixosTrialTests(unittest.TestCase):
                 self.assertNotIn('sudo update-aura', written)
                 self.assertEqual(self.esp(), before)
 
+    def test_reproducible_build_date_cannot_identify_the_installed_source(self):
+        # An unkeyed build with SOURCE_DATE_EPOCH=1 may contain newer drivers.
+        banner = b'U-Boot 2026.07 (Jan 01 1970 - 00:00:01 +0000)'
+        live = b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0)
+        self.target.write_bytes(live)
+        self.stage2(self.uboot_image(12))
+        before = self.esp()
+        for version in (b'1.0.0b21', b'1.0.0b3'):
+            with self.subTest(stage1=version), patch('sys.stderr'):
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                self.update().check()
+                self.install()
+                self.assertEqual(self.esp(), before)
+
     def test_newer_uboot_repairs_an_old_install_through_a_trial(self):
         old = self.uboot_image(12)
         self.target.write_bytes(old)
