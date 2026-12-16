@@ -85,6 +85,11 @@ assert lib.assertMsg ((adopt off).unitConfig.ConditionPathExists == "/boot/efi/a
   "the installer's Stage 2 key leaves the ESP at first boot, also without enable";
 assert lib.assertMsg (hasHook on && on.environment.etc ? "aurora/secboot.conf" && failed on == [ ])
   "enable installs the hook and the config";
+assert lib.assertMsg ((on.systemd.targets.boot-complete.overrideStrategy or null) == "asDropin"
+  && builtins.elem "systemd-boot-check-no-failures.service" (on.systemd.targets.boot-complete.requires or [ ])
+  && builtins.elem "systemd-boot-check-no-failures.service" (on.systemd.targets.boot-complete.after or [ ])
+  && !(builtins.elem "systemd-boot-check-no-failures.service" (off.systemd.targets.boot-complete.requires or [ ])))
+  "boot-complete.target requires systemd-boot-check-no-failures.service as a drop-in when secure boot is on";
 # The UKI hook runs after the Stage 2 refresh and GRUB's core image rebuild.
 assert lib.assertMsg (lib.hasSuffix "aurora-secboot-install \"\${1:-}\"\n" (installCommands on)
   && lib.hasInfix "aurora-install-stage2" (installCommands on))
