@@ -118,6 +118,13 @@ class PrepareStage2Tests(unittest.TestCase):
         manifest = prepare_stage2.prepare(combined, aura, output)
         return manifest, output
 
+    def test_board_manifest_accepts_k_boards_and_skips_other_prefixes(self):
+        manifest, output = self.prepare(stage2(boards=('j700', 'k114c', 'x114c')))
+        self.assertEqual(set(manifest['boards']), {'j700ap', 'k114cap'})
+        payload = (output / 'boot-k114c.bin').read_bytes()
+        self.assertEqual(check_stage2.check(payload, b'AURA-STAGE2-BINARY')['boards'], ['apple,k114c'])
+        self.assertFalse((output / 'boot-x114c.bin').exists())
+
     def test_board_payloads_preserve_options_and_pass_the_same_validator(self):
         options = b'chosen.bootargs=quiet\ndisplay=auto\nmitigations=off\n'
         image = stage2(options=options)
@@ -903,6 +910,17 @@ class BuildCtxrStage2Tests(unittest.TestCase):
         image = (self.output / 'boot-ctxr-j700.bin').read_bytes()
         self.assertEqual(check_stage2.check(image, self.AURA, ['j700'])['boards'], ['apple,j700'])
         self.assertEqual((self.output / 'boot-ctxr-j700.bin.sha256').read_text().strip(), hashlib.sha256(image).hexdigest())
+
+    def test_k_boards_get_individual_macho_files_and_digests(self):
+        boards = ('k114c', 'k114s', 'k116c', 'k116s')
+        result = self.run_build(boards={board: 't6050' for board in boards})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for board in boards:
+            with self.subTest(board=board):
+                image = self.output / f'boot-ctxr-{board}.bin'
+                data = image.read_bytes()
+                self.assertEqual(check_stage2.check(data, self.AURA)['boards'], [f'apple,{board}'])
+                self.assertEqual(image.with_suffix('.bin.sha256').read_text().strip(), hashlib.sha256(data).hexdigest())
 
     def test_a_missing_macho_board_does_not_stop_a_rebuild(self):
         result = self.run_build(boards={'j274': 't8103', 'j713': 't8132'})

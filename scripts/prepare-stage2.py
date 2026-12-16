@@ -24,7 +24,7 @@ def prepare(combined_path, aura_path, output):
     parsed = parse(combined, aura)
     boards = {}
     for compatible, blob in parsed['trees']:
-        if re.fullmatch(r'apple,j[0-9]+[a-z]*', compatible):
+        if re.fullmatch(r'apple,[jk][0-9]+[a-z]*', compatible):
             board = compatible.removeprefix('apple,')
             boards.setdefault(board, []).append(blob)
     if not boards:
