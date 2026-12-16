@@ -63,10 +63,8 @@ let
         mkdir -p tools/aurora-bindgen/build/bin
         ln -s ${aurora-bindgen}/bin/bindgen tools/aurora-bindgen/build/bin/bindgen
       '';
-      # Start from the resolved configuration alarm-aurora ships for this
-      # kernel (kernel/config, see kernel/provenance.json), so every
-      # distribution builds the same options, and add only NixOS's own
-      # requirements on top.
+      # Apply the pinned hardware defaults to the same base as
+      # alarm-aurora. NixOS policy and owner overrides take precedence.
       configurePhase = ''
         runHook preConfigure
         # nixpkgs retains this tree beside source/ in the development output.
@@ -76,7 +74,8 @@ let
         cp ${kernelBaseFile} "$buildRoot/.config"
         chmod u+w "$buildRoot/.config"
         bash scripts/kconfig/merge_config.sh -m -O "$buildRoot" \
-          "$buildRoot/.config" ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
+          "$buildRoot/.config" arch/arm64/configs/asahi.config \
+          ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
         make "''${makeFlags[@]}" prepare
