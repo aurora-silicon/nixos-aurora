@@ -178,6 +178,10 @@ UBOOT_SOURCE = re.compile(r'-aurora-src\.(\d{14})(?:-g([0-9a-f]{7,40}))?(?![0-9a
 # (found by the -g<commit> in a git build's version) with their UTC commit times,
 # and published images without a commit in the version, by sha256.
 UNKEYED_UBOOT_COMMITS = {
+    '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f': '20261013022921',
+    '5e7f18cdee5c4826e7b5404ff46d164e85d138ea': '20261013095150',
+    '38b39feacc5e636766b2cc69963c0b4b9242ad19': '20261023093923',
+    '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c': '20261023095436',
     '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96': '20261029121218',
     '01f255b636737bc783b581b04584d1224ab06cf4': '20261030140133',
     '7d97eb149b45ffc87cdab87fbaae4d312fda8589': '20261101032605',
@@ -198,6 +202,7 @@ UNKEYED_UBOOT_COMMITS = {
     'c34d0d8c0a92b6d34efcff11397aa2f75f1d5d1d': '20261213090125',
     '6b1f3670f2315b83ec9547ea1b55b2d5482a15dd': '20261213213319',
     '870bd78147ddbce0f8ef2e3aceb05f099df3835b': '20261214072907',
+    '3d9a80e8968776b1c5367b500457399ac1389c03': '20261215124620',
     '1a09488a581da791e2acb853dc8934cf9394049d': '20261215133403',
 }
 UNKEYED_UBOOT_IMAGES = {
@@ -219,6 +224,76 @@ UNKEYED_UBOOT_IMAGES = {
     '74b550691c853d65de8c4b3db31283f91d7d4e573de8a5223eb99bf0541a8404': '1a09488a581da791e2acb853dc8934cf9394049d',
     '0341219dfdaab536acf6095f5709086dc95e9a097c495d0d8d726ae9254747f9': '1a09488a581da791e2acb853dc8934cf9394049d',
     '8e37b36f9e7ed143d0b64de7615854f0a8dcd8213a72522a0a3cd5b8d90633bd': '1a09488a581da791e2acb853dc8934cf9394049d',
+    # Published unkeyed images from the 2026-12-16 inventory of every public Fedora, Debian and
+    # NixOS release (fedora-aurora releases, Debian testing/edge archives, NixOS binary-cache releases).
+    # Fedora uboot-aurora 2026.07-1.fc44/2026.07-2.fc44 (0cb6fed6), testing-20261018.1..testing-20261018.3 (3 releases).
+    'b20a37997e5039ab9a008c49a0e3e9d49c7b5da017cf646d69cca389d91e29f3': '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f',
+    # Fedora uboot-aurora 2026.07-10.fc44 (48c6b2c5), testing-20261109.2..testing-20261110.1 (2 releases).
+    '9fab5dd21159552f6a13cf941c4f6ba56f43bf2a3f8c2822c619f00feac6bf77': '48c6b2c5f24e9a245c82d402ad11767ece9e384b',
+    # Fedora uboot-aurora 2026.07-10.fc45 (48c6b2c5), testing-f45-20261109.3..testing-f45-20261110.1 (2 releases).
+    '5a3cc1a1e3b6e1854f5e9ee86d7894d59d25ceafb03d2eeef2f5c0fa9d52302e': '48c6b2c5f24e9a245c82d402ad11767ece9e384b',
+    # Fedora uboot-aurora 2026.07-13.fc44 (250385f8), testing-20261111.1..testing-20261127.1 (33 releases).
+    '2d8c14f70daa5e1d217d1b1b27f5f8c41381d936c502706152b43bca942b4eee': '250385f8c8aaafd47a8f7990f6efe0443c28d0b5',
+    # Fedora uboot-aurora 2026.07-13.fc45 (250385f8), testing-f45-20261110.2..testing-f45-20261126.1 (35 releases).
+    '2e78fca911cf8b1bb48115946b161b5329d93854638e17e72111b2e86521aac3': '250385f8c8aaafd47a8f7990f6efe0443c28d0b5',
+    # Fedora uboot-aurora 2026.07-14.fc44 (84382f65), testing-20261130.1..testing-20261130.3 (3 releases).
+    '4bc83b24b374e4674a6c5f7256a702234702595b6d8993ce5075571706b8490d': '84382f65f6725263f1bdb3c9594607cef610e0a7',
+    # Fedora uboot-aurora 2026.07-14.fc45 (84382f65), testing-f45-20261130.1..testing-f45-20261130.3 (3 releases).
+    '5c75d629b48ef961e9ec147942a11dd83f99f52f4ea115a96eecf82297548bcd': '84382f65f6725263f1bdb3c9594607cef610e0a7',
+    # Fedora uboot-aurora 2026.07-15.fc44 (1ee10f7e), edge-20261202.1..testing-20261202.1 (2 releases).
+    '36e425b8dc653cdd32b2d9d289083501f471a17266bbcec2722ccc6a871b0a53': '1ee10f7efb8b5b282f10a8c6322addfe2d606164',
+    # Fedora uboot-aurora 2026.07-16.fc44 (5c0d5fe1), testing-20261202.2..testing-20261208.1 (10 releases).
+    '077e646720857006dc3e8491b9fdb03bdf1a5517cfcae01e2bc1d1dc2a078baa': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
+    # Fedora uboot-aurora 2026.07-16.fc45 (5c0d5fe1), testing-f45-20261203.1..testing-f45-20261208.1 (10 releases).
+    '97e8dd5bea334656ec0e90861093a3b2c1cb66caac0b6e3416d6b79516d6e7a6': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
+    # Fedora uboot-aurora 2026.07-3.fc44 (76802602), testing-20261023.2..testing-20261030.4 (17 releases).
+    '8b785248171b1cb54fe4458f0e54bc774d30039424d9f6a133c9a6383619c705': '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c',
+    # Fedora uboot-aurora 2026.07-4.fc44 (2409ad5a), testing-20261030.5..testing-20261101.3 (17 releases).
+    '838ced3fdf8fcb05ed9d8c60801d7de1337aef02a3e9161d70f6663c03cb7d90': '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96',
+    # Fedora uboot-aurora 2026.07-5.fc44 (7d97eb14), testing-20261101.4.
+    '3bcee3c8173b54a40bb27bf52f060686dd2edbf730bb69a3b048cc46675906b8': '7d97eb149b45ffc87cdab87fbaae4d312fda8589',
+    # Fedora uboot-aurora 2026.07-6.fc44 (d30213ea), testing-20261101.5..testing-20261105.2 (25 releases).
+    '094ef0fbcf25b7a14695eae07b4d7bce632b37affea4b87870c03c648ef09059': 'd30213eadcaa886f4206d7661b61bc6cf7837828',
+    # Fedora uboot-aurora 2026.07-7.fc44 (279c4afa), testing-20261105.3..testing-20261107.5 (8 releases).
+    'fd17da58c67ee635df6ebf98d3789877ff8423c4789af112e5f9c607b11280bb': '279c4afa4bbaf600af1c2f493c75d8aadc206243',
+    # Fedora uboot-aurora 2026.07-7.fc45 (d30213ea), testing-f45-20261105.1.
+    'a6aaaf4bfe8e01ca1ed3b30c10cdfdb79f2924c3a36bf0a9bfd93bd608fed1f7': 'd30213eadcaa886f4206d7661b61bc6cf7837828',
+    # Fedora uboot-aurora 2026.07-8.fc45 (279c4afa), testing-f45-20261105.2..testing-f45-20261107.3 (7 releases).
+    '316b5f4fbc22c498c38ca8d34cef04c8538725bc343b602142a2c2d32b80b41f': '279c4afa4bbaf600af1c2f493c75d8aadc206243',
+    # Fedora uboot-aurora 2026.07-9.fc44 (e1ef8b63), testing-20261108.1..testing-20261109.1 (5 releases).
+    '92c524d7c8408302be14c8c378ad904e7dfb7671ae7ddcc929ba9e7c1944205b': 'e1ef8b636fc915278490f556477cfbb021b23a11',
+    # Fedora uboot-aurora 2026.07-9.fc45 (e1ef8b63), testing-f45-20261108.1..testing-f45-20261109.2 (5 releases).
+    'fa86b08cdbc1924d1a2ff6b4c35cf90f8d44ade57bcab44b33ac12315f6a74c6': 'e1ef8b636fc915278490f556477cfbb021b23a11',
+    # Debian uboot-aurora 2026.07.aurora11-1 (250385f8), testing-20261124.1..testing-20261124.2 (2 releases).
+    '706bbd999dc49ea1e46bd2cde2549dbf2ad5c1eafa4f6b60dc998178c9a0806e': '250385f8c8aaafd47a8f7990f6efe0443c28d0b5',
+    # Debian uboot-aurora 2026.07.aurora11-1 (250385f8), testing-20261125.10.
+    'bc15aed4433b51a8dbc1fd7c6503c3761d375e41859c28db7978bb58f8050739': '250385f8c8aaafd47a8f7990f6efe0443c28d0b5',
+    # Debian uboot-aurora 2026.07.aurora12-1 (84382f65), edge-20261202.35..testing-20261202.36 (4 releases).
+    'eaf9beec112bf19ca4185cab0e541b2068fdd7dcf4dcc9b11c04c78255f99b65': '84382f65f6725263f1bdb3c9594607cef610e0a7',
+    # Debian uboot-aurora 2026.07.aurora13-1 (5c0d5fe1), testing-20261202.37..testing-20261208.69 (14 releases).
+    '727e8ff3475a6e56b50648881299b5748fec79a118b876df972b14a9c4aafb19': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
+    # NixOS binary cache U-Boot 2026.07 (0cb6fed6), cache-testing-20261018.1..cache-testing-20261023.2 (5 releases).
+    'e03228e7012c91d1ef8b910e0e5937f4729e697857fe115ffb912344191563c3': '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f',
+    # NixOS binary cache U-Boot 2026.07 (38b39fea), cache-testing-20261023.3.
+    'ce107aafea00fd8cd59b8c69642541314252e2e83c73cd0f4bef598aa6052274': '38b39feacc5e636766b2cc69963c0b4b9242ad19',
+    # NixOS binary cache U-Boot 2026.07 (76802602), cache-testing-20261023.6.
+    'e398c3cc6063a1163f93172c3fdf8d21107738e865d961ddb65a33cf9c859d12': '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c',
+    # NixOS binary cache U-Boot 2026.07 (2409ad5a), cache-testing-20261030.1.
+    '529c2b1ea6b66d23a0745e1fc057b3e9ab7e88279dcd8ef60952758805973b28': '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96',
+    # NixOS binary cache U-Boot 2026.07 (7d97eb14), cache-testing-20261101.2.
+    '2919967d316676f63b5d5a0aa53c6f9beee27e64214724bfa9c8871a78ee9be0': '7d97eb149b45ffc87cdab87fbaae4d312fda8589',
+    # NixOS binary cache U-Boot 2026.07 (d30213ea), cache-testing-20261101.7..cache-testing-20261105.1 (6 releases).
+    '2e62cbaa8c8e53c59d6a85197661e1e3189a6f55e804a769339522eb93e5334c': 'd30213eadcaa886f4206d7661b61bc6cf7837828',
+    # NixOS binary cache U-Boot 2026.07 (279c4afa), cache-testing-20261105.3..cache-testing-20261107.1 (2 releases).
+    '81c06286aeb0ceeb4202d8359f87e783468866773d9167439d4d00c0105abd73': '279c4afa4bbaf600af1c2f493c75d8aadc206243',
+    # NixOS binary cache U-Boot 2026.07 (e1ef8b63), cache-testing-20261107.8..cache-testing-20261109.8 (2 releases).
+    'ee384fcc1489343a0d4fbe6cc68feee7b1d913dd6c713997d3325e5fc7bb775f': 'e1ef8b636fc915278490f556477cfbb021b23a11',
+    # NixOS binary cache U-Boot 2026.07 (48c6b2c5), cache-testing-20261109.10.
+    '81169321894cc03dd4100786db9519271e5018018481ee31695a438836c570a2': '48c6b2c5f24e9a245c82d402ad11767ece9e384b',
+    # NixOS binary cache U-Boot 2026.07 (250385f8), cache-testing-20261110.4..cache-testing-20261122.3 (12 releases).
+    'e8fa7ea9d6eb00b4be21e735608a52f9499c98825c3f447e43d364323efcb45a': '250385f8c8aaafd47a8f7990f6efe0443c28d0b5',
+    # NixOS binary cache U-Boot 2026.07 (5c0d5fe1), cache-testing-20261202.2.
+    'f52b42aee87f369d85e6ffe1ada4a6f61388e6fa5271cfa90fa510b9f78437d2': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
 }
 
 
@@ -252,6 +327,17 @@ def uboot_source(uboot):
         return datetime.strptime(stamp, '%Y%m%d%H%M%S'), commit
     except ValueError:
         return None
+
+
+def uboot_matches(uboot, compatible):
+    """True if a U-Boot image carries `compatible` as a whole string (a driver's of_match entry)."""
+    needle = compatible.encode('ascii') + b'\0'
+    start = (uboot or b'').find(needle)
+    while start >= 0:
+        if start == 0 or uboot[start - 1] == 0:
+            return True
+        start = uboot.find(needle, start + 1)
+    return False
 
 
 def stage2_uboot(image):
@@ -908,6 +994,53 @@ class Update:
                     "(run 'sudo update-aura --allow-downgrade' once to allow it)")
         return self.uboot_downgrade_hold(payload, target)
 
+    def boot_storage_nodes(self):
+        """This Mac's internal storage controller and the mailbox and SART it uses, from the live
+        device tree: [(node path, [compatible, ...])]. U-Boot needs a driver for each to boot."""
+        tree = self.path('/proc/device-tree')
+        if not tree.is_dir():
+            return []
+        phandles, storage = {}, []
+        for compatible in sorted(tree.rglob('compatible')):
+            node = compatible.parent
+            ancestors = [node] + list(node.parents)[:len(node.relative_to(tree).parts) - 1]
+            if any((p / 'status').exists() and (p / 'status').read_bytes().rstrip(b'\0')
+                   not in (b'ok', b'okay') for p in ancestors):
+                continue
+            values = [v.decode('ascii', 'replace') for v in compatible.read_bytes().split(b'\0') if v]
+            handle = node / 'phandle'
+            if handle.is_file() and len(handle.read_bytes()) == 4:
+                phandles[int.from_bytes(handle.read_bytes(), 'big')] = (node, values)
+            if any(re.fullmatch(r'apple,(?:[a-z0-9]+-)?nvme-ans\d*', v) for v in values):
+                storage.append((node, values))
+        nodes = []
+        for node, values in storage:
+            nodes.append((node, values))
+            for prop in ('mboxes', 'apple,sart'):
+                data = (node / prop).read_bytes() if (node / prop).is_file() else b''
+                if len(data) >= 4 and int.from_bytes(data[:4], 'big') in phandles:
+                    nodes.append(phandles[int.from_bytes(data[:4], 'big')])
+        return [('/' + str(node.relative_to(tree)), values) for node, values in nodes]
+
+    def uboot_driver_hold(self, payload):
+        """Why `payload`'s U-Boot lacks a driver this Mac needs to boot from internal storage, or None.
+
+        A U-Boot built without a board's storage, mailbox or SART driver
+        cannot load the next stage, whatever its source. The nodes come from
+        the running device tree (boot_storage_nodes); the candidate needs one
+        of each node's compatibles in its image.
+        """
+        candidate = stage2_uboot(payload)
+        if candidate is None:
+            return None
+        missing = [f"{path} ({', '.join(values)})" for path, values in self.boot_storage_nodes()
+                   if not any(uboot_matches(candidate, value) for value in values)]
+        if not missing:
+            return None
+        return (f"the candidate's U-Boot ({uboot_version(candidate) or 'no version banner'}) has no driver for "
+                f"this Mac's {'; '.join(missing)}, so it could not boot from internal storage "
+                "(run 'sudo update-aura --allow-downgrade' once to allow it)")
+
     def uboot_downgrade_hold(self, payload, target):
         """Why `payload` would replace the U-Boot in `target` with an older source, or None.
 
@@ -919,10 +1052,14 @@ class Update:
         source, is no change. Hold a change if either source is unknown.
         """
         if target is None or not target.is_file() or target.is_symlink():
-            return None
+            return self.uboot_driver_hold(payload)
         current = stage2_uboot(target.read_bytes())
         candidate = stage2_uboot(payload)
-        if current is None or candidate is None or candidate == current:
+        if candidate is None or candidate == current:
+            return None
+        if driver := self.uboot_driver_hold(payload):
+            return driver
+        if current is None:
             return None
         where = self.esp_relative(target)
         allow = "(run 'sudo update-aura --allow-downgrade' once to allow it)"
