@@ -9,8 +9,6 @@ let
   # building the kernel and the rest of the boot environment.
   initrd = pkgs.makeInitrdNG {
     compressor = "zstd";
-    # Pass an explicit attrset so callPackage does not auto-fill pkgs.symlinks.
-    symlinks = {};
     contents = lib.filter (entry: entry.enable && lib.hasPrefix "${theme}/" entry.source)
       system.config.boot.initrd.systemd.storePaths;
   };

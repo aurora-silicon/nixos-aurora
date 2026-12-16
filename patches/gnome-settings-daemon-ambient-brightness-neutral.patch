@@ -25,7 +25,7 @@ the full 0..100% range remains reachable.
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 diff --git a/plugins/power/gsd-power-manager.c b/plugins/power/gsd-power-manager.c
-index a905ccf..01e8e7b 100644
+index 7d57383..0c668c7 100644
 --- a/plugins/power/gsd-power-manager.c
 +++ b/plugins/power/gsd-power-manager.c
 @@ -95,9 +95,10 @@
@@ -40,9 +40,9 @@ index a905ccf..01e8e7b 100644
 + * (target = clamp(abTarget + scale.value - 0.5, 0, 1)). */
 +#define GSD_AMBIENT_NORMALIZE_CONSTANT (2.0f)
  
- #define GSD_OVERLAPPING_SLEEP_WARNING_SEPARATION 30 /* Seconds */
- 
-@@ -3010,8 +3011,8 @@ iio_proxy_changed (GsdPowerManager *manager)
+ static const gchar introspection_xml[] =
+ "<node>"
+@@ -2974,8 +2975,8 @@ iio_proxy_changed (GsdPowerManager *manager)
                  g_debug ("Normalizing light level");
  
                  manager->ambient_norm_value = ambient_last_absolute * GSD_AMBIENT_NORMALIZE_CONSTANT;

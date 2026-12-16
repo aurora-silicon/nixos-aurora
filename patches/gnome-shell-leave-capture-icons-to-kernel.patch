@@ -1,6 +1,6 @@
-From 6ca1d67d7ffa6a3977e3866deced57001cc31090 Mon Sep 17 00:00:00 2001
+From fd50b907e29c0f2011cca8cd5aca62fdaa74535d Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
-Date: Thu, 10 Dec 2026 14:01:16 +1100
+Date: Thu, 10 Dec 2026 14:01:34 +1100
 Subject: [PATCH] status: Leave capture icons to the kernel's indicator on the
  panel
 
@@ -45,10 +45,10 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  create mode 100644 js/misc/capturePrivacy.js
 
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 9b9253b..599126d 100644
+index e5e6167..4fa905e 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -29,6 +29,7 @@
+@@ -17,6 +17,7 @@
      <file>misc/animationUtils.js</file>
      <file>misc/breakManager.js</file>
      <file>misc/brightnessManager.js</file>
@@ -163,7 +163,7 @@ index e6ebbb6..1e7abf4 100644
      }
  });
 diff --git a/js/ui/status/volume.js b/js/ui/status/volume.js
-index f2583eb..3f185fc 100644
+index a01cea3..50be8e4 100644
 --- a/js/ui/status/volume.js
 +++ b/js/ui/status/volume.js
 @@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
@@ -174,7 +174,7 @@ index f2583eb..3f185fc 100644
  import * as Main from '../main.js';
  import * as PopupMenu from '../popupMenu.js';
  
-@@ -524,11 +525,17 @@ class InputIndicator extends VolumeIndicator {
+@@ -525,17 +526,36 @@ class InputIndicator extends VolumeIndicator {
              if (icon)
                  this._indicator.icon_name = icon;
              this._updatePrivacyIndicator();
@@ -195,8 +195,7 @@ index f2583eb..3f185fc 100644
  
          this.quickSettingsItems.push(this._input);
  
-@@ -539,6 +546,19 @@ class InputIndicator extends VolumeIndicator {
-         this._handleScroll(this._input, dy);
+         this._onControlStateChanged();
      }
  
 +    _syncIndicator() {
