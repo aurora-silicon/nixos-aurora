@@ -165,16 +165,80 @@ def stage2_dtbs(image):
 
 # U-Boot's version banner (include/version.h): U_BOOT_VERSION, then the build
 # date and time from U_BOOT_DATE/U_BOOT_TIME/U_BOOT_TZ.
-UBOOT_BANNER = re.compile(rb'U-Boot \d{4}\.\d{2}[^\0()]* \(([A-Z][a-z]{2} [ 0-9]\d \d{4} - \d{2}:\d{2}:\d{2}) ([+-]\d{4})\)')
+UBOOT_BANNER = re.compile(rb'U-Boot (\d{4}\.\d{2}[^\0()]*) \(([A-Z][a-z]{2} [ 0-9]\d \d{4} - \d{2}:\d{2}:\d{2}) ([+-]\d{4})\)')
+# The source key Aurora's U-Boot packages put in that version (U-Boot's
+# .scmversion): the source commit's UTC commit time, then the commit.
+# Build times do not order sources: two distributions build one commit
+# hours apart, and an old commit can be built after a new one.
+UBOOT_SOURCE = re.compile(r'-aurora-src\.(\d{14})(?:-g([0-9a-f]{7,40}))?(?![0-9a-zA-Z])')
 
 
-def uboot_built(uboot):
-    """When a U-Boot image was built, from its version banner, or None."""
+# Sources of the U-Boot images built before the key, whose banner is no
+# source: aurora-silicon/u-boot commits that distributions or installers built
+# (found by the -g<commit> in a git build's version) with their UTC commit times,
+# and published images without a commit in the version, by sha256.
+UNKEYED_UBOOT_COMMITS = {
+    '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96': '20261029121218',
+    '01f255b636737bc783b581b04584d1224ab06cf4': '20261030140133',
+    '7d97eb149b45ffc87cdab87fbaae4d312fda8589': '20261101032605',
+    'd30213eadcaa886f4206d7661b61bc6cf7837828': '20261101072716',
+    '279c4afa4bbaf600af1c2f493c75d8aadc206243': '20261104221302',
+    'e1ef8b636fc915278490f556477cfbb021b23a11': '20261107085728',
+    '48c6b2c5f24e9a245c82d402ad11767ece9e384b': '20261109135642',
+    '6363e77fe6287b79219a4d06947b0076bdd765fb': '20261110041830',
+    'ece5d4c2ad07936fb694ecd1dc18e1cbee1fa838': '20261110053220',
+    '250385f8c8aaafd47a8f7990f6efe0443c28d0b5': '20261110064038',
+    '5445237f1dcb0d30213741f85158816d04d65aa7': '20261121085548',
+    '84382f65f6725263f1bdb3c9594607cef610e0a7': '20261126141628',
+    '1ee10f7efb8b5b282f10a8c6322addfe2d606164': '20261201061503',
+    '5c0d5fe1a222edac2ffad2face9c720a443b7c06': '20261201123639',
+    '0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da': '20261202183029',
+    '89daa88a0401f02d3477b3da08ada9f0dd46a10b': '20261208163418',
+    '44d2a3e6247283cefdc2c94c337f2f69f5f8ccc3': '20261212080355',
+    'c34d0d8c0a92b6d34efcff11397aa2f75f1d5d1d': '20261213090125',
+    '6b1f3670f2315b83ec9547ea1b55b2d5482a15dd': '20261213213319',
+    '870bd78147ddbce0f8ef2e3aceb05f099df3835b': '20261214072907',
+    '1a09488a581da791e2acb853dc8934cf9394049d': '20261215133403',
+}
+UNKEYED_UBOOT_IMAGES = {
+    # Fedora 44 and 45 uboot-aurora 2026.07-19 (89daa88a).
+    '057d400387e4adf4c1fd90c5d31f5d795722e53c11407dc983c36c0a4d7dda3a': '89daa88a0401f02d3477b3da08ada9f0dd46a10b',
+    'd3c5df701ca88dede4ef16626a1c1ba7de435443dd74a89974a84ac5d6c4c32c': '89daa88a0401f02d3477b3da08ada9f0dd46a10b',
+    # Fedora 44 and 45 and NixOS builds of 1a09488a.
+    '74b550691c853d65de8c4b3db31283f91d7d4e573de8a5223eb99bf0541a8404': '1a09488a581da791e2acb853dc8934cf9394049d',
+    '0341219dfdaab536acf6095f5709086dc95e9a097c495d0d8d726ae9254747f9': '1a09488a581da791e2acb853dc8934cf9394049d',
+    '8e37b36f9e7ed143d0b64de7615854f0a8dcd8213a72522a0a3cd5b8d90633bd': '1a09488a581da791e2acb853dc8934cf9394049d',
+}
+
+
+def uboot_version(uboot):
+    """The version in a U-Boot image's banner, such as '2026.07-aurora-src.20261215133403-g1a09488a581d', or None."""
     match = UBOOT_BANNER.search(uboot or b'')
-    if not match:
-        return None
+    return match[1].decode('ascii', 'replace') if match else None
+
+
+def uboot_source(uboot):
+    """(commit time, commit prefix or None) of a U-Boot image's source, or None if unknown.
+
+    From the source key in its version, or, for an image built before the
+    key, from UNKEYED_UBOOT_IMAGES or the -g<commit> in its version.
+    """
+    version = uboot_version(uboot)
+    match = UBOOT_SOURCE.search(version or '')
+    if match:
+        stamp, commit = match[1], match[2]
+    else:
+        commit = UNKEYED_UBOOT_IMAGES.get(hashlib.sha256(uboot or b'').hexdigest())
+        if commit is None:
+            git = re.search(r'-g([0-9a-f]{12,40})(?![0-9a-zA-Z])', version or '')
+            known = [full for full in UNKEYED_UBOOT_COMMITS if git and full.startswith(git[1])]
+            if len(known) != 1:
+                return None
+            commit, = known
+        stamp = UNKEYED_UBOOT_COMMITS[commit]
+        commit = commit[:12]
     try:
-        return datetime.strptime(f'{match[1].decode()} {match[2].decode()}', '%b %d %Y - %H:%M:%S %z')
+        return datetime.strptime(stamp, '%Y%m%d%H%M%S'), commit
     except ValueError:
         return None
 
@@ -834,23 +898,42 @@ class Update:
         return self.uboot_downgrade_hold(payload, target)
 
     def uboot_downgrade_hold(self, payload, target):
-        """Why `payload` would replace the U-Boot in `target` with an older build, or None.
+        """Why `payload` would replace the U-Boot in `target` with an older source, or None.
 
-        A U-Boot built before a board's support was added does not boot that
-        board, so an older packaged U-Boot must not replace a newer one that
-        was installed some other way (an installer image, a hand-built Stage
-        2). Builds are ordered by the date in their version banner; an image
-        without a readable banner is not compared.
+        A U-Boot built from a source before a board's support was added does
+        not boot that board, so an older packaged U-Boot must not replace a
+        newer one installed some other way (an installer image, a hand-built
+        Stage 2). Sources are ordered by the source key in the version banner
+        (uboot_source), never by build time. The same image, or the same
+        source, is no change. A candidate of unknown source cannot be shown
+        to be no older, so it is held. A live U-Boot of unknown source
+        predates keyed builds and is replaced by any candidate of known source.
         """
         if target is None or not target.is_file() or target.is_symlink():
             return None
-        current = uboot_built(stage2_uboot(target.read_bytes()))
-        candidate = uboot_built(stage2_uboot(payload))
-        if current is None or candidate is None or candidate >= current:
+        current = stage2_uboot(target.read_bytes())
+        candidate = stage2_uboot(payload)
+        if current is None or candidate is None or candidate == current:
             return None
-        return (f"the candidate's U-Boot (built {candidate:%Y-%m-%d %H:%M:%S %z}) is older than the U-Boot in "
-                f'{self.esp_relative(target)} (built {current:%Y-%m-%d %H:%M:%S %z}) '
-                "(run 'sudo update-aura --allow-downgrade' once to allow it)")
+        where = self.esp_relative(target)
+        allow = "(run 'sudo update-aura --allow-downgrade' once to allow it)"
+        new = uboot_source(candidate)
+        if new is None:
+            return (f"the candidate's U-Boot ({uboot_version(candidate) or 'no version banner'}) is of unknown source "
+                    f'(no source key; not a known build), so it cannot be shown to be no older than the U-Boot in {where} '
+                    f"({uboot_version(current) or 'no version banner'}) {allow}")
+        old = uboot_source(current)
+        if old is None:
+            return None
+        (new_time, new_commit), (old_time, old_commit) = new, old
+        if new_commit and old_commit and (new_commit.startswith(old_commit) or old_commit.startswith(new_commit)):
+            return None
+        if new_time > old_time or (new_time == old_time and not (new_commit and old_commit)):
+            return None
+        older = 'is older than' if new_time < old_time else 'has the same source time as, but another commit than,'
+        return (f"the candidate's U-Boot (source {new_time:%Y-%m-%d %H:%M:%S} UTC{f' {new_commit}' if new_commit else ''}) "
+                f'{older} the U-Boot in {where} '
+                f"(source {old_time:%Y-%m-%d %H:%M:%S} UTC{f' {old_commit}' if old_commit else ''}) {allow}")
 
     def stage2_hold(self, target, payload):
         """Why `payload` must not be written for `target` on this boot, or None."""

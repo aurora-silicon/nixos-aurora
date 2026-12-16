@@ -901,7 +901,10 @@ class NixosTrialTests(unittest.TestCase):
 
 
     def uboot_image(self, day):
-        banner = f'U-Boot 2026.07 (Dec {day:02d} 2026 - 00:00:00 +0000)'.encode()
+        # The newer source was built first. Neither date nor the release number orders these.
+        source = {12: '20261214072907-g870bd78147dd', 14: '20261215133403-g1a09488a581d'}[day]
+        hour = 23 if day == 12 else 16
+        banner = f'U-Boot 2026.07-aurora-src.{source} (Dec 15 2026 - {hour}:00:00 +0000)'.encode()
         return b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0)
 
     def test_older_uboot_is_held_for_both_trial_and_direct_install(self):

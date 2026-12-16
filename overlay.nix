@@ -599,10 +599,20 @@ in {
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
-  uboot-asahi = prev.uboot-asahi.overrideAttrs (_old: {
+  uboot-asahi = prev.uboot-asahi.overrideAttrs (old: {
     src = source "uboot-aurora";
     version = pins.uboot-aurora.version;
     patches = [ ];
+    # Match the shared Stage 2 guard. Build time can run backwards across distributions.
+    postPatch = (old.postPatch or "") + ''
+      epoch=$(${final.buildPackages.python3}/bin/python3 ${./pkgs/uboot-source.py} "$src" ${pins.uboot-aurora.commit})
+      export SOURCE_DATE_EPOCH="$epoch"
+    '';
+    postInstall = (old.postInstall or "") + ''
+      key=$(cat .scmversion)
+      test -n "$key"
+      gzip -dc "$out/u-boot-nodtb.bin.gz" | grep -aF -- "$key (" > /dev/null
+    '';
   });
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";

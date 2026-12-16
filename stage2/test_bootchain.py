@@ -1,4 +1,5 @@
 import contextlib
+from datetime import timezone
 import functools
 import gzip
 import hashlib
@@ -733,7 +734,9 @@ class TrialTests(unittest.TestCase):
         self.commit()
         self.ordinary_boot()
         for path, content in (('/usr/lib64/m1n1/m1n1.bin', b'AURA-2'),
-                              ('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', b'U-BOOT-2'),
+                              # A changed U-Boot needs a source key (uboot_downgrade_hold).
+                              ('/usr/share/uboot/apple_m1/u-boot-nodtb.bin',
+                               b'U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d (Dec 15 2026 - 13:34:03 +0000)'),
                               ('/etc/m1n1.conf', b'display=1920x1080\n')):
             with self.subTest(path=path):
                 live = self.target.read_bytes()
@@ -1667,8 +1670,21 @@ class Stage1PathTests(unittest.TestCase):
                 self.hook()
                 self.assert_armed()
 
-    OLD_UBOOT = b'UBOOT\0U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)\0'
-    NEW_UBOOT = b'UBOOT\0U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)\0'
+    # Banners from real images (FRESH-INSTALL-LATEST, 2026-12-16).
+    FEDORA_89DAA88A = b'UBOOT\0U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)\0'
+    ALARM_870BD781 = b'UBOOT\0U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)\0'
+    # 1a09488a is the newer source, built earlier than ALARM's 870bd781.
+    ALARM_1A09488A = b'UBOOT\0U-Boot 2026.07-g1a09488a581d (Dec 15 2026 - 16:25:22 +0000)\0'
+    UEFI_1A09488A = b'UEFI\0U-Boot 2026.07-g1a09488a581d (Dec 15 2026 - 15:41:26 +0000)\0'
+    NIXOS_1A09488A = b'NIX\0U-Boot 2026.07 (Dec 15 2026 - 13:34:03 +0000) 2026.07-2-asahi\0'
+    UNKNOWN_COMMIT = b'UBOOT\0U-Boot 2026.07-g0123456789ab (Dec 16 2026 - 01:00:00 +0000)\0'
+    # Keyed builds: source commit time and commit in the version, banner date from SOURCE_DATE_EPOCH.
+    KEYED_870BD781 = b'UBOOT\0U-Boot 2026.07-aurora-src.20261214072907-g870bd78147dd (Dec 14 2026 - 07:29:07 +0000)\0'
+    KEYED_1A09488A = b'UBOOT\0U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d (Dec 15 2026 - 13:34:03 +0000)\0'
+    # The same source built elsewhere, at another time: another image, one source key.
+    KEYED_1A09488A_LATER = (b'UEFI\0U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d '
+                            b'(Dec 15 2026 - 15:41:00 +0000)\0')
+    OTHER_COMMIT_SAME_TIME = b'UBOOT\0U-Boot 2026.07-aurora-src.20261215133403-gdeadbeef0000 (Dec 15 2026 - 13:34:03 +0000)\0'
 
     def composed_target(self, uboot):
         """The live Stage 2 as update-aura composes it: aura, a tree, U-Boot's gzip stream, options."""
@@ -1676,39 +1692,122 @@ class Stage1PathTests(unittest.TestCase):
         self.target.write_bytes(self.PACKAGED + tree + gzip.compress(uboot, mtime=0) + b'display=120\n')
         self.loaded(self.target.read_bytes())
 
-    def test_an_older_uboot_does_not_replace_a_newer_one(self):
-        # J873g: a hand-installed U-Boot with the board's support, and a packaged one built before it.
-        self.setup()
-        self.composed_target(self.NEW_UBOOT)
-        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
-        self.assert_kept(self.esp(), "the candidate's U-Boot (built 2026-12-09 00:00:00 +0000) is older than "
-                                     'the U-Boot in m1n1/boot.bin (built 2026-12-15 23:46:00 +0000)')
+    def uboot_case(self, running, packaged, version=None):
+        self.setUp()
+        self.setup(version) if version else self.setup()
+        self.composed_target(running)
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', packaged)
 
-    def test_an_older_uboot_is_not_written_by_direct_replacement_either(self):
-        self.setup('1.0.0b3')  # No aura-try: the live file is replaced in place.
-        self.composed_target(self.NEW_UBOOT)
-        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
-        self.assert_kept(self.esp(), "the candidate's U-Boot (built 2026-12-09 00:00:00 +0000) is older")
+    def known_image(self, image, commit='1a09488a581da791e2acb853dc8934cf9394049d'):
+        return patch.dict(bootchain.UNKEYED_UBOOT_IMAGES, {hashlib.sha256(image).hexdigest(): commit})
 
-    def test_a_newer_or_undated_uboot_is_armed(self):
-        for running, packaged in ((self.OLD_UBOOT, self.NEW_UBOOT),
-                                  (self.NEW_UBOOT, self.NEW_UBOOT),
-                                  (b'U-BOOT', self.OLD_UBOOT),  # no banner in the live Stage 2
-                                  (self.NEW_UBOOT, b'U-BOOT')):  # no banner in the package
-            with self.subTest(running=running, packaged=packaged):
-                self.setUp()
-                self.setup()
-                self.composed_target(running)
-                self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', packaged)
+    def test_uboot_source(self):
+        at = bootchain.datetime
+        self.assertEqual(bootchain.uboot_source(self.KEYED_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        self.assertEqual(bootchain.uboot_source(b'U-Boot 2026.07-aurora-src.20261215133403 (Dec 15 2026 - 13:34:03 +0000)'),
+                         (at(2026, 12, 15, 13, 34, 3), None))
+        # Built before the key: the commit in a git build's version, or a known image.
+        self.assertEqual(bootchain.uboot_source(self.ALARM_870BD781), (at(2026, 12, 14, 7, 29, 7), '870bd78147dd'))
+        self.assertEqual(bootchain.uboot_source(self.UEFI_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        with self.known_image(self.NIXOS_1A09488A):
+            self.assertEqual(bootchain.uboot_source(self.NIXOS_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        for unknown in (self.FEDORA_89DAA88A, self.NIXOS_1A09488A, self.UNKNOWN_COMMIT, b'U-BOOT',
+                        b'U-Boot 2026.07-aurora-src.2026121513340 (Dec 15 2026 - 13:34:03 +0000)',
+                        b'U-Boot 2026.07-aurora-src.20261315133403 (Dec 15 2026 - 13:34:03 +0000)'):
+            with self.subTest(unknown=unknown):
+                self.assertIsNone(bootchain.uboot_source(unknown))
+
+    def test_unkeyed_uboot_sources_are_commit_times(self):
+        for commit, stamp in bootchain.UNKEYED_UBOOT_COMMITS.items():
+            self.assertRegex(commit, '^[0-9a-f]{40}$')
+            bootchain.datetime.strptime(stamp, '%Y%m%d%H%M%S')
+        for digest, commit in bootchain.UNKEYED_UBOOT_IMAGES.items():
+            self.assertRegex(digest, '^[0-9a-f]{64}$')
+            self.assertIn(commit, bootchain.UNKEYED_UBOOT_COMMITS)
+
+    def test_rtb1_uboot_replaces_the_live_870bd781_built_later(self):
+        # ALARM's live 870bd781 was built at 23:46, after its 1a09488a (16:25);
+        # by source, 1a09488a (committed 2026-12-15 13:34) is the newer one.
+        for packaged in (self.ALARM_1A09488A, self.KEYED_1A09488A):
+            with self.subTest(packaged=packaged):
+                self.uboot_case(self.ALARM_870BD781, packaged)
                 self.hook()
                 self.assert_armed()
 
-    def test_an_older_uboot_is_armed_when_allowed(self):
-        self.setup()
-        self.composed_target(self.NEW_UBOOT)
-        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
-        self.hook(allow_downgrade=True)
-        self.assert_armed()
+    def test_the_live_870bd781_built_later_does_not_replace_1a09488a(self):
+        # The build-date guard allowed this real downgrade.
+        self.uboot_case(self.ALARM_1A09488A, self.ALARM_870BD781)
+        self.assert_kept(self.esp(), "the candidate's U-Boot (source 2026-12-14 07:29:07 UTC 870bd78147dd) is older "
+                                     'than the U-Boot in m1n1/boot.bin (source 2026-12-15 13:34:03 UTC 1a09488a581d)')
+
+    def test_the_same_source_built_at_another_time_is_no_downgrade(self):
+        # NixOS's 1a09488a (13:34) and the installer's UEFI build of it (15:41).
+        for running, packaged in ((self.UEFI_1A09488A, self.NIXOS_1A09488A),
+                                  (self.NIXOS_1A09488A, self.UEFI_1A09488A),
+                                  (self.KEYED_1A09488A_LATER, self.KEYED_1A09488A),
+                                  (self.UEFI_1A09488A, self.KEYED_1A09488A)):
+            with self.subTest(running=running, packaged=packaged), self.known_image(self.NIXOS_1A09488A):
+                self.uboot_case(running, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_a_newer_or_unchanged_uboot_is_armed(self):
+        for running, packaged in ((self.KEYED_870BD781, self.KEYED_1A09488A),
+                                  (self.FEDORA_89DAA88A, self.KEYED_870BD781),  # a live U-Boot of unknown source
+                                  (b'U-BOOT', self.KEYED_870BD781),  # no banner in the live Stage 2
+                                  (self.FEDORA_89DAA88A, self.FEDORA_89DAA88A)):  # the same image
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_an_older_source_is_not_written_by_direct_replacement_either(self):
+        self.uboot_case(self.KEYED_1A09488A, self.KEYED_870BD781, version='1.0.0b3')  # No aura-try.
+        self.assert_kept(self.esp(), "the candidate's U-Boot (source 2026-12-14 07:29:07 UTC 870bd78147dd) is older")
+
+    def test_another_commit_with_the_same_source_time_is_held(self):
+        self.uboot_case(self.KEYED_1A09488A, self.OTHER_COMMIT_SAME_TIME)
+        self.assert_kept(self.esp(), 'has the same source time as, but another commit than,')
+
+    def test_a_candidate_of_unknown_source_is_held(self):
+        # J873g: a packaged U-Boot from before the board's support over a newer one.
+        for running, packaged in ((self.ALARM_870BD781, self.FEDORA_89DAA88A),
+                                  (self.ALARM_870BD781, self.UNKNOWN_COMMIT),
+                                  (self.KEYED_1A09488A, self.NIXOS_1A09488A),
+                                  (self.KEYED_870BD781, b'U-BOOT')):
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.assert_kept(self.esp(), 'is of unknown source (no source key; not a known build), so it cannot '
+                                             'be shown to be no older than the U-Boot in m1n1/boot.bin')
+
+    def test_a_held_uboot_is_armed_when_allowed(self):
+        for running, packaged in ((self.KEYED_1A09488A, self.KEYED_870BD781),
+                                  (self.ALARM_870BD781, self.FEDORA_89DAA88A)):
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.hook(allow_downgrade=True)
+                self.assert_armed()
+
+    @unittest.skipUnless(os.environ.get('AURORA_UBOOT_IMAGES'), 'set AURORA_UBOOT_IMAGES to a dir of real images')
+    def test_real_uboot_images(self):
+        # FRESH-INSTALL-LATEST's cases.json: real images and the decision each pair needs.
+        images = Path(os.environ['AURORA_UBOOT_IMAGES'])
+        cases = json.loads((images / 'cases.json').read_text())
+        real = {name: (images / meta['file']).read_bytes() for name, meta in cases['binaries'].items()}
+        for name, meta in cases['binaries'].items():
+            with self.subTest(image=name):
+                self.assertEqual(hashlib.sha256(real[name]).hexdigest(), meta['sha256'])
+                stamp, commit = bootchain.uboot_source(real[name])
+                self.assertEqual(int(stamp.replace(tzinfo=timezone.utc).timestamp()), meta['epoch'])
+                self.assertTrue(meta['commit'].startswith(commit))
+        for case in cases['cases']:
+            with self.subTest(case=case):
+                self.uboot_case(real[case['current']], real[case['candidate']])
+                if case['hold']:
+                    self.assert_kept(self.esp(), 'is older than')
+                else:
+                    self.hook()
+                    self.assert_armed()
 
     def test_a_point_release_is_newer_than_its_beta(self):
         self.setup()

@@ -134,8 +134,10 @@ installer and is never modified.
   install time `aurora-install-stage2` verifies the image digest, confirms the
   ESP matches the booted FAT partition, skips unchanged files, and refuses to
   downgrade aura or replace the selected Stage 2 with an older U-Boot
-  when both U-Boot build timestamps can be read. Missing timestamps leave
-  the U-Boot comparison unavailable. An intentional rollback requires
+  source. The U-Boot version carries the pinned commit and its UTC commit
+  time. Identical sources can replace each other across builds. A changed
+  candidate with an unknown source is held. A known candidate can replace
+  an unknown installed build. An intentional rollback requires
   `/var/lib/aurora-stage2/allow-downgrade` for
   that run (`sudo touch` it before `sudo nixos-rebuild boot`; it is removed
   afterward). When `aurora.secureBoot.enable` is set, the Stage 2 image is
