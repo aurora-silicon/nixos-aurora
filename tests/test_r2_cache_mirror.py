@@ -230,6 +230,10 @@ class R2CacheMirrorTests(unittest.TestCase):
                 found = bucket.existing('nar')
         self.assertEqual(found, {'nixos-aurora/cache/nar/a': 10, 'nixos-aurora/cache/nar/b': 20})
 
+    def test_publish_cache_inherits_secrets_for_deploy_cache_r2_mirror(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/publish-cache.yml').read_text()
+        self.assertIn('uses: ./.github/workflows/deploy-cache.yml\n    secrets: inherit\n', workflow)
+
 
 if __name__ == '__main__':
     unittest.main()
