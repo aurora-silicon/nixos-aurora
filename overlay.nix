@@ -507,7 +507,10 @@ in {
   # reactivating mid-cycle no longer stalls the graph cycle (speaker XRUN and
   # pop on a seek or short sound). 1015: a filter-graph volume control with
   # soft-mute = false carries the mute itself, so a mute no longer cuts the
-  # speaker graph's input and makes its filters ring.
+  # speaker graph's input and makes its filters ring. 1016: an async node
+  # moving to another driver keeps its buffer slot parity, so the first quantum
+  # of a stream that starts the speaker graph is neither silence nor dropped
+  # (speakerguardd#417).
   # 1000-1004: AirPlay (RAOP)
   # sender fixes. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
@@ -528,6 +531,7 @@ in {
       ./patches/pipewire/1013-impl-node-don-t-update-the-driver-pending-state.patch
       ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
+      ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
     ];
     doCheck = true;
   });
