@@ -1,0 +1,595 @@
+From ba51f31b9e0d0cccd7bb997b0ea1b65a2e2db336 Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Thu, 17 Dec 2026 04:59:48 +1100
+Subject: [PATCH] initrd-root: boot an installed root without the EFI partition
+ handoff
+
+aurora-platform#107 at dce03ace (11c87175 + dce03ace), backported to the
+0d07f1ba pin for the NixOS carry: keeps this pin's udevadm settle before
+the handoff wait and leaves out the LUKS2 header geometry block, which
+this pin does not have yet. Drop at the next aurora-platform pin past its
+merge.
+---
+ libexec/aurora-initrd-root   | 185 +++++++++++++++++++++--
+ tests/loop-conversion        |  46 +++++-
+ tests/test_initrd_handoff.py | 278 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 498 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_initrd_handoff.py
+
+diff --git a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
+index 2760f56..8a22f76 100755
+--- a/libexec/aurora-initrd-root
++++ b/libexec/aurora-initrd-root
+@@ -33,18 +33,51 @@ while IFS='=' read -r key value; do
+   esac
+ done < "$layout"
+ [[ $format == 1 && -n $BOOT_UUID && -n $AURORA_ROOT_UUID ]] || exit 1
+-property=${AURORA_ESP_PROPERTY:-/sys/firmware/devicetree/base/chosen/asahi,efi-system-partition}
+-[[ -r $property ]] || { echo 'Apple EFI partition handoff is missing' >&2; exit 1; }
+-ESP_PARTUUID=$(tr -d '\000' < "$property")
+-[[ $ESP_PARTUUID =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || exit 1
+-udevadm settle
+-ESP_DEVICE=/dev/disk/by-partuuid/$ESP_PARTUUID
+-udevadm wait --timeout=60 "$ESP_DEVICE"
+-ESP_UUID=$(blkid -c /dev/null -s UUID -o value "$ESP_DEVICE")
+-[[ $ESP_UUID =~ ^[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}$ ]] || exit 1
++ESP_PARTUUID=""
++ESP_DEVICE=""
++AURORA_HANDOFF_PROBLEM=""
+ 
+ omarchy_mac_encrypt_say() { printf 'aurora-root: %s\n' "$*"; }
+ 
++# BEGIN Aurora EFI partition handoff
++# Stage 1 hands the PARTUUID of the EFI partition it started from to the
++# kernel in /chosen. It names the disk this Mac booted from, and the
++# conversion pins every partition it writes to that disk. Some boot paths do
++# not set it: an older Stage 1 configuration, a one-shot or trial kboot, a
++# proxy kboot. Those still reach an installed root (aurora_root_main).
++aurora_esp_handoff() {
++  local property=${AURORA_ESP_PROPERTY:-/sys/firmware/devicetree/base/chosen/aurora,efi-system-partition}
++  local partuuid device uuid
++  # LEGACY-ASAHI(2027-02-28): aura builds before the rename write only the asahi, name.
++  if [[ -z ${AURORA_ESP_PROPERTY:-} && ! -r $property ]]; then
++    property=/sys/firmware/devicetree/base/chosen/asahi,efi-system-partition
++  fi
++  if [[ ! -r $property ]]; then
++    AURORA_HANDOFF_PROBLEM='the boot loader did not hand over the EFI partition (/chosen/aurora,efi-system-partition is missing)'
++    return 1
++  fi
++  partuuid=$(tr -d '\000' < "$property") || partuuid=""
++  if [[ ! $partuuid =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]; then
++    AURORA_HANDOFF_PROBLEM='the EFI partition handoff in /chosen is not a partition UUID'
++    return 1
++  fi
++  device=/dev/disk/by-partuuid/$partuuid
++  udevadm settle
++  if ! udevadm wait --timeout=60 "$device"; then
++    AURORA_HANDOFF_PROBLEM="the handed-over EFI partition $partuuid did not appear"
++    return 1
++  fi
++  uuid=$(blkid -c /dev/null -s UUID -o value "$device") || uuid=""
++  if [[ ! $uuid =~ ^[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}$ ]]; then
++    AURORA_HANDOFF_PROBLEM="the handed-over partition $partuuid is not a FAT EFI partition"
++    return 1
++  fi
++  ESP_PARTUUID=$partuuid
++  ESP_DEVICE=$device
++  ESP_UUID=$uuid
++}
++# END Aurora EFI partition handoff
++
+ # BEGIN Aurora splash presentation
+ # Aurora's splash shows only the conversion, so the bar and the message span
+ # 0-100% of the encryption pass. Themes that ignore system-update progress,
+@@ -97,6 +130,10 @@ omarchy_mac_encrypt_surface_failure() {
+   local marker=${OMARCHY_MAC_ENCRYPT_FAILED_FILE:-/run/omarchy-mac-encrypt.failed}
+   printf '%s\n' "$*" >"$marker" 2>/dev/null || true
+   OMARCHY_MAC_ENCRYPT_SURFACED=1
++  # A failure ends in the initrd's emergency target, which quits the splash.
++  # The kernel log at KERN_CRIT still reaches the text console under "quiet",
++  # and the serial and network consoles.
++  { printf '<2>aurora-root: %s\n' "$*" >"${AURORA_KMSG:-/dev/kmsg}"; } 2>/dev/null || true
+   if omarchy_mac_encrypt_splash; then
+     aurora_splash_message "Aurora could not encrypt this Mac: $*"
+   elif [[ -w ${OMARCHY_MAC_ENCRYPT_CONSOLE:-/dev/console} ]]; then
+@@ -228,6 +265,134 @@ omarchy_mac_encrypt_open_continue() {
+   omarchy_mac_encrypt_fail 'The root passphrase did not unlock this installation'
+ }
+ 
++# BEGIN Aurora boot without the EFI partition handoff
++# Without the handoff this unit writes nothing to the disk. Only a conversion
++# needs the handoff: a fresh image about to be encrypted, or a conversion that
++# has not finished. Those stop here and say why on every console. Every other
++# root boots as it is: a plaintext root that is not fresh, or whose encryption
++# was declined, is left alone, and a converted root is unlocked as on any boot
++# (the opened root must still carry this image's filesystem UUID). This
++# service's failure fails sysroot.mount, so returning 0 is what lets them boot.
++aurora_mount_boot_without_handoff() {
++  local boot_device=/dev/disk/by-uuid/$BOOT_UUID
++  udevadm wait --timeout=60 "$boot_device" 2>/dev/null || true
++  if [[ ! -b $boot_device ]]; then
++    omarchy_mac_encrypt_say "Boot partition UUID=$BOOT_UUID is absent"
++    return 1
++  fi
++  BOOT_MNT=/run/aurora-root/boot
++  mkdir -p "$BOOT_MNT"
++  if ! mount -o ro -t ext4 "$boot_device" "$BOOT_MNT"; then
++    omarchy_mac_encrypt_say "could not mount Boot UUID=$BOOT_UUID read-only"
++    return 1
++  fi
++  BOOT_MOUNTED=1
++  AURORA_BOOT_DEVICE=$boot_device
++}
++
++# Without the handoff there is no disk to pin the root to. Boot, when it is
++# there, holds the journal and the throwaway key, so it must share a disk with
++# the root those are for.
++aurora_check_root_without_handoff() {
++  local type parent boot_parent uuid
++  type=$(lsblk -ndo TYPE "$ROOT_DEV")
++  parent=$(lsblk -ndo PKNAME "$ROOT_DEV")
++  [[ $type == part && -n $parent ]] || omarchy_mac_encrypt_fail "resolved root $ROOT_DEV is not a partition"
++  if [[ ${BOOT_MOUNTED:-0} == 1 ]]; then
++    boot_parent=$(lsblk -ndo PKNAME "$AURORA_BOOT_DEVICE")
++    [[ $boot_parent == "$parent" ]] ||
++      omarchy_mac_encrypt_fail 'Boot and root are on different disks, and without the EFI partition handoff Aurora cannot tell which one this Mac started from'
++  fi
++  if [[ $(omarchy_mac_encrypt_fstype "$ROOT_DEV") == btrfs ]]; then
++    uuid=$(blkid -c /dev/null -s UUID -o value "$ROOT_DEV")
++    [[ $uuid == "$AURORA_ROOT_UUID" ]] || omarchy_mac_encrypt_fail 'Root UUID differs from this image'
++  fi
++}
++
++aurora_refuse_without_handoff() {
++  omarchy_mac_encrypt_fail "$1, and $AURORA_HANDOFF_PROBLEM. Without it Aurora cannot tell which disk to encrypt, so it changed nothing. Start this Mac through its Aurora boot loader (Stage 1) to finish the setup."
++}
++
++aurora_main_without_handoff() {
++  set -euo pipefail
++  ESP_MNT=""
++  ESP_MOUNTED=0
++  ESP_WAS_RO=0
++  BOOT_MNT=""
++  BOOT_MOUNTED=0
++  BOOT_KEY=""
++  ROOT_DEV=""
++  ROOT_MNT=""
++  ROOT_MOUNTED=0
++  PROBE_MOUNTED=0
++  PROGRESS_CREEP=""
++  STATE_FORMAT=""
++  STATE_PHASE=""
++  STATE_PARTITION=""
++  LUKS_UUID=""
++  STATE_EXTRA=""
++  AURORA_BOOT_DEVICE=""
++
++  trap 'omarchy_mac_encrypt_surface_unexpected $?; omarchy_mac_encrypt_cleanup' EXIT
++  udevadm settle 2>/dev/null || true
++  omarchy_mac_encrypt_say "no EFI partition handoff: $AURORA_HANDOFF_PROBLEM; a root that needs no conversion boots as it is"
++  local has_state=0 fstype current_part
++  if aurora_mount_boot_without_handoff && omarchy_mac_encrypt_read_state; then
++    has_state=1
++  fi
++  # Resolve and pin the root before trusting any state, declined included:
++  # a declined Boot on another disk must not let this disk's root through.
++  omarchy_mac_encrypt_resolve_root
++  aurora_check_root_without_handoff
++  if [[ $has_state == 1 && $STATE_PHASE == declined ]]; then
++    omarchy_mac_encrypt_say 'encryption was declined at install time; leaving the root alone'
++    return 0
++  fi
++
++  fstype=$(omarchy_mac_encrypt_fstype "$ROOT_DEV")
++  current_part=$(omarchy_mac_encrypt_partuuid "$ROOT_DEV")
++
++  if [[ $has_state == 1 ]]; then
++    if [[ -n $STATE_PARTITION && $STATE_PARTITION != unknown && $current_part != unknown &&
++          $STATE_PARTITION != "$current_part" ]]; then
++      omarchy_mac_encrypt_inconsistent "encrypt.state partition=$STATE_PARTITION does not match $current_part"
++    fi
++    case $STATE_PHASE in
++      configured|rekeyed|finished)
++        [[ $fstype == crypto_LUKS ]] ||
++          omarchy_mac_encrypt_inconsistent "phase=$STATE_PHASE but type=$fstype"
++        omarchy_mac_encrypt_open_continue
++        ;;
++      *)
++        aurora_refuse_without_handoff "The disk encryption stopped at phase=$STATE_PHASE and resumes only on a boot with the EFI partition handoff"
++        ;;
++    esac
++    return 0
++  fi
++
++  if [[ $fstype == btrfs ]]; then
++    if omarchy_mac_encrypt_fresh_image; then
++      aurora_refuse_without_handoff 'This is a fresh Aurora image, which is encrypted on its first boot'
++    fi
++    omarchy_mac_encrypt_say 'no encrypt.state and no first-boot marker: not a fresh image; leaving the root alone'
++    return 0
++  fi
++  if [[ $fstype == crypto_LUKS ]]; then
++    omarchy_mac_encrypt_say 'no encrypt.state but the root is already LUKS; leaving unlock to sd-encrypt'
++    return 0
++  fi
++  omarchy_mac_encrypt_inconsistent "no encrypt.state but root type=$fstype (expected plaintext btrfs)"
++}
++# END Aurora boot without the EFI partition handoff
++
++aurora_root_main() {
++  if aurora_esp_handoff; then
++    omarchy_mac_encrypt_main "$@"
++  else
++    aurora_main_without_handoff
++  fi
++}
++
+ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+-  omarchy_mac_encrypt_main "$@"
++  aurora_root_main "$@"
+ fi
+diff --git a/tests/loop-conversion b/tests/loop-conversion
+index 4897581..50b2a5c 100755
+--- a/tests/loop-conversion
++++ b/tests/loop-conversion
+@@ -58,6 +58,31 @@ export OMARCHY_MAC_ENCRYPT_CMDLINE="$scratch/cmdline"
+ export OMARCHY_MAC_ENCRYPT_SYSTEMD_RUN="$scratch/systemd"
+ export OMARCHY_MAC_ENCRYPT_FAILED_FILE="$scratch/failure"
+ export OMARCHY_MAC_ENCRYPT_PROGRESS_FILE="$scratch/progress"
++export OMARCHY_MAC_ENCRYPT_CONSOLE="$scratch/console"
++export AURORA_KMSG="$scratch/kmsg"
++touch "$scratch/console"
++# A boot whose loader did not hand over the EFI partition: an older Stage 1
++# configuration, a one-shot or trial kboot, a proxy kboot.
++no_handoff() {
++  AURORA_ESP_PROPERTY="$scratch/no-handoff" timeout --kill-after=5s 120s bash -x "$repo/libexec/aurora-initrd-root"
++}
++# Without the handoff a fresh image is refused on every console, and nothing
++# on the disk changes.
++before=$(sha256sum "$root")
++if no_handoff; then
++  echo 'A fresh image must not boot without the EFI partition handoff' >&2
++  exit 1
++fi
++[[ $(sha256sum "$root") == "$before" ]]
++for surface in failure console; do
++  grep -q 'This is a fresh Aurora image.*changed nothing' "$scratch/$surface"
++done
++grep -q '^<2>aurora-root: This is a fresh Aurora image' "$scratch/kmsg"
++mount "$boot" "$scratch/mnt"
++[[ ! -e $scratch/mnt/omarchy ]]
++umount "$scratch/mnt"
++rm "$scratch/failure" "$scratch/kmsg"
++: > "$scratch/console"
+ mount "$esp" "$scratch/mnt"
+ mkdir -p "$scratch/mnt/omarchy"
+ printf 'format=1\nencrypt=0\nlane=edge\n' > "$scratch/mnt/omarchy/install.conf"
+@@ -65,6 +90,11 @@ umount "$scratch/mnt"
+ before=$(sha256sum "$root")
+ timeout --kill-after=5s 120s bash -x "$repo/libexec/aurora-initrd-root"
+ [[ $(sha256sum "$root") == "$before" ]]
++# hardware-validation#129: the declined Mac started without the handoff boots
++# as it is.
++no_handoff
++[[ $(sha256sum "$root") == "$before" ]]
++[[ ! -e $scratch/failure ]]
+ # systemd-growfs still grows a plaintext root smaller than its partition.
+ mount -o ro,subvol=root "$root" "$scratch/mnt"
+ grow=0
+@@ -148,9 +178,23 @@ cryptsetup close root
+ timeout --kill-after=5s 120s bash -x "$repo/libexec/aurora-initrd-root"
+ [[ -b /dev/mapper/root ]]
+ cryptsetup close root
++# Without the handoff a converted root still unlocks, and its journal stays.
++no_handoff
++[[ -b /dev/mapper/root ]]
++cryptsetup status root | grep -E '^ *flags:.*\bdiscards\b' >/dev/null
++cryptsetup close root
+ mount "$boot" "$scratch/mnt"
++grep -qx phase=configured "$scratch/mnt/omarchy/encrypt.state"
+ sed -i 's/^phase=configured$/phase=encrypted/' "$scratch/mnt/omarchy/encrypt.state"
+ umount "$scratch/mnt"
++# An unfinished conversion resumes only with the handoff.
++if no_handoff; then
++  echo 'An unfinished conversion must not resume without the EFI partition handoff' >&2
++  exit 1
++fi
++[[ ! -e /dev/mapper/root ]]
++grep -q 'stopped at phase=encrypted' "$scratch/failure"
++rm "$scratch/failure"
+ timeout --kill-after=5s 120s bash -x "$repo/libexec/aurora-initrd-root"
+ [[ -b /dev/mapper/root ]]
+ mount "$boot" "$scratch/mnt"
+@@ -167,4 +211,4 @@ cryptsetup close root
+ # Exercise the configured/bootstrap-key resume before owner retirement on a
+ # separate owner slot: the revoked key must not be used to open the mapping.
+ # Password prompting is verified in a booted initrd/hardware qualification.
+-echo 'PASS plaintext decline, real Btrfs-to-LUKS conversion, content preservation, root growth, configured/encrypted resume and owner-key replacement'
++echo 'PASS plaintext decline, boots without the EFI partition handoff, real Btrfs-to-LUKS conversion, content preservation, root growth, configured/encrypted resume and owner-key replacement'
+diff --git a/tests/test_initrd_handoff.py b/tests/test_initrd_handoff.py
+new file mode 100644
+index 0000000..4e20545
+--- /dev/null
++++ b/tests/test_initrd_handoff.py
+@@ -0,0 +1,278 @@
++"""Boot an image install without the EFI partition handoff from Stage 1.
++
++The handoff (/chosen/aurora,efi-system-partition) names the disk this Mac
++started from. Only a conversion needs it. Every other root must boot without
++it, and a fresh image must be refused loudly with nothing written.
++tests/loop-conversion repeats these cases on real loop devices.
++"""
++import json
++import os
++from pathlib import Path
++import subprocess
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++SCRIPT = (ROOT / 'libexec/aurora-initrd-root').read_text()
++ADAPTER = SCRIPT[SCRIPT.index('omarchy_mac_encrypt_say() {'):
++                 SCRIPT.index('if [[ ${BASH_SOURCE[0]} == "$0" ]]')]
++ESP_PARTUUID = '4cec36fc-adb8-4878-a378-849037bef36e'
++ROOT_UUID = '11111111-2222-4333-8444-555555555555'
++ROOT_PARTUUID = '66666666-7777-4888-9999-aaaaaaaaaaaa'
++
++# Disk tools answer from the fixture: which device nodes exist, their types,
++# filesystem UUIDs and parent disks.
++TOOL = r'''#!/usr/bin/env python3
++import json
++import os
++from pathlib import Path
++import sys
++
++state = json.loads(Path(os.environ['FIXTURE_STATE']).read_text())
++tool, args = Path(sys.argv[0]).name, sys.argv[1:]
++with open(os.environ['FIXTURE_EVENTS'], 'a') as events:
++    events.write(json.dumps([tool] + args) + '\n')
++device = args[-1] if args else ''
++node = state['devices'].get(device)
++if tool == 'udevadm':
++    if args[0] == 'settle':
++        sys.exit(0)
++    assert args[:2] == ['wait', '--timeout=60'], args
++    sys.exit(0 if node else 1)
++if tool == 'blkid':
++    if not node:
++        sys.exit(2)
++    key = args[args.index('-s') + 1]
++    value = {'UUID': node.get('uuid'), 'TYPE': node.get('type'), 'PARTUUID': node.get('partuuid')}[key]
++    if not value:
++        sys.exit(2)
++    print(value)
++    sys.exit(0)
++if tool == 'lsblk':
++    print({'TYPE': 'part', 'PKNAME': node['disk'], 'PARTUUID': node.get('partuuid', '')}[args[1]])
++    sys.exit(0)
++if tool == 'cryptsetup':
++    assert args[0] == 'isLuks', args
++    sys.exit(0 if node and node.get('type') == 'crypto_LUKS' else 1)
++# No splash, and nothing mounted for the cleanup to undo.
++if tool in ('plymouth', 'findmnt'):
++    sys.exit(1)
++raise AssertionError([tool] + args)
++'''
++
++# Hardware-facing steps the fixture cannot perform, and every step that
++# writes to the disk: none of those may run without the handoff.
++STUBS = r'''
++aurora_mount_boot_without_handoff() {
++  [[ -d $FIXTURE/boot ]] || return 1
++  BOOT_MNT=$FIXTURE/boot
++  BOOT_MOUNTED=1
++  AURORA_BOOT_DEVICE=/dev/fixture/boot
++}
++omarchy_mac_encrypt_resolve_root() { ROOT_DEV=/dev/fixture/root; }
++omarchy_mac_encrypt_fresh_image() { echo probe >> "$FIXTURE/log"; [[ -e $FIXTURE/fresh ]]; }
++omarchy_mac_encrypt_open_continue() { echo "unlock phase=$STATE_PHASE" >> "$FIXTURE/log"; }
++omarchy_mac_encrypt_main() { echo "handoff main $ESP_DEVICE $ESP_UUID" >> "$FIXTURE/log"; }
++for writer in write_state ensure_key require_key start shrink reencrypt finish unmount_plaintext \
++    mount_esp mount_boot; do
++  eval "omarchy_mac_encrypt_$writer() { echo 'WRITE $writer' >> \"\$FIXTURE/log\"; exit 99; }"
++done
++'''
++
++
++class HandoffFixture:
++    def __init__(self, temporary):
++        self.dir = Path(temporary)
++        self.property = self.dir / 'esp-property'
++        self.devices = {
++            '/dev/fixture/root': dict(type='btrfs', uuid=ROOT_UUID, partuuid=ROOT_PARTUUID, disk='nvme0n1'),
++            '/dev/fixture/boot': dict(type='ext4', disk='nvme0n1'),
++        }
++        for name in ('udevadm', 'blkid', 'lsblk', 'cryptsetup', 'plymouth', 'findmnt'):
++            tool = self.dir / 'bin' / name
++            tool.parent.mkdir(exist_ok=True)
++            tool.write_text(TOOL)
++            tool.chmod(0o755)
++        (self.dir / 'console').touch()
++
++    def handoff(self, partuuid=ESP_PARTUUID, present=True, fs_uuid='4F4D-5801'):
++        self.property.write_bytes(partuuid.encode() + b'\0')
++        if present:
++            self.devices[f'/dev/disk/by-partuuid/{partuuid}'] = dict(type='vfat', uuid=fs_uuid, disk='nvme0n1')
++
++    def state(self, phase):
++        (self.dir / 'boot/omarchy').mkdir(parents=True, exist_ok=True)
++        partition = 'unknown' if phase == 'declined' else ROOT_PARTUUID
++        (self.dir / 'boot/omarchy/encrypt.state').write_text(
++            f'format=1\nphase={phase}\npartition={partition}\nluks_uuid=\n')
++
++    def run(self):
++        (self.dir / 'state.json').write_text(json.dumps(dict(devices=self.devices)))
++        result = subprocess.run(['bash', '-c', f'''
++            set -euo pipefail
++            source "{ROOT}/vendor/omarchy-mac-encrypt"
++            ROOT_PARTLABEL=AURORA_ROOT
++            PROVISIONING_DIR=/var/lib/aurora/firstboot
++            ROOT_SUBVOLUME=root
++            AURORA_ROOT_UUID={ROOT_UUID}
++            BOOT_UUID=4f4d5801-424f-4f54-8000-000000000001
++            ESP_PARTUUID=""
++            ESP_DEVICE=""
++            AURORA_HANDOFF_PROBLEM=""
++            {ADAPTER}
++            {STUBS}
++            aurora_root_main
++            '''], env=dict(os.environ, PATH=f'{self.dir / "bin"}:{os.environ["PATH"]}',
++                           FIXTURE=str(self.dir), FIXTURE_STATE=str(self.dir / 'state.json'),
++                           FIXTURE_EVENTS=str(self.dir / 'events'),
++                           AURORA_ESP_PROPERTY=str(self.property),
++                           AURORA_KMSG=str(self.dir / 'kmsg'),
++                           OMARCHY_MAC_ENCRYPT_CONSOLE=str(self.dir / 'console'),
++                           OMARCHY_MAC_ENCRYPT_FAILED_FILE=str(self.dir / 'failed'),
++                           OMARCHY_MAC_ENCRYPT_PROGRESS_FILE=str(self.dir / 'progress')),
++            text=True, capture_output=True, timeout=30)
++        log = self.dir / 'log'
++        result.log = log.read_text().splitlines() if log.exists() else []
++        result.failure = (self.dir / 'failed').read_text() if (self.dir / 'failed').exists() else ''
++        result.kmsg = (self.dir / 'kmsg').read_text() if (self.dir / 'kmsg').exists() else ''
++        result.console = (self.dir / 'console').read_text()
++        return result
++
++
++class NoHandoffTests(unittest.TestCase):
++    def fixture(self):
++        temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(temporary.cleanup)
++        return HandoffFixture(temporary.name)
++
++    def assert_boots(self, result, message):
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        self.assertIn('no EFI partition handoff', result.stdout)
++        self.assertIn(message, result.stdout)
++        self.assertFalse(any(line.startswith('WRITE') for line in result.log), result.log)
++        self.assertEqual((result.failure, result.kmsg, result.console), ('', '', ''))
++
++    def assert_refused(self, result, why):
++        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
++        self.assertFalse(any(line.startswith('WRITE') for line in result.log), result.log)
++        self.assertNotIn('unlock', ' '.join(result.log))
++        for surface in (result.stderr, result.failure, result.kmsg, result.console):
++            self.assertIn(why, surface)
++            self.assertIn('/chosen/aurora,efi-system-partition is missing', surface)
++            self.assertIn('changed nothing', surface)
++        self.assertTrue(result.kmsg.startswith('<2>aurora-root: '), result.kmsg)
++
++    def test_declined_root_is_left_alone(self):
++        # hardware-validation#129: the M4 mini's install declined encryption.
++        fixture = self.fixture()
++        fixture.state('declined')
++        result = fixture.run()
++        self.assert_boots(result, 'encryption was declined at install time; leaving the root alone')
++        self.assertNotIn('probe', result.log)
++
++    def test_plaintext_root_that_is_not_fresh_is_left_alone(self):
++        for boot in (True, False):
++            with self.subTest(boot_partition=boot):
++                fixture = self.fixture()
++                if boot:
++                    (fixture.dir / 'boot').mkdir()
++                result = fixture.run()
++                self.assert_boots(result, 'not a fresh image; leaving the root alone')
++                self.assertEqual(result.log, ['probe'])
++
++    def test_converted_root_is_unlocked(self):
++        for phase in ('configured', 'rekeyed', 'finished'):
++            with self.subTest(phase=phase):
++                fixture = self.fixture()
++                fixture.devices['/dev/fixture/root']['type'] = 'crypto_LUKS'
++                fixture.state(phase)
++                result = fixture.run()
++                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++                self.assertEqual(result.log, [f'unlock phase={phase}'])
++                self.assertEqual(result.failure, '')
++
++    def test_luks_root_without_a_journal_is_left_to_sd_encrypt(self):
++        fixture = self.fixture()
++        fixture.devices['/dev/fixture/root']['type'] = 'crypto_LUKS'
++        self.assert_boots(fixture.run(), 'leaving unlock to sd-encrypt')
++
++    def test_fresh_image_is_refused_loudly_and_untouched(self):
++        fixture = self.fixture()
++        (fixture.dir / 'boot').mkdir()
++        (fixture.dir / 'fresh').touch()
++        result = fixture.run()
++        self.assert_refused(result, 'This is a fresh Aurora image')
++        self.assertEqual(result.log, ['probe'])
++        self.assertFalse((fixture.dir / 'boot/omarchy').exists())
++
++    def test_unfinished_conversion_is_refused(self):
++        for phase, fstype in (('plaintext', 'btrfs'), ('shrunk', 'btrfs'), ('reencrypting', 'btrfs'),
++                              ('reencrypting', 'crypto_LUKS'), ('encrypted', 'crypto_LUKS')):
++            with self.subTest(phase=phase, fstype=fstype):
++                fixture = self.fixture()
++                fixture.devices['/dev/fixture/root']['type'] = fstype
++                fixture.state(phase)
++                result = fixture.run()
++                self.assert_refused(result, f'The disk encryption stopped at phase={phase}')
++                self.assertIn(f'phase={phase}', (fixture.dir / 'boot/omarchy/encrypt.state').read_text())
++
++    def test_boot_from_another_disk_is_not_trusted(self):
++        fixture = self.fixture()
++        fixture.devices['/dev/fixture/root']['type'] = 'crypto_LUKS'
++        fixture.devices['/dev/fixture/boot']['disk'] = 'sda'
++        fixture.state('configured')
++        result = fixture.run()
++        self.assertEqual(result.returncode, 1)
++        self.assertIn('Boot and root are on different disks', result.failure)
++        self.assertEqual(result.log, [])
++
++    def test_declined_boot_on_another_disk_is_not_trusted(self):
++        # A declined install on another disk from the same image shares
++        # BOOT_UUID; its state must not let a fresh root here boot unencrypted.
++        fixture = self.fixture()
++        fixture.devices['/dev/fixture/boot']['disk'] = 'sda'
++        (fixture.dir / 'fresh').touch()
++        fixture.state('declined')
++        result = fixture.run()
++        self.assertEqual(result.returncode, 1)
++        self.assertIn('Boot and root are on different disks', result.failure)
++        self.assertEqual(result.log, [])
++
++    def test_unusable_handoff_is_treated_as_missing(self):
++        for name, setup, problem in (
++                ('malformed', lambda f: f.property.write_bytes(b'not-a-partuuid\0'),
++                 'not a partition UUID'),
++                ('absent device', lambda f: f.handoff(present=False), 'did not appear'),
++                ('not FAT', lambda f: f.handoff(fs_uuid=''), 'is not a FAT EFI partition')):
++            with self.subTest(handoff=name):
++                fixture = self.fixture()
++                setup(fixture)
++                fixture.state('declined')
++                result = fixture.run()
++                self.assert_boots(result, 'leaving the root alone')
++                self.assertIn(problem, result.stdout)
++                self.assertNotIn('handoff main', ' '.join(result.log))
++
++    def test_handoff_runs_the_conversion_state_machine_unchanged(self):
++        fixture = self.fixture()
++        fixture.handoff()
++        fixture.state('declined')
++        result = fixture.run()
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        self.assertEqual(result.log, [f'handoff main /dev/disk/by-partuuid/{ESP_PARTUUID} 4F4D-5801'])
++        self.assertNotIn('no EFI partition handoff', result.stdout)
++
++    def test_boot_is_only_read_without_the_handoff(self):
++        block = SCRIPT[SCRIPT.index('# BEGIN Aurora boot without the EFI partition handoff'):
++                       SCRIPT.index('# END Aurora boot without the EFI partition handoff')]
++        mounts = [line.strip() for line in block.splitlines() if 'mount ' in line and 'say' not in line]
++        self.assertEqual(mounts, ['if ! mount -o ro -t ext4 "$boot_device" "$BOOT_MNT"; then'])
++
++    def test_a_refusal_still_stops_sysroot(self):
++        # The conversion gate: a fresh image never boots unencrypted.
++        conf = (ROOT / 'systemd/aurora-root-sysroot.conf').read_text().splitlines()
++        self.assertIn('Requires=aurora-initrd-root.service', conf)
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.54.0
+

@@ -7,6 +7,9 @@ in stdenvNoCC.mkDerivation {
   pname = "aurora-firstboot";
   inherit (pin) version;
   src = fetchurl { name = "aurora-firstboot-${pin.commit}.tar.gz"; url = pin.source_url; hash = pin.nix_hash; };
+  # aurora-platform#107 (dce03ace), backported to this pin: boot an installed root when
+  # Stage 1 skips the ESP handoff. Drop at the next pin past its merge.
+  patches = [ ./patches/aurora-firstboot-esp-handoff.patch ];
   nativeBuildInputs = [ makeWrapper ];
   dontBuild = true;
   installPhase = ''
