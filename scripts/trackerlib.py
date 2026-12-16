@@ -293,6 +293,28 @@ def fetch_uapi(slug, commit, directory, destination):
     return destination
 
 
+def gpu_uapi_report(kernel, mesa, extra_includes=None):
+    """Check both drivers while the legacy GPU interface remains a fallback."""
+    report = lib.uapi_report(kernel, mesa, extra_includes=extra_includes)
+    header = 'aurora_drm.h'
+    present = [(Path(root) / header).is_file() for root in (kernel, mesa)]
+    if not any(present):
+        return report  # Both revisions predate the Aurora interface.
+    if not all(present):
+        missing = 'Mesa' if present[0] else 'kernel'
+        report['conflicts'].append(f'{header} missing from {missing}')
+    else:
+        aurora = lib.uapi_report(kernel, mesa, header=header, extra_includes=extra_includes)
+        if not all(aurora['compared'].values()):
+            report['conflicts'].append(f'{header} has no shared constants or records')
+        for key, count in aurora['compared'].items():
+            report['compared'][key] += count
+        for key in ('conflicts', 'notes', 'kernel_only', 'mesa_only'):
+            report[key].extend(f'{header}: {item}' for item in aurora[key])
+    report['compatible'] = not report['conflicts']
+    return report
+
+
 def uapi_check(pins, kernel_key='kernel-aurora', mesa_key='mesa-aurora', workdir=None):
     kernel, mesa = pins[kernel_key], pins[mesa_key]
     with tempfile.TemporaryDirectory(prefix='aurora-uapi-', dir=workdir) as temporary:
@@ -311,7 +333,7 @@ def uapi_check(pins, kernel_key='kernel-aurora', mesa_key='mesa-aurora', workdir
             if result.returncode == 0:
                 (compat / 'linux').mkdir(parents=True, exist_ok=True)
                 (compat / 'linux' / name).write_text(result.stdout)
-        report = lib.uapi_report(k, m, extra_includes=[compat])
+        report = gpu_uapi_report(k, m, extra_includes=[compat])
     report['kernel'] = kernel['commit']
     report['mesa'] = mesa['commit']
     return report
