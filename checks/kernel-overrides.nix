@@ -62,8 +62,8 @@ let
       '*/scripts/kconfig/merge_config.sh' '*/arch/arm64/configs/asahi.config'
   '';
   # Only Kbuild resolution is simulated. The actual configurePhase must copy
-  # the canonical base and merge NixOS and owner fragments with the pinned
-  # kernel's merge_config.sh before these synthetic dependency changes apply.
+  # the ALARM base and use the pinned kernel's merge_config.sh for the shared,
+  # NixOS and owner fragments before applying synthetic dependency changes.
   resolveFixture = pkgs.writeText "resolve-kernel-fixture.py" ''
     from pathlib import Path
     import sys
@@ -226,7 +226,8 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
   ${exercise "mandatory-mismatch" structured "CONFIG_DUMMY=m\n" "CONFIG_DUMMY: wanted n, got m"}
   ${exercise "hardware-capability" base "# CONFIG_APPLE_SEP is not set\n" "CONFIG_APPLE_SEP: wanted m, got n"}
   ${exercise "required-capability" missingRequired "" "CONFIG_DM_CRYPT"}
-  python3 - ${../kernel/config} ${../kernel/nixos.config} base/dev/lib/modules/${base.modDirVersion}/build/.config <<'PY'
+  python3 - ${../kernel/config} ${sourceFragments}/arch/arm64/configs/asahi.config \
+    ${../kernel/nixos.config} base/dev/lib/modules/${base.modDirVersion}/build/.config <<'PY'
   from pathlib import Path
   import sys
   def values(paths):
@@ -239,7 +240,7 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
               elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
                   result[line.split()[1]] = 'n'
       return result
-  assert values(sys.argv[1:3]) == values(sys.argv[3:]), 'canonical/NixOS merge differs'
+  assert values(sys.argv[1:-1]) == values(sys.argv[-1:]), 'ALARM/asahi/NixOS merge differs'
   PY
   touch $out
 ''

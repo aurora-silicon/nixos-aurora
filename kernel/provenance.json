@@ -1,12 +1,12 @@
 {
-  "kernel_commit": "07adaadd88abfb8a267ce1dbe38487df10395319",
-  "config_source": "kernel/config is the canonical resolved ALARM configuration recorded in config_upstream. NixOS merges only kernel/nixos.config, resolves olddefconfig, then strictly validates the matching kernel asahi.config and NixOS policy. The snapshot kernel pin and SHA256 are checked during evaluation; refresh it from ALARM when the kernel pin changes.",
+  "kernel_commit": "c7eccabbc8eed7ade3f690553421d5aa7415d522",
+  "config_source": "kernel/config is the ALARM base recorded in config_upstream. Like ALARM, merge the pinned kernel's asahi.config over that base. Apply kernel/nixos.config next, then resolve olddefconfig and validate both fragments.",
   "shared_fragment_source": "arch/arm64/configs/asahi.config at kernel_commit",
   "config_upstream": {
     "repository": "https://github.com/aurora-silicon/alarm-aurora",
-    "commit": "43612de8af778dbcd141df1afa9197719f3bade9",
+    "commit": "37eede01599b11a84b0261b9ca743b2bd978b708",
     "config_path": "packages/linux-aurora/config",
-    "config_sha256": "d285db8cde00e438d0341be59e5f92984beb6c4980c9d202a58f87803d430220",
-    "kernel_commit": "07adaadd88abfb8a267ce1dbe38487df10395319"
+    "config_sha256": "2ff083497804ecf1980a4956968a46bbb6c897ce320571c4e8b0095cdd5f7930",
+    "kernel_commit": "c7eccabbc8eed7ade3f690553421d5aa7415d522"
   }
 }

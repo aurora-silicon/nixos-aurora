@@ -1,23 +1,23 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "07adaadd88abfb8a267ce1dbe38487df10395319",
+    "commit": "c7eccabbc8eed7ade3f690553421d5aa7415d522",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/07adaadd88abfb8a267ce1dbe38487df10395319",
-    "archive_root": "linux-07adaadd88abfb8a267ce1dbe38487df10395319",
-    "sha256": "d150b1a14067e928dc90a6cc3d2315ce9772ae8ad00f52bbf27d3e3b7f73ec25",
-    "nix_hash": "sha256-0VCxoUBn6SjckKbMPSMVzpdyrorQD1K78n0+O39z7CU="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/c7eccabbc8eed7ade3f690553421d5aa7415d522",
+    "archive_root": "linux-c7eccabbc8eed7ade3f690553421d5aa7415d522",
+    "sha256": "7dd2a8343ee6a50c9a58d5a1884925bd7ace7fb6f72dd56a1407114a192fa7a7",
+    "nix_hash": "sha256-fdKoND7mpQyaWNWhiEklvXrOf7b3LdVqFAcRShkvp6c="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
     "branch": "main",
-    "commit": "07adaadd88abfb8a267ce1dbe38487df10395319",
-    "tree": "5d5bf3a110d502e54f4920d21ccd4a7b7cdba872",
+    "commit": "c7eccabbc8eed7ade3f690553421d5aa7415d522",
+    "tree": "dfef9c1d4fca0b5d9aab95cb416544fd2611a779",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/07adaadd88abfb8a267ce1dbe38487df10395319",
-    "archive_root": "linux-07adaadd88abfb8a267ce1dbe38487df10395319",
-    "sha256": "d150b1a14067e928dc90a6cc3d2315ce9772ae8ad00f52bbf27d3e3b7f73ec25",
-    "nix_hash": "sha256-0VCxoUBn6SjckKbMPSMVzpdyrorQD1K78n0+O39z7CU="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/c7eccabbc8eed7ade3f690553421d5aa7415d522",
+    "archive_root": "linux-c7eccabbc8eed7ade3f690553421d5aa7415d522",
+    "sha256": "7dd2a8343ee6a50c9a58d5a1884925bd7ace7fb6f72dd56a1407114a192fa7a7",
+    "nix_hash": "sha256-fdKoND7mpQyaWNWhiEklvXrOf7b3LdVqFAcRShkvp6c="
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -61,12 +61,12 @@
   },
   "uboot-aurora": {
     "repository": "https://github.com/aurora-silicon/u-boot",
-    "commit": "870bd78147ddbce0f8ef2e3aceb05f099df3835b",
+    "commit": "1a09488a581da791e2acb853dc8934cf9394049d",
     "version": "2026.07",
-    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/870bd78147ddbce0f8ef2e3aceb05f099df3835b",
-    "archive_root": "u-boot-870bd78147ddbce0f8ef2e3aceb05f099df3835b",
-    "sha256": "5143c9eb0b8bd8ebc46c4df9cb67140a3ca0878337f4a4e4258b466d9614d79b",
-    "nix_hash": "sha256-UUPJ6wuL2OvEbE35y2cUCjygh4M39KTkJYtGbZYU15s="
+    "source_url": "https://codeload.github.com/aurora-silicon/u-boot/tar.gz/1a09488a581da791e2acb853dc8934cf9394049d",
+    "archive_root": "u-boot-1a09488a581da791e2acb853dc8934cf9394049d",
+    "sha256": "8f1bfe2366c34dceb73186c5fcb3c47e4a0605daa6937701639b1782e9029516",
+    "nix_hash": "sha256-jxv+I2bDTc63MYbF/LPEfkoGBdqmk3cBY5sXgukClRY="
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
@@ -193,12 +193,12 @@
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
-    "commit": "b2a101155ce6ebcbe9298603c3c423d560dca891",
+    "commit": "b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
     "version": "0.4.4",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/b2a101155ce6ebcbe9298603c3c423d560dca891",
-    "archive_root": "aurora-bless-b2a101155ce6ebcbe9298603c3c423d560dca891",
-    "sha256": "a146b7bf1627751496dadb50676c0c66e13654578f3a0e806450f5c0a9df792d",
-    "nix_hash": "sha256-oUa3vxYndRSW2ttQZ2wMZuE2VFePOg6AZFD1wKnfeS0="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-bless/tar.gz/b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
+    "archive_root": "aurora-bless-b9b9d159792cb99e6d3ba6d6c8797a0371bedd8c",
+    "sha256": "15f79e8c54e74c7c567ee2999aa73932ec04d41d203cb34c3c9e616fcf57d4cf",
+    "nix_hash": "sha256-FfeejFTnTHxWfuKZmqc5MuwE1B0gPLNMPJ5hb89X1M8="
   },
   "aurora-neo-platform-config": {
     "repository": "https://github.com/aurora-silicon/aurora-neo-platform-config",
