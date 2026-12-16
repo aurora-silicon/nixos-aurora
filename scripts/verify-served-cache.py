@@ -11,6 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 PAGES = 'https://aurorasilicon.org/nixos-aurora'
+MIRROR = 'https://pkgs.aurorasilicon.org/nixos-aurora'
 NARINFO = re.compile(r'[0-9a-df-np-sv-z]{32}\.narinfo')
 
 
@@ -74,8 +75,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     build = commands.add_parser('plan')
     build.add_argument('outputs', type=Path)
-    check = commands.add_parser('verify')
-    check.add_argument('--mirror')
+    commands.add_parser('verify')
     args = parser.parse_args()
     receipt = Path('cache-readback.json')
     if args.command == 'plan':
@@ -83,9 +83,7 @@ def main():
     else:
         targets = json.loads(receipt.read_text())
         verify(PAGES, targets['pages'])
-        if args.mirror is not None:
-            verify((args.mirror or 'https://pkgs.aurorasilicon.org').rstrip('/') + '/nixos-aurora',
-                   targets['mirror'])
+        verify(MIRROR, targets['mirror'])
 
 
 if __name__ == '__main__':

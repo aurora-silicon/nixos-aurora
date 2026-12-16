@@ -267,13 +267,8 @@ jobs:
         with:
           name: cache-readback
       - name: Verify the deployed channel and hardware indexes
-        env:
-          MIRRORED: ${{ needs.mirror-r2.result }}
-          BASE: ${{ vars.PKGS_BASE_URL }}
-        run: |
-          flags=()
-          if [[ $MIRRORED == success ]]; then flags+=(--mirror "$BASE"); fi
-          python3 scripts/verify-served-cache.py verify "${flags[@]}"
+        # Installed systems use the public mirror even when its upload is skipped.
+        run: python3 scripts/verify-served-cache.py verify
 
   record:
     needs: verify-live

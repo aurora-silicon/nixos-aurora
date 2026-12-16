@@ -1,9 +1,10 @@
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('served', ROOT / 'scripts/verify-served-cache.py')
@@ -74,6 +75,18 @@ class ServedCacheTests(unittest.TestCase):
             self.outputs.write_text(names)
             with self.assertRaises(ValueError):
                 served.plan(self.site, self.mirror, self.outputs)
+
+    def test_client_mirror_is_required_even_without_an_upload(self):
+        with patch('sys.argv', ['verify-served-cache.py', 'verify']), \
+                patch.object(Path, 'read_text', return_value=json.dumps(self.plan)), \
+                patch.object(served, 'verify') as check:
+            served.main()
+        self.assertEqual(check.call_args_list, [
+            call(served.PAGES, self.plan['pages']),
+            call(served.MIRROR, self.plan['mirror']),
+        ])
+        for module in ('aurora.nix', 'hardware.nix'):
+            self.assertIn(served.MIRROR + '/cache', (ROOT / 'modules' / module).read_text())
 
     def test_record_requires_successful_public_verification(self):
         text = (ROOT / '.github/workflows/deploy-cache.yml').read_text()
