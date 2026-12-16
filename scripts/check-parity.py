@@ -14,6 +14,14 @@ spec.loader.exec_module(basics)
 
 FLATPAK_BRANCHES = tuple(sorted(json.loads(
     (Path(__file__).resolve().parents[1] / 'flatpak-gl/sdk-lock.json').read_text())))
+# Modules the image's actual initrd must carry: the sequencer, and the display
+# chain with its PMP and every external display's Type-C and DP PHY, as Fedora
+# and ALARM carry them. An external DCP whose PHY only reaches it from the root
+# gives up at the deferred probe timeout and leaves its display off.
+INITRD_MODULES = ('snd-seq', 'apple-pmp', 'appledrm', 'mux-apple-display-crossbar', 'i2c-pasemi-platform',
+                  'tps6598x', 'phy-apple-atc', 'phy-ti-cd2e22', 'phy-apple-dptx', 'atc-t6050-dp',
+                  'phy-apple-t6040-usb2')
+MODULE_FILE = re.compile(r'(?:^|/)([^/]+)\.ko(?:\.(?:xz|gz|zst))?$')
 
 
 def cpio_names(stream):
@@ -60,8 +68,11 @@ def check_initrd(path):
     else:
         with path.open('rb') as stream:
             names = list(cpio_names(stream))
-    if not any(re.search(r'(^|/)snd-seq\.ko(?:\.(?:xz|gz|zst))?$', name) for name in names):
-        raise ValueError('the image initrd does not carry snd-seq')
+    # modprobe treats - and _ in module names alike.
+    carried = {match.group(1).replace('_', '-') for match in map(MODULE_FILE.search, names) if match}
+    missing = [module for module in INITRD_MODULES if module not in carried]
+    if missing:
+        raise ValueError('the image initrd does not carry ' + ', '.join(missing))
 
 
 def check(root):

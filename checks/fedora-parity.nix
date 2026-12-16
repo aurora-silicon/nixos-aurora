@@ -100,6 +100,9 @@ let
         "the external displays' Type-C chain comes up with the display" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x" ];
+        "every external display's DP PHY comes up with the display, as on Fedora and ALARM" =
+          lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+            [ "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
         "the PipeWire daemon carries the filter-graph volume and latency fixes" = let
           package = config.services.pipewire.package;
           patched = suffix: lib.any (patch: lib.hasSuffix suffix (toString patch)) (package.patches or [ ]);
