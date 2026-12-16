@@ -1271,5 +1271,38 @@ class ReadyRepairTests(unittest.TestCase):
         self.assertFalse((self.run / 'calibration-refused').exists())
 
 
+class MainNoSensorTests(unittest.TestCase):
+    def test_main_skips_system_container_when_device_tree_has_no_sensor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dt = root / 'dt'
+            dt.mkdir()
+            (dt / 'compatible').write_bytes(b'apple,j773g\0apple,t8132\0')
+            state = root / 'state'
+            run = root / 'run'
+            fw = root / 'firmware'
+            fw.mkdir()
+            out = io.StringIO()
+            with patch.object(helper, 'DT', dt), \
+                 patch.object(helper, 'STATE', state), \
+                 patch.object(helper, 'RUN', run), \
+                 patch.object(helper, 'DEFAULT_FIRMWARE', fw), \
+                 patch.object(helper, 'FIRMWARE_PATH', root / 'missing-fw-path'), \
+                 patch.object(helper.os, 'geteuid', return_value=0), \
+                 patch.object(helper, 'private_directory',
+                              side_effect=lambda p: p.mkdir(mode=0o700, parents=True, exist_ok=True)), \
+                 patch.object(helper, 'system_container',
+                              side_effect=helper.Refused('the system ESP is not known')) as sc, \
+                 contextlib.redirect_stdout(out), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                rc = helper.main(['--auto', '--json'])
+            self.assertEqual(rc, 0)
+            sc.assert_not_called()
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['status'], 'no-sensor')
+            self.assertFalse(payload['sensor'])
+            self.assertEqual((state / helper.FILES).read_text(), '')
+
+
 if __name__ == '__main__':
     unittest.main()
