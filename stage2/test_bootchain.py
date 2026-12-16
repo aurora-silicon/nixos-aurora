@@ -1667,6 +1667,49 @@ class Stage1PathTests(unittest.TestCase):
                 self.hook()
                 self.assert_armed()
 
+    OLD_UBOOT = b'UBOOT\0U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)\0'
+    NEW_UBOOT = b'UBOOT\0U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)\0'
+
+    def composed_target(self, uboot):
+        """The live Stage 2 as update-aura composes it: aura, a tree, U-Boot's gzip stream, options."""
+        tree = bootchain.FDT_MAGIC + (40).to_bytes(4, 'big') + bytes(32)
+        self.target.write_bytes(self.PACKAGED + tree + gzip.compress(uboot, mtime=0) + b'display=120\n')
+        self.loaded(self.target.read_bytes())
+
+    def test_an_older_uboot_does_not_replace_a_newer_one(self):
+        # J873g: a hand-installed U-Boot with the board's support, and a packaged one built before it.
+        self.setup()
+        self.composed_target(self.NEW_UBOOT)
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
+        self.assert_kept(self.esp(), "the candidate's U-Boot (built 2026-12-09 00:00:00 +0000) is older than "
+                                     'the U-Boot in m1n1/boot.bin (built 2026-12-15 23:46:00 +0000)')
+
+    def test_an_older_uboot_is_not_written_by_direct_replacement_either(self):
+        self.setup('1.0.0b3')  # No aura-try: the live file is replaced in place.
+        self.composed_target(self.NEW_UBOOT)
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
+        self.assert_kept(self.esp(), "the candidate's U-Boot (built 2026-12-09 00:00:00 +0000) is older")
+
+    def test_a_newer_or_undated_uboot_is_armed(self):
+        for running, packaged in ((self.OLD_UBOOT, self.NEW_UBOOT),
+                                  (self.NEW_UBOOT, self.NEW_UBOOT),
+                                  (b'U-BOOT', self.OLD_UBOOT),  # no banner in the live Stage 2
+                                  (self.NEW_UBOOT, b'U-BOOT')):  # no banner in the package
+            with self.subTest(running=running, packaged=packaged):
+                self.setUp()
+                self.setup()
+                self.composed_target(running)
+                self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_an_older_uboot_is_armed_when_allowed(self):
+        self.setup()
+        self.composed_target(self.NEW_UBOOT)
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', self.OLD_UBOOT)
+        self.hook(allow_downgrade=True)
+        self.assert_armed()
+
     def test_a_point_release_is_newer_than_its_beta(self):
         self.setup()
         self.loaded(self.target.read_bytes())

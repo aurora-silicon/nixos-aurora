@@ -113,8 +113,8 @@ class NixosUpdate(bootchain.Update):
         if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1' or self.downgrade_flag.is_file():
             self.allow_downgrade = True
 
-    def downgrade_hold(self, payload):
-        reason = super().downgrade_hold(payload)
+    def downgrade_hold(self, payload, target=None):
+        reason = super().downgrade_hold(payload, target)
         return reason and reason.replace(
             "run 'sudo update-aura --allow-downgrade' once to allow it",
             f"run 'sudo touch {ALLOW_DOWNGRADE_FLAG}' and rebuild once to allow it")

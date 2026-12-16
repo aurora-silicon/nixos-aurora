@@ -25,6 +25,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import zlib
+from datetime import datetime
 
 
 class Refused(RuntimeError):
@@ -159,6 +161,37 @@ def stage2_dtbs(image):
             return blobs
         start = image.find(FDT_MAGIC, start + 1)
     return []
+
+
+# U-Boot's version banner (include/version.h): U_BOOT_VERSION, then the build
+# date and time from U_BOOT_DATE/U_BOOT_TIME/U_BOOT_TZ.
+UBOOT_BANNER = re.compile(rb'U-Boot \d{4}\.\d{2}[^\0()]* \(([A-Z][a-z]{2} [ 0-9]\d \d{4} - \d{2}:\d{2}:\d{2}) ([+-]\d{4})\)')
+
+
+def uboot_built(uboot):
+    """When a U-Boot image was built, from its version banner, or None."""
+    match = UBOOT_BANNER.search(uboot or b'')
+    if not match:
+        return None
+    try:
+        return datetime.strptime(f'{match[1].decode()} {match[2].decode()}', '%b %d %Y - %H:%M:%S %z')
+    except ValueError:
+        return None
+
+
+def stage2_uboot(image):
+    """The U-Boot image inside a composed Stage 2 (the gzip stream after its trees), or None."""
+    blobs = stage2_dtbs(image)
+    if not blobs:
+        return None
+    trees = b''.join(blobs)
+    offset = image.find(trees)
+    if offset < 0:
+        return None
+    try:
+        return zlib.decompressobj(wbits=31).decompress(image[offset + len(trees):])
+    except zlib.error:
+        return None
 
 
 def dtb_nodes(blob):
@@ -789,20 +822,39 @@ class Update:
                  else f'an image (sha256 {digest[:16]}...) that matches no file on this ESP')
         return f'Stage 1 loads {where}, not {relative}'
 
-    def downgrade_hold(self, payload):
-        """Why `payload` would take the running Stage 2 back to an older aura, or None."""
+    def downgrade_hold(self, payload, target=None):
+        """Why `payload` would take the running Stage 2 back to an older aura or U-Boot, or None."""
         if self.allow_downgrade:
             return None
         running, aura = self.stage2_version()
         built = aura_tag(payload)
-        if not aura_is_older(built, running, running_aura=aura):
+        if aura_is_older(built, running, running_aura=aura):
+            return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
+                    "(run 'sudo update-aura --allow-downgrade' once to allow it)")
+        return self.uboot_downgrade_hold(payload, target)
+
+    def uboot_downgrade_hold(self, payload, target):
+        """Why `payload` would replace the U-Boot in `target` with an older build, or None.
+
+        A U-Boot built before a board's support was added does not boot that
+        board, so an older packaged U-Boot must not replace a newer one that
+        was installed some other way (an installer image, a hand-built Stage
+        2). Builds are ordered by the date in their version banner; an image
+        without a readable banner is not compared.
+        """
+        if target is None or not target.is_file() or target.is_symlink():
             return None
-        return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
+        current = uboot_built(stage2_uboot(target.read_bytes()))
+        candidate = uboot_built(stage2_uboot(payload))
+        if current is None or candidate is None or candidate >= current:
+            return None
+        return (f"the candidate's U-Boot (built {candidate:%Y-%m-%d %H:%M:%S %z}) is older than the U-Boot in "
+                f'{self.esp_relative(target)} (built {current:%Y-%m-%d %H:%M:%S %z}) '
                 "(run 'sudo update-aura --allow-downgrade' once to allow it)")
 
     def stage2_hold(self, target, payload):
         """Why `payload` must not be written for `target` on this boot, or None."""
-        return self.stage1_hold(target) or self.downgrade_hold(payload)
+        return self.stage1_hold(target) or self.downgrade_hold(payload, target)
 
     def live_attempt(self, target):
         """The recorded attempt for the live Stage 2 image, if known."""
@@ -1022,7 +1074,7 @@ class Update:
         digest = hashlib.sha256(payload).hexdigest()
         # A trial at a file Stage 1 does not load boots once and commits where nothing reads it.
         unloaded = self.stage1_hold(target)
-        hold = unloaded or self.downgrade_hold(payload)
+        hold = unloaded or self.downgrade_hold(payload, target)
         if current and current[0] == 'armed':
             armed = self.armed_trial(candidate, receipt, relative)
             stale = None
@@ -1031,7 +1083,7 @@ class Update:
                 stale = f'GRUB boots kernel {selected}'
             elif armed:
                 # Armed before these checks, or before a newer Stage 2 ran: it never booted.
-                stale = unloaded or self.downgrade_hold(candidate.read_bytes())
+                stale = unloaded or self.downgrade_hold(candidate.read_bytes(), target)
             if stale:
                 self.withdraw_trial(paths, armed, stale)
                 current = None
@@ -1122,7 +1174,7 @@ class Update:
         selected, _, _, _ = self.plan()
         if details['kernel'] != selected:
             raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
-        hold = self.stage1_hold(target) or self.downgrade_hold(payload)
+        hold = self.stage1_hold(target) or self.downgrade_hold(payload, target)
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])

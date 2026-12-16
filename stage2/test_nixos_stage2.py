@@ -900,6 +900,49 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.payload)
 
 
+    def uboot_image(self, day):
+        banner = f'U-Boot 2026.07 (Dec {day:02d} 2026 - 00:00:00 +0000)'.encode()
+        return b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0)
+
+    def test_older_uboot_is_held_for_both_trial_and_direct_install(self):
+        self.target.write_bytes(self.uboot_image(14))
+        self.stage2(self.uboot_image(12))
+        before = self.esp()
+        for version in (b'1.0.0b4', b'1.0.0b3'):
+            with self.subTest(stage1=version), patch('sys.stderr') as stderr:
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                self.update().check()
+                self.install()
+                written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+                self.assertIn("candidate's U-Boot", written)
+                self.assertIn('/var/lib/aurora-stage2/allow-downgrade', written)
+                self.assertNotIn('sudo update-aura', written)
+                self.assertEqual(self.esp(), before)
+
+    def test_newer_uboot_repairs_an_old_install_through_a_trial(self):
+        old = self.uboot_image(12)
+        self.target.write_bytes(old)
+        fixed = self.stage2(self.uboot_image(14))
+        self.install()
+        self.assertEqual(self.candidate.read_bytes(), fixed)
+        self.assertEqual(self.target.read_bytes(), old)
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), fixed)
+        self.assertEqual(self.prev.read_bytes(), old)
+
+    def test_armed_uboot_downgrade_is_withdrawn(self):
+        self.target.write_bytes(self.uboot_image(14))
+        self.stage2(self.uboot_image(12))
+        self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.install()
+        self.assertTrue(self.marker.exists())
+        self.install()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), self.uboot_image(14))
+
     def test_a_downgrade_flag_file_allows_one_run(self):
         # nixos-rebuild drops the environment, so the override is a file install consumes.
         self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
