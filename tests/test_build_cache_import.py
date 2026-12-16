@@ -260,6 +260,60 @@ class BuildImportTests(unittest.TestCase):
                 'invocation_uri': uri, 'job_id': 73,
             })
 
+    def test_explicit_graphics_import_keeps_admitted_shared_dep(self):
+        mesa_path = '/nix/store/' + 'm' * 32 + '-mesa-27.0.0'
+        gfx_path = '/nix/store/' + 'g' * 32 + '-aurora-graphics-interfaces'
+        mesa_hash = 'sha256-' + 'M' * 43 + '='
+        gfx_mesa_hash = 'sha256-' + 'N' * 43 + '='
+        gfx_hash = 'sha256-' + 'G' * 43 + '='
+        expected = {
+            'mesa': {'drvPath': '/nix/store/mesa.drv', 'outputs': [mesa_path]},
+            'graphics': {'drvPath': '/nix/store/graphics.drv', 'outputs': [gfx_path]},
+        }
+        run_meta = {**self.run, 'id': 50}
+        artifacts = [
+            {'id': 1, 'name': 'nix-mesa-closure', 'expired': False, 'digest': 'sha256:mesa'},
+            {'id': 2, 'name': 'nix-graphics-closure', 'expired': False, 'digest': 'sha256:gfx'},
+        ]
+
+        def api(route):
+            if '/workflows/checks.yml/runs?' in route:
+                return {'workflow_runs': [run_meta]}
+            return {'total_count': 2, 'artifacts': artifacts}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            mesa_cache = Path(temporary) / 'mesa'
+            gfx_cache = Path(temporary) / 'gfx'
+            mesa_cache.mkdir()
+            gfx_cache.mkdir()
+
+            @contextmanager
+            def authenticated(art, commit):
+                yield mesa_cache if art['id'] == 1 else gfx_cache
+
+            def verified(source, wanted):
+                if source == mesa_cache:
+                    return ([], mesa_cache, {mesa_path})
+                return ([], gfx_cache, {mesa_path, gfx_path})
+
+            def path_info(args, text=True):
+                if mesa_cache.as_uri() in args:
+                    return json.dumps({mesa_path: {'narHash': mesa_hash}})
+                return json.dumps({mesa_path: {'narHash': gfx_mesa_hash}, gfx_path: {'narHash': gfx_hash}})
+
+            with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+                 patch.object(module.cache_inputs, 'gh_json', side_effect=api), \
+                 patch.object(module.cache_inputs, 'authenticated_artifact', side_effect=authenticated), \
+                 patch.object(module.cache_inputs, 'verified_cache', side_effect=verified), \
+                 patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(module.subprocess, 'check_output', side_effect=path_info):
+                # Canonical order (mesa before graphics): graphics keeps mesa's admitted NAR hash.
+                proof = module.import_build(self.commit, ['mesa', 'graphics'])
+                self.assertEqual(proof['narHashes'], {mesa_path: mesa_hash, gfx_path: gfx_hash})
+                # Reverse order (graphics before mesa): mesa's own declared output conflicts -> rejected.
+                with self.assertRaisesRegex(ValueError, 'Conflicting authenticated NAR identities'):
+                    module.import_build(self.commit, ['graphics', 'mesa'])
+
 
 if __name__ == '__main__':
     unittest.main()
