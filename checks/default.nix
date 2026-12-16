@@ -38,6 +38,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   sep-lifecycle = import ./sep-lifecycle.nix { inherit pkgs; };
   peripheral-firmware = import ./peripheral-firmware.nix { inherit pkgs nixpkgs self; };
   profiles = import ./profiles.nix { inherit pkgs nixpkgs self; };
+  hardware-module = import ./hardware-module.nix { inherit self nixpkgs pkgs system; };
   module-composition = import ./module-composition.nix { inherit pkgs nixpkgs makeSystem; };
   package-overrides = import ./package-overrides.nix { inherit pkgs; };
   kernel-overrides = import ./kernel-overrides.nix { inherit pkgs; };

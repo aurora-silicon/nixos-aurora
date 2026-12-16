@@ -36,6 +36,13 @@
       overlays.default = import ./overlay.nix;
       nixosModules.image = ./modules/image.nix;
       nixosModules.default = ./modules/aurora.nix;
+      # Decoupled Apple Silicon hardware-only module for hosts that bring their
+      # own nixpkgs: pulls Aurora's binary-cached kernel, Mesa, firmware,
+      # speakerguardd-v2, and platform tools directly without a global overlay.
+      nixosModules.hardware = import ./modules/hardware.nix {
+        auroraPkgs = pkgs;
+        auroraSpeakerPkgs = speakerPkgs;
+      };
       # An installed system: the native installer provisioned Stage 1, which
       # rebuilds never touch; every bootloader install refreshes the ESP
       # Stage 2 as update-m1n1 does on ALARM and Fedora (modules/installed.nix).

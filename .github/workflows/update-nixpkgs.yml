@@ -1,0 +1,191 @@
+name: Update nixpkgs flake input
+
+on:
+  schedule:
+    # Weekly on Monday at 06:15 UTC, after weekend nixos-unstable advances.
+    - cron: '15 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Update and evaluate only; do not push or open a pull request
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - .github/workflows/update-nixpkgs.yml
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: update-nixpkgs-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mode:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      live: ${{ steps.mode.outputs.live }}
+    steps:
+      - id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          ENABLED: ${{ vars.UPDATE_NIXPKGS }}
+        run: |
+          live=false
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            case $EVENT in
+              schedule) [[ $ENABLED != true ]] || live=true ;;
+              workflow_dispatch) [[ $DRY_RUN != false ]] || live=true ;;
+            esac
+          fi
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+          echo "Mode: $([[ $live == true ]] && echo live || echo 'dry run')" >> "$GITHUB_STEP_SUMMARY"
+
+  update:
+    needs: mode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.lock.outputs.changed }}
+      old_rev: ${{ steps.lock.outputs.old_rev }}
+      new_rev: ${{ steps.lock.outputs.new_rev }}
+      old_date: ${{ steps.lock.outputs.old_date }}
+      new_date: ${{ steps.lock.outputs.new_date }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      - id: lock
+        name: Update nixpkgs lock entry
+        run: |
+          set -euo pipefail
+          read_lock() {
+            python3 - "$1" <<'PY'
+          import datetime, json, sys
+          node = json.load(open(sys.argv[1]))["nodes"]["nixpkgs"]["locked"]
+          dt = datetime.datetime.fromtimestamp(node["lastModified"], datetime.timezone.utc).strftime("%Y-%m-%d")
+          print(node["rev"], dt)
+          PY
+          }
+          read -r old_rev old_date < <(read_lock flake.lock)
+          nix flake update nixpkgs
+          read -r new_rev new_date < <(read_lock flake.lock)
+          changed=false
+          if [[ $old_rev != "$new_rev" ]]; then
+            changed=true
+          fi
+          {
+            echo "changed=$changed"
+            echo "old_rev=$old_rev"
+            echo "new_rev=$new_rev"
+            echo "old_date=$old_date"
+            echo "new_date=$new_date"
+          } >> "$GITHUB_OUTPUT"
+          echo "nixpkgs: ${old_rev:0:12} ($old_date) -> ${new_rev:0:12} ($new_date) (changed=$changed)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Evaluate flake configurations, packages, checks, and linters
+        if: steps.lock.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          for cfg in aurora-kde aurora-gnome aurora-minimal aurora-kde-edge aurora-gnome-edge aurora-minimal-edge; do
+            nix eval --raw ".#nixosConfigurations.$cfg.config.system.build.toplevel.drvPath" >/dev/null
+          done
+          nix eval --json .#packages.aarch64-linux --apply 'attrs: builtins.mapAttrs (_: v: v.drvPath) attrs' >/dev/null
+          nix eval --json .#checks.aarch64-linux --apply 'attrs: builtins.mapAttrs (_: v: v.drvPath) attrs' >/dev/null
+          nix shell --inputs-from . nixpkgs#deadnix nixpkgs#statix -c bash -c 'deadnix --fail . && statix check .'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.lock.outputs.changed == 'true'
+        with:
+          name: updated-nixpkgs-lock
+          path: flake.lock
+          compression-level: 0
+          retention-days: 3
+
+  open-pr:
+    needs: [mode, update]
+    if: needs.mode.outputs.live == 'true' && needs.update.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    environment: source-tracking
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: app
+        if: vars.TRACKER_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TRACKER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TRACKER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: updated-nixpkgs-lock
+          path: .
+      - name: Push branch and open or update pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          OLD_REV: ${{ needs.update.outputs.old_rev }}
+          NEW_REV: ${{ needs.update.outputs.new_rev }}
+          OLD_DATE: ${{ needs.update.outputs.old_date }}
+          NEW_DATE: ${{ needs.update.outputs.new_date }}
+        run: |
+          set -euo pipefail
+          branch="auto/update-nixpkgs"
+          short_old="${OLD_REV:0:12}"
+          short_new="${NEW_REV:0:12}"
+          git config user.name "aurora-silicon-bot"
+          git config user.email "bot@aurorasilicon.org"
+          git checkout -B "$branch"
+          git add flake.lock
+          git commit -m "flake.lock: update nixpkgs ($short_old -> $short_new)" -m "Update nixpkgs from $OLD_REV ($OLD_DATE) to $NEW_REV ($NEW_DATE)."
+          git push --force-with-lease origin "HEAD:$branch"
+
+          title="flake.lock: update nixpkgs to $short_new ($NEW_DATE)"
+          body=$(cat <<PRBODY
+          ### Summary
+
+          Scheduled weekly refresh of the \`nixpkgs\` flake input:
+
+          - \`nixpkgs\`: \`$short_old\` ($OLD_DATE) -> \`$short_new\` ($NEW_DATE)
+          - Compare: https://github.com/NixOS/nixpkgs/compare/${OLD_REV}...${NEW_REV}
+
+          This workflow never auto-merges: review patch compatibility and full CI builds before merging.
+
+          ### Tested
+
+          - Evaluated all six \`nixosConfigurations\` (\`aurora-{kde,gnome,minimal}{,-edge}\`), all \`packages.aarch64-linux\`, and all \`checks.aarch64-linux\` in the update workflow.
+          - Ran \`deadnix --fail .\` and \`statix check .\`.
+          - Full \`aarch64-linux\` package builds and checks run in CI on this pull request.
+
+          ### Risk
+
+          - Two-way change: reverting this PR restores the prior \`nixpkgs\` lock entry (\`$short_old\`).
+          - Upstream package updates can invalidate carried overlay patches or require desktop/hardware smoke testing before channel promotion.
+          PRBODY
+          )
+
+          existing=$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
+          if [[ -n $existing ]]; then
+            gh pr edit "$existing" --title "$title" --body "$body"
+          else
+            gh pr create --base main --head "$branch" --title "$title" --body "$body"
+          fi
