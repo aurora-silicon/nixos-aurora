@@ -449,5 +449,6 @@ jobs:
       attestations: read
       actions: write
     uses: ./.github/workflows/deploy-cache.yml
+    secrets: inherit
     with:
       release-tag: ${{ needs.release.outputs.tag || needs.plan.outputs.base-release }}
