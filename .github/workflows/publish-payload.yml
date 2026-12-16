@@ -20,7 +20,7 @@ permissions:
   attestations: write
 jobs:
   delivery:
-    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@1e5cda7fdd1837285530a74b78a00f5c03648f99
+    uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@1a559783d82b500669782bf6f0d6d05e1476bb95
     with:
       profile: ${{ inputs.profile }}
       image-run: ${{ inputs.image-run }}
