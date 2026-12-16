@@ -21,6 +21,7 @@ PATCHES = [
     '1013-impl-node-don-t-update-the-driver-pending-state.patch',
     '1014-impl-node-remove-pending-from-peers-of-inactive-node.patch',
     '1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch',
+    '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
 ]
 
 
