@@ -1,6 +1,6 @@
-From f12524efd332efa14d2361d5d380552339028995 Mon Sep 17 00:00:00 2001
+From 67a05691ea66fc86d57e26d495d6f1a6d9edbb57 Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
-Date: Sun, 1 Nov 2026 18:37:50 +1100
+Date: Sun, 1 Nov 2026 18:24:08 +1100
 Subject: [PATCH] backends: Take the PQ reference white from
  PQ_REFERENCE_LUMINANCE
 MIME-Version: 1.0
@@ -34,10 +34,10 @@ it nothing changes.
  6 files changed, 47 insertions(+), 5 deletions(-)
 
 diff --git a/src/backends/meta-color-device.c b/src/backends/meta-color-device.c
-index 3eb29ca93..3003ef489 100644
+index 2006fddcd..4ded4bf8f 100644
 --- a/src/backends/meta-color-device.c
 +++ b/src/backends/meta-color-device.c
-@@ -767,6 +767,19 @@ update_color_state (MetaColorDevice *color_device)
+@@ -768,6 +768,19 @@ update_color_state (MetaColorDevice *color_device)
      }
  
    luminance = *clutter_eotf_get_default_luminance (eotf);
@@ -88,10 +88,10 @@ index 16ecb1787..26d7cdd44 100644
  } MetaKmsConnectorProp;
  
 diff --git a/src/backends/native/meta-kms-connector.c b/src/backends/native/meta-kms-connector.c
-index 5bdd246f0..94cb3157a 100644
+index 6669b94d2..be1860580 100644
 --- a/src/backends/native/meta-kms-connector.c
 +++ b/src/backends/native/meta-kms-connector.c
-@@ -454,6 +454,10 @@ state_set_properties (MetaKmsConnectorState *state,
+@@ -451,6 +451,10 @@ state_set_properties (MetaKmsConnectorState *state,
    prop = &props[META_KMS_CONNECTOR_PROP_VRR_CAPABLE];
    if (prop->prop_id)
      state->vrr_capable = !!prop->value;
@@ -102,7 +102,7 @@ index 5bdd246f0..94cb3157a 100644
  }
  
  static MetaSubpixelOrder
-@@ -1083,6 +1087,12 @@ meta_kms_connector_state_changes (MetaKmsConnectorState *state,
+@@ -1080,6 +1084,12 @@ meta_kms_connector_state_changes (MetaKmsConnectorState *state,
        return META_KMS_RESOURCE_CHANGE_FULL;
      }
  
@@ -142,12 +142,12 @@ index 3a7d7601f..4a05956bd 100644
  
  META_EXPORT_TEST
 diff --git a/src/backends/native/meta-output-kms.c b/src/backends/native/meta-output-kms.c
-index c4b5a7460..037d673a0 100644
+index a13361860..462eed011 100644
 --- a/src/backends/native/meta-output-kms.c
 +++ b/src/backends/native/meta-output-kms.c
-@@ -421,12 +421,13 @@ meta_output_kms_create_backlight (MetaOutput  *output,
-         meta_color_device_get_reference_luminance_factor (color_device);
-     }
+@@ -416,12 +416,13 @@ meta_output_kms_create_backlight (MetaOutput  *output,
+ 
+   meta_color_device_set_reference_luminance_factor (color_device, 1.0);
  
 -  /* Unfortunately we don't know if a sysfs backlight actually works in
 -   * HDR modes. Ideally a new KMS backlight API would allow us to get this
@@ -162,9 +162,9 @@ index c4b5a7460..037d673a0 100644
 +  if (color_mode == META_COLOR_MODE_BT2100 &&
 +      output_info->pq_reference_luminance <= 0.0f)
      {
-       return META_BACKLIGHT (meta_backlight_ref_white_new (backend,
-                                                            monitor,
-@@ -494,6 +495,8 @@ meta_output_kms_new (MetaGpuKms        *gpu_kms,
+       g_autoptr (MetaBacklightRefWhite) backlight_ref_white = NULL;
+ 
+@@ -508,6 +509,8 @@ meta_output_kms_new (MetaGpuKms        *gpu_kms,
      meta_kms_connector_type_from_drm (drm_connector_type);
  
    output_info->supports_vrr = connector_state->vrr_capable;

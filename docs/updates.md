@@ -111,6 +111,16 @@ alongside `cache.nixos.org`:
 
 Channel refs advance only after the live cache covers that commit's hardware
 outputs, so installed systems can substitute them without compiling locally.
+Before moving the refs, deployment compares the public channel record,
+public key, cache information and every selected hardware output's narinfo
+with the authenticated snapshot. The R2 mirror uses its own expected hashes
+because its NAR URLs are relative. Installed systems use this mirror even
+if the upload job was skipped, so it must always pass the public check.
+Each check reads a fresh query URL and
+the normal client URL. If stale metadata persists after the bounded retries,
+the workflow stops before recording the release. Check the listed paths
+on Pages and the mirror before retrying. The deployment has no CDN purge
+permission. NAR objects are immutable and should stay cached.
 
 ### Stage 2 on rebuild
 

@@ -20,6 +20,16 @@ class BuildImportTests(unittest.TestCase):
                     'head_repository': {'full_name': module.REPOSITORY},
                     'path': '.github/workflows/checks.yml', 'event': 'workflow_dispatch'}
 
+    def test_images_import_each_driver_without_the_graphics_test_environment(self):
+        for channel in ('testing', 'stable', 'pinned', 'edge'):
+            suffix = '-edge' if channel == 'edge' else ''
+            for desktop in ('minimal', 'gnome', 'kde'):
+                with self.subTest(channel=channel, desktop=desktop):
+                    packages = module.image_packages(channel, desktop)
+                    self.assertNotIn('graphics', packages)
+                    for driver in ('mesa', 'lavapipe', 'rusticl'):
+                        self.assertEqual(packages.count(driver + suffix), 1)
+
     def test_firefox_import_matches_desktop_profiles_on_each_channel(self):
         for channel in ('testing', 'stable', 'pinned', 'edge'):
             base = module.EDGE_IMAGE_PACKAGES if channel == 'edge' else module.IMAGE_PACKAGES
@@ -61,6 +71,18 @@ class BuildImportTests(unittest.TestCase):
         with patch.object(module.cache_inputs, 'gh_json', side_effect=[listing]):
             self.assertEqual(module.older_firefox_runs([{'id': 1}]), [])
 
+    def test_retained_firefox_build_can_predate_the_successful_run_window(self):
+        actions = f'repos/{module.REPOSITORY}/actions'
+        older = {**self.run, 'id': 7}
+        upload = {'name': 'nix-firefox-closure', 'expired': False, 'workflow_run': {'id': 7}}
+        responses = {
+            f'{actions}/artifacts?name=nix-firefox-closure&per_page=100': {'artifacts': [upload, upload]},
+            f'{actions}/runs/7': older,
+        }
+        with patch.object(module.cache_inputs, 'gh_json', side_effect=responses.__getitem__) as api:
+            self.assertEqual(module.older_firefox_runs([{'id': i} for i in range(100, 200)]), [older])
+        self.assertEqual(api.call_count, 2)
+
     def test_desktop_recovers_only_firefox_from_an_older_validated_run(self):
         expected = {'firefox': {}, 'uboot': {}}
         firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
@@ -71,7 +93,8 @@ class BuildImportTests(unittest.TestCase):
             f'{actions}/workflows/checks.yml/runs?per_page=100': {'workflow_runs': recent},
             f'{actions}/artifacts?name=nix-firefox-closure&per_page=100': {
                 'artifacts': [{**firefox, 'id': i, 'workflow_run': {'id': i}} for i in (1, 2)]},
-            f'{actions}/workflows/checks.yml/runs?status=success&per_page=100': {'workflow_runs': history},
+            f'{actions}/runs/1': history[0],
+            f'{actions}/runs/2': history[1],
             f'{actions}/runs/1/artifacts?per_page=100': {'total_count': 3, 'artifacts': [
                 {**firefox, 'id': 41}, firefox, {**firefox, 'id': 43, 'name': 'nix-uboot-closure'}]},
         }
@@ -177,6 +200,27 @@ class BuildImportTests(unittest.TestCase):
                     available = {f'nix-{alias}-closure': [({'id': 4}, 'other')]}
                     self.assertEqual(module.candidates_for(name, expected, available), [])
 
+    def test_shared_graphics_match_the_collector_only_for_identical_derivations(self):
+        shared = {'drvPath': 'driver.drv', 'outputs': ['out', 'debug']}
+        for base in ('mesa', 'flatpak-gl', 'lavapipe', 'rusticl'):
+            edge = base + '-edge'
+            available = {
+                f'nix-{edge}-closure': [({'id': 5}, 'edge5'), ({'id': 4}, 'edge4')],
+                f'nix-{base}-closure': [({'id': 4}, 'regular4')],
+            }
+            for other, identical in (({**shared, 'outputs': ['debug', 'out']}, True),
+                                     ({**shared, 'outputs': ['out']}, False),
+                                     ({**shared, 'drvPath': 'other.drv'}, False)):
+                expected = {base: shared, edge: other}
+                for name in expected:
+                    with self.subTest(name=name, other=other):
+                        candidates = module.candidates_for(name, expected, available)
+                        if identical:
+                            self.assertEqual([(artifact, source) for _, artifact, source in candidates],
+                                             [('edge5', edge), ('regular4', base), ('edge4', edge)])
+                        else:
+                            self.assertEqual({source for _, _, source in candidates}, {name})
+
     def test_gcp_built_kernel_passes_gcp_invocations_and_records_provenance(self):
         path = '/nix/store/' + 'b' * 32 + '-kernel'
         expected = {'kernel': {'drvPath': '/nix/store/current-kernel.drv', 'outputs': [path]}}
@@ -236,6 +280,60 @@ class BuildImportTests(unittest.TestCase):
                 'schema': 1, 'source_sha': self.commit, 'run_id': 42,
                 'invocation_uri': uri, 'job_id': 73,
             })
+
+    def test_explicit_graphics_import_keeps_admitted_shared_dep(self):
+        mesa_path = '/nix/store/' + 'm' * 32 + '-mesa-27.0.0'
+        gfx_path = '/nix/store/' + 'g' * 32 + '-aurora-graphics-interfaces'
+        mesa_hash = 'sha256-' + 'M' * 43 + '='
+        gfx_mesa_hash = 'sha256-' + 'N' * 43 + '='
+        gfx_hash = 'sha256-' + 'G' * 43 + '='
+        expected = {
+            'mesa': {'drvPath': '/nix/store/mesa.drv', 'outputs': [mesa_path]},
+            'graphics': {'drvPath': '/nix/store/graphics.drv', 'outputs': [gfx_path]},
+        }
+        run_meta = {**self.run, 'id': 50}
+        artifacts = [
+            {'id': 1, 'name': 'nix-mesa-closure', 'expired': False, 'digest': 'sha256:mesa'},
+            {'id': 2, 'name': 'nix-graphics-closure', 'expired': False, 'digest': 'sha256:gfx'},
+        ]
+
+        def api(route):
+            if '/workflows/checks.yml/runs?' in route:
+                return {'workflow_runs': [run_meta]}
+            return {'total_count': 2, 'artifacts': artifacts}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            mesa_cache = Path(temporary) / 'mesa'
+            gfx_cache = Path(temporary) / 'gfx'
+            mesa_cache.mkdir()
+            gfx_cache.mkdir()
+
+            @contextmanager
+            def authenticated(art, commit):
+                yield mesa_cache if art['id'] == 1 else gfx_cache
+
+            def verified(source, wanted):
+                if source == mesa_cache:
+                    return ([], mesa_cache, {mesa_path})
+                return ([], gfx_cache, {mesa_path, gfx_path})
+
+            def path_info(args, text=True):
+                if mesa_cache.as_uri() in args:
+                    return json.dumps({mesa_path: {'narHash': mesa_hash}})
+                return json.dumps({mesa_path: {'narHash': gfx_mesa_hash}, gfx_path: {'narHash': gfx_hash}})
+
+            with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+                 patch.object(module.cache_inputs, 'gh_json', side_effect=api), \
+                 patch.object(module.cache_inputs, 'authenticated_artifact', side_effect=authenticated), \
+                 patch.object(module.cache_inputs, 'verified_cache', side_effect=verified), \
+                 patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(module.subprocess, 'check_output', side_effect=path_info):
+                # Canonical order (mesa before graphics): graphics keeps mesa's admitted NAR hash.
+                proof = module.import_build(self.commit, ['mesa', 'graphics'])
+                self.assertEqual(proof['narHashes'], {mesa_path: mesa_hash, gfx_path: gfx_hash})
+                # Reverse order (graphics before mesa): mesa's own declared output conflicts -> rejected.
+                with self.assertRaisesRegex(ValueError, 'Conflicting authenticated NAR identities'):
+                    module.import_build(self.commit, ['graphics', 'mesa'])
 
 
 if __name__ == '__main__':
