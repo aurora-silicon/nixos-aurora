@@ -11,6 +11,7 @@ let
         system.stateVersion = "26.05";
         fileSystems."/" = { device = "/dev/disk/by-label/ROOT"; fsType = "ext4"; };
         boot.loader.grub.device = "nodev";
+        boot.kernelModules = [ "atkbd" "cpufreq_schedutil" "loop" ];
       }
     ];
   };
@@ -52,6 +53,12 @@ let
       "nixosModules.hardware must keep speakersafetyd masked";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
+    assert lib.assertMsg ((baseHost.options.boot.initrd.systemd.enable.type.name or null) != "bool" || baseHost.config.boot.initrd.systemd.enable)
+      "nixosModules.hardware must ensure systemd stage-1 initrd is enabled so aurora-vendor-firmware runs";
+    assert lib.assertMsg (baseHost.config.boot.initrd.systemd.services ? aurora-vendor-firmware)
+      "nixosModules.hardware must register aurora-vendor-firmware in stage-1 initrd";
+    assert lib.assertMsg (!baseHost.config.boot.initrd.systemd.tpm2.enable)
+      "nixosModules.hardware must default boot.initrd.systemd.tpm2.enable to false on Apple Silicon";
     assert lib.assertMsg (edgeHost.config.boot.kernelPackages.kernel.drvPath == pkgs.auroraEdgePackages.linux-asahi.kernel.drvPath)
       "aurora.hardware.edge = true must select Aurora's cached Edge kernel";
     assert lib.assertMsg (edgeHost.config.hardware.graphics.package.drvPath == pkgs.auroraEdgePackages.mesa.drvPath)
@@ -66,8 +73,11 @@ in
 pkgs.runCommand "aurora-hardware-module-check" {
   testingToplevel = builtins.unsafeDiscardStringContext asserted.testing;
   edgeToplevel = builtins.unsafeDiscardStringContext asserted.edge;
+  modulesLoad = baseHost.config.environment.etc."modules-load.d/nixos.conf".source;
 } ''
   test -n "$testingToplevel"
   test -n "$edgeToplevel"
+  grep -qxF loop "$modulesLoad"
+  ! grep -qxE 'atkbd|cpufreq_schedutil' "$modulesLoad"
   printf 'testing=%s\nedge=%s\n' "$testingToplevel" "$edgeToplevel" > "$out"
 ''

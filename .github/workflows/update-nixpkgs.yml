@@ -140,7 +140,7 @@ jobs:
         with:
           name: updated-nixpkgs-lock
           path: .
-      - name: Push branch and open or update pull request
+      - name: Push branch and open pull request (never force-push)
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           OLD_REV: ${{ needs.update.outputs.old_rev }}
@@ -149,15 +149,29 @@ jobs:
           NEW_DATE: ${{ needs.update.outputs.new_date }}
         run: |
           set -euo pipefail
-          branch="auto/update-nixpkgs"
           short_old="${OLD_REV:0:12}"
           short_new="${NEW_REV:0:12}"
+          branch="auto/update-nixpkgs-${NEW_DATE}-${short_new}"
+
+          # Never force-push or overwrite an open nixpkgs update PR (maintainers
+          # push patch rebases onto that branch). Skip until it is merged/closed.
+          open_prs=$(gh pr list --base main --state open --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("auto/update-nixpkgs"))]')
+          if [[ $open_prs != "[]" ]]; then
+            echo "An open auto/update-nixpkgs PR already exists ($open_prs); skipping without modifying it." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            echo "Branch $branch already exists on origin; skipping without force-pushing." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           git config user.name "aurora-silicon-bot"
           git config user.email "bot@aurorasilicon.org"
-          git checkout -B "$branch"
+          git checkout -b "$branch"
           git add flake.lock
-          git commit -m "flake.lock: update nixpkgs ($short_old -> $short_new)" -m "Update nixpkgs from $OLD_REV ($OLD_DATE) to $NEW_REV ($NEW_DATE)."
-          git push --force-with-lease origin "HEAD:$branch"
+          git commit -s -m "flake.lock: update nixpkgs ($short_old -> $short_new)" -m "Update nixpkgs from $OLD_REV ($OLD_DATE) to $NEW_REV ($NEW_DATE)."
+          git push origin "HEAD:$branch"
 
           title="flake.lock: update nixpkgs to $short_new ($NEW_DATE)"
           body=$(cat <<PRBODY
@@ -168,13 +182,13 @@ jobs:
           - \`nixpkgs\`: \`$short_old\` ($OLD_DATE) -> \`$short_new\` ($NEW_DATE)
           - Compare: https://github.com/NixOS/nixpkgs/compare/${OLD_REV}...${NEW_REV}
 
-          This workflow never auto-merges: review patch compatibility and full CI builds before merging.
+          This workflow never auto-merges or force-pushes: review patch compatibility and full CI builds before merging.
 
           ### Tested
 
-          - Evaluated all six \`nixosConfigurations\` (\`aurora-{kde,gnome,minimal}{,-edge}\`), all \`packages.aarch64-linux\`, and all \`checks.aarch64-linux\` in the update workflow.
+          - Evaluated (\`.drvPath\`) all six \`nixosConfigurations\` (\`aurora-{kde,gnome,minimal}{,-edge}\`), all \`packages.aarch64-linux\`, and all \`checks.aarch64-linux\` in the update workflow.
           - Ran \`deadnix --fail .\` and \`statix check .\`.
-          - Full \`aarch64-linux\` package builds and checks run in CI on this pull request.
+          - Full \`aarch64-linux\` package builds and runtime checks must pass in PR CI before merging.
 
           ### Risk
 
@@ -183,9 +197,4 @@ jobs:
           PRBODY
           )
 
-          existing=$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
-          if [[ -n $existing ]]; then
-            gh pr edit "$existing" --title "$title" --body "$body"
-          else
-            gh pr create --base main --head "$branch" --title "$title" --body "$body"
-          fi
+          gh pr create --base main --head "$branch" --title "$title" --body "$body"

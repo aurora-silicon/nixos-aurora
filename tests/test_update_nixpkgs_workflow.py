@@ -27,9 +27,17 @@ class UpdateNixpkgsWorkflowTests(unittest.TestCase):
 
     def test_least_privilege_permissions_and_isolated_branch(self):
         self.assertIn('\npermissions: {}\n', self.text)
-        self.assertIn('branch="auto/update-nixpkgs"', self.text)
+        self.assertIn('branch="auto/update-nixpkgs-${NEW_DATE}-${short_new}"', self.text)
         self.assertNotIn('auto/track-sources', self.text)
         self.assertNotIn('gh pr merge', self.text)
+
+    def test_never_force_pushes_and_signs_commits(self):
+        self.assertNotRegex(self.text, r'git\s+push\b[^\n]*(?:--force|-f\b)')
+        self.assertNotIn('--force-with-lease', self.text)
+        self.assertNotIn('gh pr edit', self.text)
+        self.assertIn('git push origin "HEAD:$branch"', self.text)
+        self.assertIn('git commit -s ', self.text)
+        self.assertIn('git ls-remote --exit-code --heads origin "$branch"', self.text)
 
     def test_pr_template_has_required_sections_and_only_updates_nixpkgs(self):
         self.assertIn('nix flake update nixpkgs', self.text)

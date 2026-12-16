@@ -3,7 +3,7 @@
 # speaker protection, and platform tools directly from Aurora's own package set
 # without applying overlays.default to the host's nixpkgs.
 { auroraPkgs, auroraSpeakerPkgs }:
-{ config, lib, pkgs, ... }:
+{ config, lib, options, pkgs, ... }:
 let
   cfg = config.aurora.hardware;
   kernelPkgs = if cfg.edge then auroraPkgs.auroraEdgePackages.linux-asahi else auroraPkgs.linux-asahi;
@@ -141,8 +141,29 @@ in
           assertion = !cfg.firmware.enable || minAvdFirmware == null || lib.versionAtLeast avdFirmware.version minAvdFirmware;
           message = "This kernel needs aurora-avd-firmware ${toString minAvdFirmware} or later (found ${avdFirmware.version}).";
         }
+        {
+          assertion = !cfg.audio.enable || (auroraSpeakerPkgs.speakerguardd-v2.passthru.dualInterface or false);
+          message = "aurora.hardware.audio requires speakerguardd-v2 RC8.2 or later (dual-interface kernel).";
+        }
+        {
+          assertion = !cfg.audio.enable || (auroraPkgs.asahi-audio.noSpeakerGraphs or false);
+          message = "aurora.hardware.audio requires Aurora's aurora-audio (>= 4.1-18) with legacy speaker graphs removed.";
+        }
       ];
     }
+
+    (lib.mkIf (cfg.kernel.enable || cfg.firmware.enable) {
+      # Apple silicon Macs have no ACPI TPM and the shared kernel has no
+      # tpm-tis / tpm-crb drivers.
+      boot.initrd.systemd.tpm2.enable = lib.mkDefault false;
+    })
+    (lib.mkIf ((cfg.kernel.enable || cfg.firmware.enable)
+      && (options.boot.initrd.systemd.enable.type.name or null) == "bool") {
+      # On nixpkgs releases that still offer scripted stage-1 (<= 26.05),
+      # enable systemd stage-1 so aurora-vendor-firmware runs in initrd.
+      # NixOS 26.11+ removed scripted initrd and always uses systemd stage-1.
+      boot.initrd.systemd.enable = lib.mkDefault true;
+    })
 
     (lib.mkIf cfg.substituter.enable {
       nix.settings.extra-substituters = [ "https://pkgs.aurorasilicon.org/nixos-aurora/cache" ];
@@ -167,6 +188,11 @@ in
         "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat"
         "nls_cp437" "nls_iso8859-1" "snd-seq"
       ];
+      # nixpkgs always lists atkbd and cpufreq_schedutil; this kernel has no
+      # PS/2 driver and builds schedutil in, so leaving them degrades
+      # systemd-modules-load.service at boot.
+      environment.etc."modules-load.d/nixos.conf".source = lib.mkForce (pkgs.writeText "nixos.conf"
+        (lib.concatStringsSep "\n" (lib.subtractLists [ "atkbd" "cpufreq_schedutil" ] config.boot.kernelModules) + "\n"));
       boot.kernelParams = lib.mkBefore [ "user4k=on" ];
       environment.systemPackages = [ userpagesPkg ];
       system.systemBuilderCommands = ''

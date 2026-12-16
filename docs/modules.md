@@ -124,6 +124,11 @@ kernel, Mesa, firmware, and `speakerguardd-v2` hit Aurora's binary cache:
 }
 ```
 
+Because Aurora's Mesa and PipeWire are built against Aurora's `nixpkgs`
+(`nixos-unstable`) and loaded into host applications, track a compatible
+`nixpkgs` channel on the host (`nixos-unstable`, or a release whose glibc is at
+least as new as Aurora's locked `nixpkgs`).
+
 Set `aurora.hardware.edge = true;` to pull the Edge kernel and Mesa stack. Each
 subsystem (`kernel`, `graphics`, `audio`, `firmware`, `platform`, `substituter`)
 can be toggled independently under `aurora.hardware.<name>.enable`, and
