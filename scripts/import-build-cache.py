@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_inputs  # noqa: E402
 REPOSITORY = cache_inputs.REPOSITORY
 IMAGE_PACKAGES = ('fex-mesa', 'flatpak-gl', 'kernel', 'mesa', 'audio', 'ucm', 'aura', 'uboot',
-                  'avd-fw', 'alsa-utils', 'graphics', 'lavapipe', 'rusticl')
+                  'avd-fw', 'alsa-utils', 'lavapipe', 'rusticl', 'graphics')
 EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-edge', 'audio',
                        'ucm', 'aura', 'uboot', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
                        'userpages-edge')
@@ -152,10 +152,18 @@ def import_build(commit, packages):
                 ], text=True)))
                 if not hashes.keys() <= paths:
                     raise ValueError('An authenticated closure contains an unverified NAR')
-                if any(path in admitted_hashes and admitted_hashes[path] != value for path, value in hashes.items()):
+                own_outputs = set(expected[package]['outputs'])
+                conflicts = {path for path, value in hashes.items()
+                             if path in admitted_hashes and admitted_hashes[path] != value}
+                if conflicts & own_outputs:
                     raise ValueError('Conflicting authenticated NAR identities')
                 subprocess.run(['nix', 'copy', '--no-check-sigs', '--from', cache.as_uri(), *expected[package]['outputs']], check=True)
-                admitted_hashes.update(hashes)
+                # Separate jobs rebuild shared, non-deterministic dependencies
+                # (for example graphics carries its own mesa/lavapipe/rusticl).
+                # nix copy preserves paths already in /nix/store, so keep the
+                # already-admitted NAR identity for any shared dependency.
+                for path, value in hashes.items():
+                    admitted_hashes.setdefault(path, value)
                 record = {'package': package, 'run': run_id, 'source_commit': source_commit, 'artifact': artifact['id'],
                           'artifact_digest': artifact['digest'], 'expected': expected[package]}
                 if producer != package:
