@@ -9,13 +9,17 @@ in {
   boot.kernelParams = [ "firmware_class.path=/run/aurora-firmware/vendorfw" ];
   # udev activation resets firmware_class.path on every switch, including
   # switches that leave our active oneshot unit unchanged. Restore the path
-  # after that activation without rerunning extraction or peripheral probes.
+  # and ensure /lib/firmware points to /run/current-system/firmware before
+  # udev coldplug probes drivers (e.g. tg3) without rerunning extraction.
   system.activationScripts.auroraFirmwarePath = lib.mkIf config.boot.kernel.enable {
     deps = [ "udevd" ];
     text = ''
       ${pkgs.runtimeShell} ${../firmware/restore-search-path.sh}
     '';
   };
+  systemd.tmpfiles.rules = [
+    "L /lib/firmware - - - - /run/current-system/firmware"
+  ];
   # The keyboard driver probes from the admission script, after the ESP
   # firmware reaches the initrd, so it is in the initrd but not autoloaded.
   # Broadcom radios, the Touch Bar digitizer and the ALS must wait for the
