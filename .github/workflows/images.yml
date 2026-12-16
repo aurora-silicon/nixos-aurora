@@ -99,6 +99,9 @@ jobs:
           DESKTOP: ${{ inputs.desktop }}
           AURORA_UPDATE_CHANNEL: ${{ inputs.channel || 'testing' }}
         run: |
+          # The runner image's Microsoft apt source is no longer signed
+          # (HTTP 403). Drop only that source; signature checks stay on.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -print -delete
           sudo apt-get update
           sudo apt-get install -y btrfs-progs e2fsprogs dosfstools fdisk zstd
           sudo env PATH="$PATH" AURORA_UPDATE_CHANNEL="$AURORA_UPDATE_CHANNEL" bash scripts/build-image "$DESKTOP" "$(readlink -f system)" "$(readlink -f installer)" "$(readlink -f aura)" "$(readlink -f grub)" 2>&1 | tee image-build.log
