@@ -45,7 +45,12 @@ fex.overrideAttrs (_finalAttrs: old: {
   '';
   # FEX tunes for the build machine by default (-mcpu from its /proc/cpuinfo),
   # which crashes with SIGILL on Apple CPUs when CI builds on Neoverse.
-  cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeFeature "TUNE_CPU" "none") ];
+  cmakeFlags = old.cmakeFlags ++ [
+    (lib.cmakeFeature "TUNE_CPU" "none")
+    # The API tests inspect generated instructions. Build the disassembler
+    # so they can request that output. FEX keeps it off by default at runtime.
+    (lib.cmakeBool "ENABLE_VIXL_DISASSEMBLER" true)
+  ];
   passthru = (old.passthru or { }) // { inherit (pin) commit; };
   meta = old.meta // {
     description = "Fast usermode x86 and x86-64 emulator for Arm64 Linux (Aurora build)";

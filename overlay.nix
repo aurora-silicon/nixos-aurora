@@ -579,16 +579,22 @@ in {
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
     let
       stage1Pin = pins.aura.extra_sources.aura-stage1;
+      stage1ReleasePin = pins.aura.extra_sources.aura-stage1-release;
     in
     import ./pkgs/aura.nix {
     inherit (final) lib rustPlatform buildPackages;
     inherit (prev) m1n1;
-    inherit auraMonitorFree stage1Pin;
+    inherit auraMonitorFree stage1Pin stage1ReleasePin;
     src = source "aura";
     stage1Src = final.fetchurl {
       name = "aura-stage1-${stage1Pin.commit}.tar.gz";
       url = stage1Pin.source_url;
       hash = stage1Pin.nix_hash;
+    };
+    stage1ReleaseZip = final.fetchurl {
+      name = stage1ReleasePin.archive_file;
+      url = stage1ReleasePin.source_url;
+      hash = stage1ReleasePin.nix_hash;
     };
     pin = pins.aura;
     llvmPackages = kernelLLVM;

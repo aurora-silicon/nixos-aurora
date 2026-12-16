@@ -102,6 +102,7 @@ jobs:
           done
           nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
   steam-packaging:
+    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -146,6 +147,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   lifecycle:
+    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
@@ -176,7 +178,7 @@ jobs:
       attestations: write
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 8
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
     steps: &package-steps
@@ -278,7 +280,7 @@ jobs:
     permissions: *package-permissions
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 20
       matrix:
         package: ${{ fromJSON(needs.evaluate.outputs.pool) }}
     steps: *package-steps

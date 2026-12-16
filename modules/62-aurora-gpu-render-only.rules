@@ -2,5 +2,6 @@
 # the display controller is a separate card (apple-drm). Mutter tries to drive
 # every card as a display, fails on this one, and logs "Failed to open gpu" on
 # every login. Tell it to leave the render-only card alone; Mesa still renders
-# on it through the display card.
-SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="aurora", TAG+="mutter-device-ignore"
+# on it through the display card. Match both drm/asahi's platform drivers
+# (aurora, aurora-g15, aurora-g16, aurora-g18) and drm/aurora's (drm_aurora).
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="aurora|aurora-g15|aurora-g16|aurora-g18|drm_aurora", TAG+="mutter-device-ignore"

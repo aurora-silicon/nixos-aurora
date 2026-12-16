@@ -22,6 +22,15 @@ class PrefetchSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
+    def test_camera_variants_share_one_pinned_archive(self):
+        for packages in (['camera-denoise'], ['camera-denoise-framing'],
+                         ['camera-denoise', 'camera-denoise-framing']):
+            with self.subTest(packages=packages):
+                self.assertEqual(module.select_sources(packages, self.archives), ['camera-denoise'])
+
+    def test_libinput_fetches_its_sources_directly_in_the_overlay(self):
+        self.assertEqual(module.select_sources(['libinput'], self.archives), [])
+
     def test_userpages_and_steam_fetch_only_their_pinned_sources(self):
         self.assertEqual(module.select_sources(['userpages'], self.archives), ['kernel-aurora'])
         self.assertEqual(module.select_sources(['steam'], self.archives), ['aurora-steam-native'])
@@ -65,7 +74,7 @@ class PrefetchSourcesTests(unittest.TestCase):
             self.assertEqual(self.archives[key][1], [self.pins[key]['source_url']])
 
     def test_aura_prefetches_stage2_and_pinned_stage1_archives(self):
-        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1'])
+        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1', 'aura/aura-stage1-release'])
         aura = self.pins['aura']
         stage1 = aura['extra_sources']['aura-stage1']
         name, urls, digest = self.archives['aura']
@@ -78,6 +87,12 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertEqual(s1_urls, [stage1['source_url']])
         self.assertEqual(s1_digest, stage1['sha256'])
         self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
+        rel = aura['extra_sources']['aura-stage1-release']
+        r_name, r_urls, r_digest = self.archives['aura/aura-stage1-release']
+        self.assertEqual(r_name, rel['archive_file'])
+        self.assertEqual(r_urls, [rel['source_url']])
+        self.assertEqual(r_digest, rel['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(r_digest), rel['nix_hash'])
 
     def test_proton_build_uses_host_fex_source(self):
         recipe = (ROOT / 'pkgs/proton/fex-wine.nix').read_text()
