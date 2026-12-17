@@ -24,7 +24,6 @@
 import glob
 import json
 import os
-import shlex
 import subprocess
 import sys
 import time
@@ -38,6 +37,8 @@ DT_ESP = ('chosen/aurora,efi-system-partition',
 ESP_MOUNTS = ('/boot/efi', '/boot')
 EXTERNAL_TRAN = ('usb', 'mmc', 'sbp')
 KEYS = ('os_uuid_hi', 'os_uuid_lo')
+# isspace() in the kernel's parameter parser
+SPACE = ' \t\n\v\f\r'
 WAIT = 60
 
 
@@ -75,37 +76,82 @@ def kernel_u64(text):
         base = 8
     else:
         base = 10
-    value = int(t, base)
+    # The value is half of the identity: keep it out of the message.
+    try:
+        value = int(t, base)
+    except ValueError:
+        raise ValueError('not a u64') from None
     if value < 0 or value >> 64:
-        raise ValueError(text)
+        raise ValueError('not a u64')
     return value
 
 
+def kernel_args(text):
+    """(name, value) pairs as the kernel splits a module's parameter string.
+
+    This follows next_arg() in lib/cmdline.c and parse_args() in
+    kernel/params.c: double quotes group words and are dropped around a
+    value, a bare -- ends the parameters, and nothing else is special.
+    """
+    pairs = []
+    args = text.lstrip(SPACE)
+    while args:
+        quoted = args[0] == '"'
+        if quoted:
+            args = args[1:]
+        in_quote, equals, i = quoted, 0, 0
+        while i < len(args) and (in_quote or args[i] not in SPACE):
+            if not equals and args[i] == '=':
+                equals = i
+            if args[i] == '"':
+                in_quote = not in_quote
+            i += 1
+        word, args = args[:i], args[i + 1:].lstrip(SPACE)
+        closed = word.endswith('"')
+        if equals:
+            name, value = word[:equals], word[equals + 1:]
+            if value.startswith('"'):
+                value = value[1:]
+                quoted = True
+            if quoted and closed:
+                value = value[:-1]
+        else:
+            name, value = word, None
+            if quoted and closed:
+                name = name[:-1]
+        if value is None and name == '--':
+            break
+        pairs.append((name, value))
+    return pairs
+
+
 def parameters():
-    """Every value set for the two parameters, from modprobe.d and the command line."""
+    """Every value set for the two parameters, as modprobe passes them to the driver.
+
+    modprobe -c lists the options from modprobe.d and the module options on
+    the kernel command line, the latter as kmod reads them.
+    """
     found = {k: set() for k in KEYS}
-
-    def take(name, value):
-        # The kernel takes '-' and '_' as the same in parameter names.
-        name = name.replace('-', '_')
-        if name in found:
-            found[name].add(kernel_u64(value))
-
     done = subprocess.run(['modprobe', '-c'], capture_output=True, text=True)
     if done.returncode:
         raise ValueError('modprobe -c failed')
-    for line in done.stdout.splitlines():
-        words = shlex.split(line, comments=True) if line.startswith('options') else []
-        if len(words) >= 3 and words[1].replace('-', '_') == 'apple_sep':
-            for word in words[2:]:
-                name, _, value = word.partition('=')
-                take(name, value)
-    with open('/proc/cmdline') as f:
-        for word in f.read().split():
-            module, dot, rest = word.partition('.')
-            if dot and module.replace('-', '_') == 'apple_sep':
-                name, _, value = rest.partition('=')
-                take(name, value)
+    opts = []
+    # Split records only on LF: Python's splitlines() also splits on \v and \f,
+    # which modprobe -c preserves inside an options line.
+    for line in done.stdout.split('\n'):
+        # Split off the module name first: another module's options are
+        # never parsed.
+        fields = line.split(maxsplit=2)
+        if len(fields) < 3 or fields[0] != 'options' or fields[1].replace('-', '_') != 'apple_sep':
+            continue
+        opts.append(fields[2])
+    # kmod_module_get_options() joins all matching options lines with a single
+    # space before passing the string once to finit_module() / parse_args().
+    for name, value in kernel_args(' '.join(opts)):
+        # The kernel takes '-' and '_' as the same in parameter names.
+        name = name.replace('-', '_')
+        if name in found:
+            found[name].add(kernel_u64(value or ''))
     return found
 
 
@@ -207,8 +253,9 @@ def main():
         return 0
     try:
         want = identity()
-    except (OSError, ValueError) as e:
-        say(f'the SEP identity parameters could not be read ({e}); file left as it is')
+    except (OSError, ValueError):
+        # No detail: it could carry a parameter value.
+        say('the SEP identity parameters could not be read; file left as it is')
         return 1
     if want is None:
         return 0

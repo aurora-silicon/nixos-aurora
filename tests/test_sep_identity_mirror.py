@@ -3,12 +3,14 @@
 """Offline tests for aurora-sep-identity-mirror (no SEP, no ESP, no root)."""
 
 import builtins
+import contextlib
 import io
 import json
 import os
 import pathlib
 import subprocess
 import tempfile
+import traceback
 import types
 import unittest
 
@@ -16,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = next(p for p in (ROOT / 'packages/aurora-sep/aurora-sep-identity-mirror',
                           ROOT / 'sep/aurora-sep-identity-mirror') if p.exists())
 PARTUUID = '0b3a2c1d-0000-4000-8000-00000000e5b1'
+HI = '0x0011223344556677'
 
 
 def load():
@@ -43,13 +46,15 @@ class Mirror(unittest.TestCase):
         self.m.DT = str(self.dt) + '/'
         self.m.ESP_MOUNTS = (str(self.esp), '/boot')
         self.modprobe = ''
-        self.cmdline = 'root=UUID=x quiet\n'
         self.tran = 'nvme'
         self.mount = str(self.esp)
         self.m.subprocess = types.SimpleNamespace(run=self.fake_run)
         real_open = builtins.open
-        self.m.open = lambda path, *a, **k: (io.StringIO(self.cmdline) if path == '/proc/cmdline'
-                                             else real_open(path, *a, **k))
+        def guarded_open(path, *a, **k):
+            if str(path) == '/proc/cmdline':
+                raise AssertionError('helper should read modprobe -c, not /proc/cmdline')
+            return real_open(path, *a, **k)
+        self.m.open = guarded_open
         self.file = self.esp / 'aurora/sep-os-identity'
 
     # subprocess.run stand-in for modprobe -c and lsblk
@@ -80,7 +85,8 @@ class Mirror(unittest.TestCase):
 
     def test_explicit_from_cmdline_and_unchanged_file_kept(self):
         self.diag('explicit')
-        self.cmdline = 'quiet apple_sep.os_uuid_hi=1 apple-sep.os_uuid_lo=010\n'
+        # Equivalent to: quiet apple_sep.os_uuid_hi=1 apple-sep.os_uuid_lo=010
+        self.modprobe = 'options apple_sep os_uuid_hi=1\noptions apple_sep os_uuid_lo=010\n'
         self.assertEqual(self.m.main(), 0)
         self.assertEqual(self.file.read_bytes(), b'00000000-0000-0001-0000-000000000008\n')
         os.utime(self.file, (1, 1))
@@ -97,15 +103,13 @@ class Mirror(unittest.TestCase):
 
     def test_dashed_parameter_names(self):
         self.diag('explicit')
-        self.modprobe = 'options apple_sep os-uuid-hi=3\n'
-        self.cmdline = 'apple-sep.os-uuid_lo=4\n'
+        self.modprobe = 'options apple_sep os-uuid-hi=3\noptions apple_sep os-uuid_lo=4\n'
         self.assertEqual(self.m.main(), 0)
         self.assertEqual(self.file.read_bytes(), b'00000000-0000-0003-0000-000000000004\n')
 
     def test_conflicting_values_leave_file(self):
         self.diag('explicit')
-        self.modprobe = 'options apple_sep os_uuid_hi=1\n'
-        self.cmdline = 'apple_sep.os_uuid_hi=2\n'
+        self.modprobe = 'options apple_sep os_uuid_hi=1\noptions apple_sep os_uuid_hi=2\n'
         self.assertEqual(self.m.main(), 0)
         self.assertFalse(self.file.exists())
 
@@ -150,6 +154,72 @@ class Mirror(unittest.TestCase):
         self.modprobe = 'options apple_sep os_uuid_hi=5\n'
         self.assertEqual(self.m.main(), 0)
         self.assertTrue(self.file.exists())
+
+    def test_unrelated_options_with_quotes(self):
+        # kmod passes an options line to the module as written: a lone
+        # single quote in another module's options is not an error.
+        self.diag('explicit')
+        self.modprobe = "options foo label=it's\noptions apple_sep os_uuid_hi=5 # set by hand\n"
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000000\n')
+
+    def test_vertical_tab_and_form_feed_stay_in_record(self):
+        # modprobe -c preserves \v (0x0b) and \f (0x0c) inside an options line;
+        # splitting records on LF keeps parameters after them intact.
+        self.diag('explicit')
+        for sep in ('\x0b', '\x0c'):
+            with self.subTest(sep=repr(sep)):
+                self.modprobe = f"options foo label=it's\noptions apple_sep os_uuid_hi=5{sep}os_uuid_lo=7\n"
+                self.assertEqual(self.m.main(), 0)
+                self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
+
+    def test_quoted_values_on_cmdline(self):
+        # The kernel drops the double quotes around a value. modprobe -c
+        # lists the command line's module options as kmod reads them, with
+        # a whole quoted word quoted after the '='.
+        self.diag('explicit')
+        self.modprobe = ('options foo bar="x apple_sep.os_uuid_lo=9"\n'
+                         f'options apple_sep os_uuid_hi="{HI}"\n'
+                         'options apple_sep os_uuid_lo="0x8899aabbccddeeff"\n')
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00112233-4455-6677-8899-aabbccddeeff\n')
+
+    def test_double_dash(self):
+        # The kernel ignores a module's parameters after a bare "--".
+        self.diag('explicit')
+        self.modprobe = 'options apple_sep os_uuid_hi=1 -- os_uuid_lo=2\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0001-0000-000000000000\n')
+        # kmod_module_get_options() joins all matching options lines with a
+        # space, so a bare "--" on an earlier line also stops later lines.
+        self.modprobe = 'options apple_sep os_uuid_hi=1 --\noptions apple_sep os_uuid_lo=2\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0001-0000-000000000000\n')
+        # On the command line "--" ends the kernel's own parameters, but kmod
+        # still reads module options after it, so the driver gets them.
+        self.modprobe = 'options apple_sep os_uuid_lo=2\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0000-0000-000000000002\n')
+
+    def test_kernel_args(self):
+        self.assertEqual(self.m.kernel_args(' a=1  b="x y" "c=z" d -- e=2'),
+                         [('a', '1'), ('b', 'x y'), ('c', 'z'), ('d', None)])
+        self.assertEqual(self.m.kernel_args("a='1 b=it's c=\"\""),
+                         [('a', "'1"), ('b', "it's"), ('c', '')])
+
+    def test_bad_value_never_printed(self):
+        self.diag('explicit')
+        for value in ('0x1' + HI[2:], HI[:-1] + 'z', f'"{HI}"z'):
+            with self.subTest(value=value):
+                self.modprobe = f'options apple_sep os_uuid_hi={value}\n'
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(self.m.main(), 1)
+                self.assertFalse(self.file.exists())
+                self.assertNotIn(HI[2:-1], err.getvalue())
+                with self.assertRaises(ValueError) as caught:
+                    self.m.kernel_u64(value)
+                self.assertNotIn(HI[2:-1], ''.join(traceback.format_exception(caught.exception)))
 
     def test_kernel_u64(self):
         self.assertEqual(self.m.kernel_u64('0x10'), 16)
