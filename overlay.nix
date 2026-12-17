@@ -59,6 +59,7 @@ let
     final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
       inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
+      apfsEngine = final.aurora-apfs-engine;
       inherit configDir kernelCtxrExecmem;
       src = source sourceName // { rev = pins.${sourceName}.commit; };
       pin = pins.${sourceName};
@@ -577,6 +578,11 @@ in {
     aurora-userpages = userpages "kernel-aurora-edge";
   };
   aurora-bindgen = final.callPackage ./bindgen { llvmPackages = kernelLLVM; };
+  # apfs.ko's Rust engine; both kernels link it (pkgs/kernel.nix).
+  aurora-apfs-engine = final.callPackage ./pkgs/apfs-engine.nix {
+    src = source "apfs";
+    pin = pins.apfs;
+  };
   linux-asahi = kernelPackages "kernel-aurora" ./kernel;
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)

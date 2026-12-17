@@ -530,5 +530,14 @@
     "archive_root": "aurora-installer-d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e",
     "sha256": "3b7ce76fc6a079148c5a4f587a8642d8afdb94ec25ca8cec53f198f66e892199",
     "nix_hash": "sha256-O3znb8ageRSMWk9YeoZC2K/blOwlyozsU/GY9m6JIZk="
+  },
+  "apfs": {
+    "repository": "https://github.com/aurora-silicon/apfs",
+    "commit": "0980efb318d140ba7904ba72ae38c1d6a6d9f1e9",
+    "version": "0.1.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/0980efb318d140ba7904ba72ae38c1d6a6d9f1e9",
+    "archive_root": "apfs-0980efb318d140ba7904ba72ae38c1d6a6d9f1e9",
+    "sha256": "61b629065ab12a860abed08eeec4498f76b1bad5558d141a977c905532e43558",
+    "nix_hash": "sha256-YbYpBlqxKoYKvtCO7sRJj3axutVVjRQal3yQVTLkNVg="
   }
 }
