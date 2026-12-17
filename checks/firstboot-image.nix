@@ -60,6 +60,12 @@ let
       && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy;
     "desktop images start graphical.target" = kde.systemd.defaultUnit == "graphical.target"
       && gnome.systemd.defaultUnit == "graphical.target";
+    "the owner's session is shown the disk recovery key with the desktop's own dialog" = let
+      dialogs = c: map (package: package.pname or "") c.systemd.user.services.aurora-recovery-key-show.path;
+    in lib.all (c: lib.elem "multi-user.target" c.systemd.services.aurora-recovery-key.wantedBy
+      && lib.elem "multi-user.target" c.systemd.paths.aurora-recovery-key-done.wantedBy
+      && lib.elem "graphical-session.target" c.systemd.user.paths.aurora-recovery-key-show.wantedBy) [ kde gnome minimal ]
+      && lib.elem "kdialog" (dialogs kde) && lib.elem "zenity" (dialogs gnome);
     "the splash quits only after first-boot setup" = !(lib.elem "plymouth-quit.service" firstboot.after)
       && lib.elem "aurora-firstboot.service" kde.systemd.services.plymouth-quit.after
       && lib.elem "aurora-firstboot.service" gnome.systemd.services.plymouth-quit.after;

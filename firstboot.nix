@@ -17,11 +17,19 @@ in stdenvNoCC.mkDerivation {
     # The PAM hook runs the first-boot program from the store.
     substituteInPlace $out/lib/aurora/aurora-password-hook \
       --replace-fail /usr/lib/aurora/aurora-firstboot $out/lib/aurora/aurora-firstboot
+    # A session without a dialog program names the console fallback by path.
+    substituteInPlace $out/lib/aurora/aurora-recovery-key \
+      --replace-fail /usr/lib/aurora/aurora-recovery-key $out/lib/aurora/aurora-recovery-key
     patchShebangs $out/lib/aurora
     wrapProgram $out/lib/aurora/aurora-initrd-root --prefix PATH : ${lib.makeBinPath rootTools}
     # The Plymouth client is the one the system runs (installed with
     # boot.plymouth.enable), so it is found in the system profile last.
     wrapProgram $out/lib/aurora/aurora-firstboot --prefix PATH : ${lib.makeBinPath (rootTools ++ [ python3 shadow sudo kbd glibc.getent procps ])} \
+      --suffix PATH : /run/current-system/sw/bin
+    # The recovery-key handoff locks and logs with util-linux. The owner's
+    # session unit puts the desktop's dialog on PATH (modules/firstboot.nix);
+    # one installed system-wide is found last.
+    wrapProgram $out/lib/aurora/aurora-recovery-key --prefix PATH : ${lib.makeBinPath [ coreutils util-linux ]} \
       --suffix PATH : /run/current-system/sw/bin
     # NixOS declares units through its modules rather than importing /usr paths.
     rm -r $out/lib/systemd
