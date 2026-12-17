@@ -120,9 +120,15 @@ in {
   boot.kernelParams = lib.mkIf config.boot.plymouth.enable [ "plymouth.ignore-serial-consoles" ];
 
   # The external DCPs' Type-C chain comes up with the display: appledrm
-  # registers only once every DCP has bound.
+  # registers only once every DCP has bound. Each external DCP also needs its
+  # DP PHY: the T8112/T6020/T6050 DPTX PHY (phy-apple-dptx), the T6040 Type-C
+  # PHY or the T6050 DP and combo PHY, as ALARM's early-KMS hook and Fedora's
+  # dracut carry them. A PHY left on the root arrives after the deferred probe
+  # timeout: on the M4 mini the DCP at 286e00000 gave up on its dp-phy at
+  # 12.8 s, still in the initrd, and its display stayed off.
   boot.initrd.availableKernelModules = [ "appledrm" "mux-apple-display-crossbar"
-    "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x" ];
+    "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x"
+    "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
   boot.initrd.systemd.services.aurora-early-kms = lib.mkIf config.boot.plymouth.enable {
     description = "Coldplug the Apple display before the other devices";
     unitConfig.DefaultDependencies = false;

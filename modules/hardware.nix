@@ -187,6 +187,13 @@ in
         "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
         "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat"
         "nls_cp437" "nls_iso8859-1" "snd-seq"
+        # The display chain, its PMP and every external display's Type-C and
+        # DP PHY, as the image, Fedora and ALARM carry them. An external DCP
+        # whose PHY or PMP only reaches it from the root gives up at the
+        # deferred probe timeout (before a LUKS passphrase is typed, or while
+        # the initrd still runs) and leaves its display off.
+        "apple-pmp" "mux-apple-display-crossbar" "appledrm" "phy-ti-cd2e22"
+        "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2"
       ];
       # nixpkgs always lists atkbd and cpufreq_schedutil; this kernel has no
       # PS/2 driver and builds schedutil in, so leaving them degrades
