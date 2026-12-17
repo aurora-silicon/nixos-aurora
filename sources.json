@@ -184,12 +184,12 @@
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "37328c6c581c2dbab096ef785ec05c5f38361d08",
+    "commit": "e3cd2ed8b5f059b7c815fe4814878168666b9e39",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/37328c6c581c2dbab096ef785ec05c5f38361d08",
-    "archive_root": "asahi-audio-37328c6c581c2dbab096ef785ec05c5f38361d08",
-    "sha256": "466478ea47ca5c27596ceb15d97415556afe32d571ecd9192099f39e60dd8e22",
-    "nix_hash": "sha256-RmR46kfKXCdZbOsV2XQVVWr+MtVx7NkZIJnznmDdjiI="
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/e3cd2ed8b5f059b7c815fe4814878168666b9e39",
+    "archive_root": "asahi-audio-e3cd2ed8b5f059b7c815fe4814878168666b9e39",
+    "sha256": "1ed44079dc1a48bc85b56b44121976a12ae484e727642aa659400b6a788c3212",
+    "nix_hash": "sha256-HtRAedwaSLyFtWtEEhl2oSrkhOcnZCqmWUALaniMMhI="
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
