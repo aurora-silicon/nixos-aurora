@@ -1,13 +1,13 @@
 { stdenvNoCC, lib, makeWrapper, bash, coreutils, keyutils, kmod, python3, util-linux, gnugrep, systemd }:
 stdenvNoCC.mkDerivation {
   pname = "aurora-sep";
-  version = "1.21";
+  version = "1.22";
   # The libfprint patches and their tests belong to separate derivations.
   # Changing them must not rebuild the unchanged SEP runtime helpers.
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
-      ./load-driver ./aurora-sep-ready ./aurora-sep-greeter-fingerprint
+      ./load-driver ./aurora-sep-ready ./aurora-sep-greeter-fingerprint ./aurora-sep-identity-mirror
       ./extract-mesa-calibration ./sensor-present ./touchid-setup-needed
       ./touchid-publish ./aurora-touchid-setup ./aurora-sep
       ./README.md ./XART-SAFETY.md ./OS-IDENTITY.md ./logind-aurora-sep.conf
@@ -20,6 +20,7 @@ stdenvNoCC.mkDerivation {
     install -Dm755 load-driver $out/libexec/aurora-sep-load
     install -Dm755 aurora-sep-ready $out/libexec/aurora-sep-ready
     install -Dm755 aurora-sep-greeter-fingerprint $out/libexec/aurora-sep-greeter-fingerprint
+    install -Dm755 aurora-sep-identity-mirror $out/libexec/aurora-sep-identity-mirror
     # GNOME Shell lives in the store; the module names it.
     substituteInPlace $out/libexec/aurora-sep-greeter-fingerprint \
       --replace-fail 'for f in /usr/lib64/gnome-shell/libshell-*.so' \
@@ -35,6 +36,8 @@ stdenvNoCC.mkDerivation {
     for helper in $out/libexec/aurora-sep-load $out/libexec/aurora-sep-ready $out/libexec/aurora/extract-mesa-calibration $out/libexec/aurora/sensor-present $out/libexec/aurora/touchid-setup-needed $out/libexec/aurora/touchid-publish; do
       wrapProgram "$helper" --prefix PATH : ${lib.makeBinPath [ bash coreutils keyutils kmod util-linux gnugrep systemd ]}
     done
+    # The identity mirror reads modprobe -c and lsblk.
+    wrapProgram $out/libexec/aurora-sep-identity-mirror --prefix PATH : ${lib.makeBinPath [ kmod util-linux ]}
     # aurora-sep status asks systemctl and the journal.
     wrapProgram $out/bin/aurora-sep --prefix PATH : ${lib.makeBinPath [ systemd ]}
     # The kernel's firmware path is on /run here, so the files are kept in
