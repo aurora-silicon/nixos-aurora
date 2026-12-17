@@ -1,5 +1,5 @@
 {
-  "kernel_commit": "e5ad5200035c3c17ee2f90e7a7be6af5b41b91c0",
+  "kernel_commit": "a5ebaf907a1a3093dccf5054823c4ec87df717ec",
   "config_source": "kernel/config is the ALARM base recorded in config_upstream. Like ALARM, merge the pinned kernel's asahi.config over that base. Apply kernel/nixos.config next, then resolve olddefconfig and validate both fragments.",
   "shared_fragment_source": "arch/arm64/configs/asahi.config at kernel_commit",
   "config_upstream": {
@@ -7,6 +7,6 @@
     "commit": "3739ed88e6f2dd4307ec736194aa04133c2840c9",
     "config_path": "packages/linux-aurora/config",
     "config_sha256": "2ff083497804ecf1980a4956968a46bbb6c897ce320571c4e8b0095cdd5f7930",
-    "kernel_commit": "e5ad5200035c3c17ee2f90e7a7be6af5b41b91c0"
+    "kernel_commit": "a5ebaf907a1a3093dccf5054823c4ec87df717ec"
   }
 }
