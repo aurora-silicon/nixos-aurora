@@ -60,7 +60,12 @@ class Mirror(unittest.TestCase):
     # subprocess.run stand-in for modprobe -c and lsblk
     def fake_run(self, argv, **kwargs):
         if argv[0] == 'modprobe':
-            return subprocess.CompletedProcess(argv, 0, self.modprobe, '')
+            # A real process run with the helper's own arguments, so text
+            # mode and newline handling are the same as with modprobe.
+            out = pathlib.Path(self.tmp.name) / 'modprobe-c'
+            data = self.modprobe
+            out.write_bytes(data if isinstance(data, bytes) else data.encode())
+            return subprocess.run(['cat', str(out)], **kwargs)
         if argv[0] == 'lsblk':
             disk = {'path': '/dev/nvme0n1', 'pkname': None, 'partuuid': None, 'rm': False,
                     'hotplug': False, 'tran': self.tran, 'mountpoints': [None],
@@ -164,14 +169,38 @@ class Mirror(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000000\n')
 
     def test_vertical_tab_and_form_feed_stay_in_record(self):
-        # modprobe -c preserves \v (0x0b) and \f (0x0c) inside an options line;
-        # splitting records on LF keeps parameters after them intact.
+        # modprobe -c preserves \v (0x0b), \f (0x0c) and \r inside an options
+        # line; splitting records on LF keeps parameters after them intact.
         self.diag('explicit')
-        for sep in ('\x0b', '\x0c'):
+        for sep in ('\x0b', '\x0c', '\r'):
             with self.subTest(sep=repr(sep)):
                 self.modprobe = f"options foo label=it's\noptions apple_sep os_uuid_hi=5{sep}os_uuid_lo=7\n"
                 self.assertEqual(self.m.main(), 0)
                 self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
+
+    def test_undecodable_bytes_in_unrelated_options(self):
+        # kmod passes options bytes as written: another module's options
+        # that are not UTF-8 are not an error.
+        self.diag('explicit')
+        self.modprobe = b'options foo label=caf\xe9\noptions apple_sep os_uuid_hi=5\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000000\n')
+
+    def test_module_name_ends_at_ascii_space(self):
+        # show_config() in tools/modprobe.c separates "options", the module
+        # name and its options with one ASCII space, so a name followed by
+        # another whitespace byte is another module.
+        self.diag('explicit')
+        self.modprobe = 'options apple_sep\x0bfoo os_uuid_hi=0x11\noptions apple_sep os_uuid_lo=2\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0000-0000-000000000002\n')
+
+    def test_raw_nbsp_separates_parameters(self):
+        # The kernel's isspace() counts raw byte 0xA0 as space (lib/ctype.c).
+        self.diag('explicit')
+        self.modprobe = b'options apple_sep os_uuid_hi=0x11\xa0os_uuid_lo=0x22\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0011-0000-000000000022\n')
 
     def test_quoted_values_on_cmdline(self):
         # The kernel drops the double quotes around a value. modprobe -c

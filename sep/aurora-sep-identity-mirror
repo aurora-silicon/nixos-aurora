@@ -37,8 +37,9 @@ DT_ESP = ('chosen/aurora,efi-system-partition',
 ESP_MOUNTS = ('/boot/efi', '/boot')
 EXTERNAL_TRAN = ('usb', 'mmc', 'sbp')
 KEYS = ('os_uuid_hi', 'os_uuid_lo')
-# isspace() in the kernel's parameter parser
-SPACE = ' \t\n\v\f\r'
+# isspace() in the kernel's parameter parser. lib/ctype.c also counts raw
+# byte 0xA0 as space, and surrogateescape decodes it to '\udca0'.
+SPACE = ' \t\n\v\f\r\udca0'
 WAIT = 60
 
 
@@ -132,16 +133,19 @@ def parameters():
     the kernel command line, the latter as kmod reads them.
     """
     found = {k: set() for k in KEYS}
-    done = subprocess.run(['modprobe', '-c'], capture_output=True, text=True)
+    # Bytes, not text: text mode turns every \r into \n.
+    done = subprocess.run(['modprobe', '-c'], capture_output=True)
     if done.returncode:
         raise ValueError('modprobe -c failed')
     opts = []
-    # Split records only on LF: Python's splitlines() also splits on \v and \f,
-    # which modprobe -c preserves inside an options line.
-    for line in done.stdout.split('\n'):
+    # Split records only on LF: Python's splitlines() also splits on \v, \f
+    # and \r, which modprobe -c preserves inside an options line. Bytes that
+    # are not UTF-8, in another module's options, must not stop the helper.
+    for line in done.stdout.decode('utf-8', 'surrogateescape').split('\n'):
         # Split off the module name first: another module's options are
-        # never parsed.
-        fields = line.split(maxsplit=2)
+        # never parsed. show_config() in tools/modprobe.c always separates
+        # these fields with one ASCII space.
+        fields = line.split(' ', 2)
         if len(fields) < 3 or fields[0] != 'options' or fields[1].replace('-', '_') != 'apple_sep':
             continue
         opts.append(fields[2])
