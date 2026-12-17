@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import traceback
 import types
@@ -60,7 +61,7 @@ class Mirror(unittest.TestCase):
     # subprocess.run stand-in for modprobe -c and lsblk
     def fake_run(self, argv, **kwargs):
         if argv[0] == 'modprobe':
-            return subprocess.CompletedProcess(argv, 0, self.modprobe, '')
+            return subprocess.CompletedProcess(argv, 0, self.modprobe.encode(), b'')
         if argv[0] == 'lsblk':
             disk = {'path': '/dev/nvme0n1', 'pkname': None, 'partuuid': None, 'rm': False,
                     'hotplug': False, 'tran': self.tran, 'mountpoints': [None],
@@ -172,6 +173,22 @@ class Mirror(unittest.TestCase):
                 self.modprobe = f"options foo label=it's\noptions apple_sep os_uuid_hi=5{sep}os_uuid_lo=7\n"
                 self.assertEqual(self.m.main(), 0)
                 self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
+
+    def test_carriage_return_survives_subprocess(self):
+        # A real child process catches universal newline conversion that
+        # returning a canned CompletedProcess cannot exercise.
+        self.diag('explicit')
+        record = b'options apple_sep os_uuid_hi=5\ros_uuid_lo=7\n'
+
+        def run(argv, **kwargs):
+            if argv == ['modprobe', '-c']:
+                emit = f'import sys; sys.stdout.buffer.write({record!r})'
+                return subprocess.run([sys.executable, '-c', emit], **kwargs)
+            return self.fake_run(argv, **kwargs)
+
+        self.m.subprocess = types.SimpleNamespace(run=run)
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
 
     def test_quoted_values_on_cmdline(self):
         # The kernel drops the double quotes around a value. modprobe -c

@@ -136,13 +136,14 @@ def parameters():
     the kernel command line, the latter as kmod reads them.
     """
     found = {k: set() for k in KEYS}
-    done = subprocess.run(['modprobe', '-c'], capture_output=True, text=True)
+    done = subprocess.run(['modprobe', '-c'], capture_output=True)
     if done.returncode:
         raise ValueError('modprobe -c failed')
     opts = []
-    # Split records only on LF: Python's splitlines() also splits on \v and \f,
-    # which modprobe -c preserves inside an options line.
-    for line in done.stdout.split('\n'):
+    # Only LF separates records. Text mode translates CR to LF, and
+    # splitlines() also splits at VT and FF within a module's options.
+    for record in done.stdout.split(b'\n'):
+        line = record.decode('utf-8', errors='surrogateescape')
         # Split off the module name first: another module's options are
         # never parsed.
         fields = line.split(maxsplit=2)
