@@ -1,0 +1,223 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Keep aura Stage 2's copy of the SEP OS identity in step with the kernel.
+#
+# When aura Stage 2 attaches to the enclave it answers the enclave's request
+# for the OS identity itself, before Linux runs. The kernel's own choice is
+# the apple_sep.os_uuid_hi/lo parameters when they are set, otherwise
+# /chosen/apfs-preboot-uuid (OS-IDENTITY.md). Stage 2 cannot see kernel
+# parameters, so on an install that sets them it would put the enclave in a
+# different anti-replay lane, and the enclave would refuse the enrolled
+# fingerprints. Stage 2 reads aurora/sep-os-identity on the system ESP
+# instead, when that file exists.
+#
+# This follows the driver's diag/os_identity:
+#   explicit           write the parameters' identity to the file
+#                      (no change if it is already there)
+#   chosen, unavailable remove the file, so Stage 2 uses the same
+#                      property the kernel does
+#   unknown, missing    do nothing
+# It never adds, removes or changes the parameters themselves, and it never
+# prints the identity.
+
+import glob
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+FILE = 'aurora/sep-os-identity'
+DIAG = '/sys/bus/platform/devices/*.sep/diag/os_identity'
+DT = '/proc/device-tree/'
+DT_ESP = ('chosen/aurora,efi-system-partition',
+          # LEGACY-ASAHI(2027-02-28): aura before the rename writes only the asahi, name.
+          'chosen/asahi,efi-system-partition')
+ESP_MOUNTS = ('/boot/efi', '/boot')
+EXTERNAL_TRAN = ('usb', 'mmc', 'sbp')
+KEYS = ('os_uuid_hi', 'os_uuid_lo')
+WAIT = 60
+
+
+def say(msg):
+    print(f'aurora-sep-identity-mirror: {msg}', file=sys.stderr)
+
+
+def source():
+    """The driver's identity source, after waiting for the attach to decide it."""
+    deadline = time.monotonic() + WAIT
+    while True:
+        paths = glob.glob(DIAG)
+        value = None
+        if len(paths) == 1:
+            try:
+                with open(paths[0]) as f:
+                    value = f.read().strip()
+            except OSError:
+                value = None
+        if value and value != 'unknown':
+            return value
+        if time.monotonic() >= deadline:
+            return value
+        time.sleep(1)
+
+
+def kernel_u64(text):
+    """A u64 module parameter as the kernel parses it (kstrtoull, base 0)."""
+    t = text.strip().lower()
+    if t.startswith('+'):
+        t = t[1:]
+    if t.startswith('0x'):
+        base = 16
+    elif len(t) > 1 and t.startswith('0'):
+        base = 8
+    else:
+        base = 10
+    value = int(t, base)
+    if value < 0 or value >> 64:
+        raise ValueError(text)
+    return value
+
+
+def parameters():
+    """Every value set for the two parameters, from modprobe.d and the command line."""
+    found = {k: set() for k in KEYS}
+
+    def take(name, value):
+        # The kernel takes '-' and '_' as the same in parameter names.
+        name = name.replace('-', '_')
+        if name in found:
+            found[name].add(kernel_u64(value))
+
+    done = subprocess.run(['modprobe', '-c'], capture_output=True, text=True)
+    if done.returncode:
+        raise ValueError('modprobe -c failed')
+    for line in done.stdout.splitlines():
+        words = shlex.split(line, comments=True) if line.startswith('options') else []
+        if len(words) >= 3 and words[1].replace('-', '_') == 'apple_sep':
+            for word in words[2:]:
+                name, _, value = word.partition('=')
+                take(name, value)
+    with open('/proc/cmdline') as f:
+        for word in f.read().split():
+            module, dot, rest = word.partition('.')
+            if dot and module.replace('-', '_') == 'apple_sep':
+                name, _, value = rest.partition('=')
+                take(name, value)
+    return found
+
+
+def identity():
+    """The identity the parameters name, as Stage 2 reads it, or None."""
+    found = parameters()
+    if any(len(v) > 1 for v in found.values()):
+        say('the SEP identity parameters are set to more than one value; file left as it is')
+        return None
+    hi = next(iter(found['os_uuid_hi']), 0)
+    lo = next(iter(found['os_uuid_lo']), 0)
+    if not hi and not lo:
+        say('the driver reports an explicit identity, but no parameters were found; file left as it is')
+        return None
+    h = (hi.to_bytes(8, 'big') + lo.to_bytes(8, 'big')).hex()
+    return f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}\n'.encode()
+
+
+def esp_mount():
+    """Where the system ESP that Stage 1 names is mounted, or None."""
+    uuid = None
+    for prop in DT_ESP:
+        try:
+            with open(DT + prop, 'rb') as f:
+                uuid = f.read().split(b'\0')[0].decode().strip().lower()
+            break
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError):
+            return None
+    if not uuid:
+        return None
+    done = subprocess.run(['lsblk', '-J', '-p', '-o', 'PATH,PKNAME,PARTUUID,RM,HOTPLUG,TRAN,MOUNTPOINTS'],
+                          capture_output=True, text=True)
+    if done.returncode:
+        return None
+    devices = []
+
+    def walk(items, parent=None):
+        for item in items:
+            item = dict(item)
+            item.setdefault('pkname', parent)
+            devices.append(item)
+            walk(item.get('children') or [], item.get('path'))
+    walk(json.loads(done.stdout).get('blockdevices', []))
+
+    def external(d):
+        parent = next((p for p in devices if p.get('path') == d.get('pkname')), None)
+        return any(str(x.get('rm')).lower() in ('1', 'true') or
+                   str(x.get('hotplug')).lower() in ('1', 'true') or
+                   (x.get('tran') or '').lower() in EXTERNAL_TRAN for x in (d, parent) if x)
+
+    parts = [d for d in devices if (d.get('partuuid') or '').lower() == uuid and not external(d)]
+    if len(parts) != 1:
+        return None
+    for mount in parts[0].get('mountpoints') or []:
+        if mount in ESP_MOUNTS:
+            return mount
+    return None
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def main():
+    src = source()
+    if src not in ('explicit', 'chosen', 'unavailable'):
+        say(f'the driver has not decided the OS identity ({src or "no SEP"}); nothing to do')
+        return 0
+    mount = esp_mount()
+    if not mount:
+        say('the system ESP is not mounted at /boot/efi or /boot; nothing to do')
+        return 0
+    path = os.path.join(mount, FILE)
+    try:
+        with open(path, 'rb') as f:
+            current = f.read()
+    except FileNotFoundError:
+        current = None
+
+    if src != 'explicit':
+        if current is not None:
+            os.unlink(path)
+            say(f'the kernel uses {src}; removed {path}')
+        return 0
+    try:
+        want = identity()
+    except (OSError, ValueError) as e:
+        say(f'the SEP identity parameters could not be read ({e}); file left as it is')
+        return 1
+    if want is None:
+        return 0
+    if current == want:
+        return 0
+    write(path, want)
+    say(f'{"updated" if current is not None else "wrote"} {path} from the SEP identity parameters')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
