@@ -34,8 +34,23 @@ let
     # upstream's complete-store hash and reject an incomplete fetch explicitly.
     pnpmDeps = previous.pnpmDeps.overrideAttrs (old: {
       nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.python3 ];
-      postFixup = (old.postFixup or "") + ''
+      postInstall = (old.postInstall or "") + ''
         yq '.packages | keys' pnpm-lock.yaml > "$TMPDIR/locked-packages.json"
+        # pnpm has exited. Retry incomplete installs in the same store before
+        # nixpkgs normalizes it. Keep the frozen lockfile and registry flags.
+        for attempt in 1 2; do
+          sqlite3 -readonly "$storePath/v11/index.db" '.dump package_index' > "$TMPDIR/pnpm-index.sql"
+          if python3 ${./check-pnpm-store.py} "$TMPDIR/locked-packages.json" "$TMPDIR/pnpm-index.sql"; then
+            break
+          fi
+          echo "Retrying incomplete documentation dependencies ($attempt/2)"
+          # pnpm 11 trusts the previous install even with --force. Discard
+          # its generated links, keeping the store of verified downloads.
+          rm -rf -- node_modules
+          pnpm install "''${installFlagsArray[@]}" --prefer-offline --fetch-timeout=240000 --fetch-retries=0
+        done
+      '';
+      postFixup = (old.postFixup or "") + ''
         tar --zstd -xOf "$out/pnpm-store.tar.zst" ./v11/index.db.sql > "$TMPDIR/pnpm-index.sql"
         python3 ${./check-pnpm-store.py} "$TMPDIR/locked-packages.json" "$TMPDIR/pnpm-index.sql"
       '';
