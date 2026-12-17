@@ -86,6 +86,8 @@ def parameters():
     found = {k: set() for k in KEYS}
 
     def take(name, value):
+        # The kernel takes '-' and '_' as the same in parameter names.
+        name = name.replace('-', '_')
         if name in found:
             found[name].add(kernel_u64(value))
 

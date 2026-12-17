@@ -95,6 +95,13 @@ class Mirror(unittest.TestCase):
         self.assertEqual(self.m.main(), 0)
         self.assertEqual(self.file.read_bytes(), b'00000000-0000-0000-0000-000000000002\n')
 
+    def test_dashed_parameter_names(self):
+        self.diag('explicit')
+        self.modprobe = 'options apple_sep os-uuid-hi=3\n'
+        self.cmdline = 'apple-sep.os-uuid_lo=4\n'
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.file.read_bytes(), b'00000000-0000-0003-0000-000000000004\n')
+
     def test_conflicting_values_leave_file(self):
         self.diag('explicit')
         self.modprobe = 'options apple_sep os_uuid_hi=1\n'
