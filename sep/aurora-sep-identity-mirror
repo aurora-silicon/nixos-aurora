@@ -37,8 +37,9 @@ DT_ESP = ('chosen/aurora,efi-system-partition',
 ESP_MOUNTS = ('/boot/efi', '/boot')
 EXTERNAL_TRAN = ('usb', 'mmc', 'sbp')
 KEYS = ('os_uuid_hi', 'os_uuid_lo')
-# isspace() in the kernel's parameter parser
-SPACE = ' \t\n\v\f\r'
+# lib/ctype.c includes byte 0xa0 in isspace(). ASCII with surrogateescape
+# preserves that byte as U+DCA0 even when it is part of a UTF-8 sequence.
+SPACE = ' \t\n\v\f\r\udca0'
 WAIT = 60
 
 
@@ -143,13 +144,12 @@ def parameters():
     # Only LF separates records. Text mode translates CR to LF, and
     # splitlines() also splits at VT and FF within a module's options.
     for record in done.stdout.split(b'\n'):
-        line = record.decode('utf-8', errors='surrogateescape')
-        # Split off the module name first: another module's options are
-        # never parsed.
-        fields = line.split(maxsplit=2)
-        if len(fields) < 3 or fields[0] != 'options' or fields[1].replace('-', '_') != 'apple_sep':
+        # modprobe -c uses literal spaces around the module name. Only
+        # the option string follows the kernel's broader whitespace rules.
+        fields = record.split(b' ', 2)
+        if len(fields) != 3 or fields[0] != b'options' or fields[1] not in (b'apple_sep', b'apple-sep'):
             continue
-        opts.append(fields[2])
+        opts.append(fields[2].decode('ascii', errors='surrogateescape'))
     # kmod_module_get_options() joins all matching options lines with a single
     # space before passing the string once to finit_module() / parse_args().
     for name, value in kernel_args(' '.join(opts)):

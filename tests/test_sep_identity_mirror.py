@@ -61,7 +61,8 @@ class Mirror(unittest.TestCase):
     # subprocess.run stand-in for modprobe -c and lsblk
     def fake_run(self, argv, **kwargs):
         if argv[0] == 'modprobe':
-            return subprocess.CompletedProcess(argv, 0, self.modprobe.encode(), b'')
+            out = self.modprobe.encode() if isinstance(self.modprobe, str) else self.modprobe
+            return subprocess.CompletedProcess(argv, 0, out, b'')
         if argv[0] == 'lsblk':
             disk = {'path': '/dev/nvme0n1', 'pkname': None, 'partuuid': None, 'rm': False,
                     'hotplug': False, 'tran': self.tran, 'mountpoints': [None],
@@ -171,6 +172,26 @@ class Mirror(unittest.TestCase):
         for sep in ('\x0b', '\x0c'):
             with self.subTest(sep=repr(sep)):
                 self.modprobe = f"options foo label=it's\noptions apple_sep os_uuid_hi=5{sep}os_uuid_lo=7\n"
+                self.assertEqual(self.m.main(), 0)
+                self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
+
+    def test_module_name_boundary(self):
+        # show_config() separates the module and options with ASCII space.
+        self.diag('explicit')
+        for byte in (b'\v', b'\f', b'\r', b'\xa0', b'\xc2\xa0'):
+            with self.subTest(byte=byte):
+                self.modprobe = (b'options apple_sep' + byte + b'other os_uuid_hi=5\n'
+                                 b'options apple-sep os_uuid_lo=7\n')
+                self.assertEqual(self.m.main(), 0)
+                self.assertEqual(self.file.read_bytes(), b'00000000-0000-0000-0000-000000000007\n')
+
+    def test_raw_nbsp_in_options(self):
+        self.diag('explicit')
+        # The kernel scans bytes, so 0xa0 also terminates a different
+        # option when the preceding byte forms a valid UTF-8 sequence.
+        for separator in (b'\xa0', b' label=x\xc2\xa0', b' label=x\xe2\x80\xa0'):
+            with self.subTest(separator=separator):
+                self.modprobe = b'options apple_sep os_uuid_hi=5' + separator + b'os_uuid_lo=7\n'
                 self.assertEqual(self.m.main(), 0)
                 self.assertEqual(self.file.read_bytes(), b'00000000-0000-0005-0000-000000000007\n')
 
