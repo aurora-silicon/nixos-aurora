@@ -981,6 +981,42 @@ class NixosTrialTests(unittest.TestCase):
             self.install()
         self.unchanged()
 
+    def test_missing_uboot_driver_is_refused_without_prior_target(self):
+        # On an empty default slot there is no working image to keep, so both
+        # check() and direct install() must refuse a U-Boot missing the board's
+        # active storage driver unless the explicit override is set.
+        self.put('/proc/device-tree/soc/nvme@325cc0000/compatible', b'apple,t8112-nvme-ans2\0')
+        self.target.unlink()
+        missing = self.stage2(self.uboot_image(14))
+        before = self.esp()
+        for version in (b'1.0.0b21', b'1.0.0b3'):
+            with self.subTest(stage1=version):
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                for mode in ('check', 'install'):
+                    with self.assertRaises(Refused) as ctx:
+                        getattr(self.update(), mode)()
+                    message = str(ctx.exception)
+                    self.assertIn('apple,t8112-nvme-ans2', message)
+                    self.assertIn('/var/lib/aurora-stage2/allow-downgrade', message)
+                    self.assertNotIn('sudo update-aura', message)
+                    self.assertEqual(self.esp(), before)
+
+        # Explicit one-run flag file overrides the refusal on both check and direct install.
+        flag = self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.update().check()
+        self.install()
+        self.assertEqual(self.target.read_bytes(), missing)
+        self.assertFalse(flag.exists())
+
+        # A candidate carrying the required storage driver installs directly on an empty slot.
+        self.target.unlink()
+        banner = (b'U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d '
+                  b'(Dec 15 2026 - 16:00:00 +0000)\0apple,t8112-nvme-ans2\0')
+        compatible = self.stage2(b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0))
+        self.update().check()
+        self.install()
+        self.assertEqual(self.target.read_bytes(), compatible)
+
 class ProvenanceTests(unittest.TestCase):
     def test_bootchain_is_fedora_auroras_unchanged(self):
         provenance = json.loads((HERE / 'provenance.json').read_text())
