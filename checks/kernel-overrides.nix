@@ -95,6 +95,24 @@ let
       esac
     }
     make() {
+      if [[ "''${!#}" == modules_install ]]; then
+        # External module install (apfs): a fixture module signed by a fixture
+        # certificate, so postInstall's signature check passes on the real path.
+        echo modules_install >> "$NIX_BUILD_TOP/make-calls"
+        extra="$modules/lib/modules/${base.modDirVersion}/extra"
+        mkdir -p "$extra" "$TMPDIR/sign"
+        ${lib.getBin pkgs.openssl}/bin/openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
+          -subj /CN=fixture -keyout "$TMPDIR/sign/key.pem" -out "$TMPDIR/sign/cert.pem" 2>/dev/null
+        ${lib.getBin pkgs.openssl}/bin/openssl x509 -in "$TMPDIR/sign/cert.pem" -outform DER \
+          -out "$buildRoot/certs/signing_key.x509"
+        printf 'fixture apfs module\n' > "$TMPDIR/sign/body"
+        ${lib.getBin pkgs.openssl}/bin/openssl cms -sign -binary -noattr -nocerts -md sha512 \
+          -in "$TMPDIR/sign/body" -signer "$TMPDIR/sign/cert.pem" -inkey "$TMPDIR/sign/key.pem" \
+          -outform DER -out "$TMPDIR/sign/sig"
+        python3 -c 'import struct, sys; b = open(sys.argv[1], "rb").read(); s = open(sys.argv[2], "rb").read(); open(sys.argv[3], "wb").write(b + s + struct.pack(">BBBBBxxxI", 0, 0, 2, 0, 0, len(s)) + b"~Module signature appended~\n")' \
+          "$TMPDIR/sign/body" "$TMPDIR/sign/sig" "$extra/apfs.ko"
+        return 0
+      fi
       echo "$1" >> "$NIX_BUILD_TOP/make-calls"
       case "$1" in
         olddefconfig)
@@ -153,7 +171,7 @@ let
         ${configureHook name kernel changes}
         test -s "$dev/lib/modules/${base.modDirVersion}/build/include/config/kernel.release"
         test -f "$TMPDIR/aurora-empty-cert"
-        printf 'olddefconfig\nrustavailable\ncerts/\nprepare\nclean\noutputmakefile\n' > "$NIX_BUILD_TOP/expected-make-calls"
+        printf 'olddefconfig\nrustavailable\ncerts/\nprepare\nmodules_install\nclean\noutputmakefile\n' > "$NIX_BUILD_TOP/expected-make-calls"
         diff -u "$NIX_BUILD_TOP/expected-make-calls" "$NIX_BUILD_TOP/make-calls"
       '' else ''
         if ${configureHook name kernel changes} > failure.log 2>&1; then

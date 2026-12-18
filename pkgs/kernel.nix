@@ -1,4 +1,4 @@
-{ lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen
+{ lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen, apfsEngine
 , src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ], configDir ? ../kernel }:
 let
   releaseSuffix = "-${builtins.substring 0 12 pin.commit}";
@@ -105,6 +105,14 @@ let
         make "''${makeFlags[@]}" certs/
         "$buildRoot/certs/extract-cert" "" "$TMPDIR/aurora-empty-cert"
       '';
+      # apfs (aurora-silicon/apfs kmod/): the engine is pkgs/apfs-engine.nix; the
+      # C glue is built and linked against this tree, like the in-tree modules.
+      postBuild = (old.postBuild or "") + ''
+        cp -r ${apfsEngine}/share/kmod "$TMPDIR/apfs-kmod"
+        chmod -R u+w "$TMPDIR/apfs-kmod"
+        cp ${apfsEngine}/lib/libapfs_kmod.a "$TMPDIR/apfs-kmod/"
+        make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" -j"$NIX_BUILD_CORES" modules
+      '';
       # Kbuild signs the modules with the key this build puts in the kernel, as on
       # ALARM and Fedora. nixpkgs' kmodigest signatures need CRYPTO_ECDSA and their
       # certificates in the image, which this configuration doesn't have.
@@ -118,6 +126,15 @@ let
       postInstall = ''
         if [[ -v modules ]]; then
           moddir="$modules/lib/modules/${old.passthru.modDirVersion}"
+          # Installed with the kernel's modules, so it is signed with this build's
+          # key and checked below with them. 'modprobe apfs' works on a stock install.
+          make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" INSTALL_MOD_PATH="$modules" \
+            INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
+          test -f "$moddir/extra/apfs.ko"
+          if [[ -r "$buildRoot/System.map" ]]; then
+            depmod -ae -F "$buildRoot/System.map" -b "$modules" "${old.passthru.modDirVersion}"
+            grep -qE '(^|/)extra/apfs\.ko:' "$moddir/modules.dep"
+          fi
           (cd -- "$moddir" && sed 's/$/.cer/' modules.order | xargs -r -d'\n' touch --)
           if [[ -n $(find "$moddir" -name '*.ko' -print -quit) ]] &&
               grep -qx 'CONFIG_MODULE_SIG=y' "$buildRoot/.config"; then
