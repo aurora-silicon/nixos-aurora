@@ -36,6 +36,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   firstboot-image = import ./firstboot-image.nix { inherit pkgs nixpkgs self imageProbe; };
   firstboot-rekey = import ./firstboot-rekey.nix { inherit pkgs imageProbe self; };
   sep-lifecycle = import ./sep-lifecycle.nix { inherit pkgs; };
+  aurora-stub-tools = import ./aurora-stub-tools.nix { inherit pkgs imageProbe; };
   peripheral-firmware = import ./peripheral-firmware.nix { inherit pkgs nixpkgs self; };
   profiles = import ./profiles.nix { inherit pkgs nixpkgs self; };
   hardware-module = import ./hardware-module.nix { inherit self nixpkgs pkgs system; };
