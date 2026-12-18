@@ -95,6 +95,9 @@ let
       esac
     }
     make() {
+      while [[ $# -gt 1 && $1 == -* ]]; do
+        shift
+      done
       echo "$1" >> "$NIX_BUILD_TOP/make-calls"
       case "$1" in
         olddefconfig)
