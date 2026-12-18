@@ -865,8 +865,8 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         pins = json.loads((ROOT / 'sources.json').read_text())['aura']
         stage1 = pins['extra_sources']['aura-stage1']
         self.assertEqual(stage1['commit'], '11f47bfdc777da4dbbc44524ffe83883099c4c5e')
-        if pins.get('release_tag') == 'v1.0.0b23':
-            self.assertEqual(stage1, {key: pins[key] for key in stage1})
+        self.assertEqual(pins.get('release_tag'), 'v1.0.0b23')
+        self.assertEqual(stage1, {key: pins[key] for key in stage1})
         recipe = (ROOT / 'pkgs/aura.nix').read_text()
         self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
         self.assertIn('tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP/stage1-src"', recipe)
