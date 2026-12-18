@@ -584,11 +584,12 @@ in {
     let
       stage1Pin = pins.aura.extra_sources.aura-stage1;
       stage1ReleasePin = pins.aura.extra_sources.aura-stage1-release;
+      stage2ReleasePin = pins.aura.extra_sources.aura-stage2-release;
     in
     import ./pkgs/aura.nix {
     inherit (final) lib rustPlatform buildPackages;
     inherit (prev) m1n1;
-    inherit auraMonitorFree stage1Pin stage1ReleasePin;
+    inherit auraMonitorFree stage1Pin stage1ReleasePin stage2ReleasePin;
     src = source "aura";
     stage1Src = final.fetchurl {
       name = "aura-stage1-${stage1Pin.commit}.tar.gz";
@@ -599,6 +600,11 @@ in {
       name = stage1ReleasePin.archive_file;
       url = stage1ReleasePin.source_url;
       hash = stage1ReleasePin.nix_hash;
+    };
+    stage2ReleaseZip = final.fetchurl {
+      name = stage2ReleasePin.archive_file;
+      url = stage2ReleasePin.source_url;
+      hash = stage2ReleasePin.nix_hash;
     };
     pin = pins.aura;
     llvmPackages = kernelLLVM;

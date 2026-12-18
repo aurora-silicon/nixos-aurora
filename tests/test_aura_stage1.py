@@ -32,6 +32,26 @@ class AuraStage1Tests(unittest.TestCase):
         self.assertIn('SECBOOT=audit SECBOOT_FLAVOUR=secure', recipe)
         self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
 
+    def test_canonical_stage2_release_is_vendored_and_verified(self):
+        pin = json.loads((ROOT / 'sources.json').read_text())['aura']
+        release = pin['extra_sources']['aura-stage2-release']
+        # The Stage 2 release and the source pin name one commit, so a pin bump
+        # without a matching release fails here.
+        self.assertEqual(release['commit'], pin['commit'])
+        self.assertEqual(release['source_url'], 'https://github.com/aurora-silicon/aura/releases/download/'
+                         f"{release['release_tag']}/{release['archive_file']}")
+        self.assertEqual(release['files']['aura.bin']['member'], 'aura.bin')
+        overlay = (ROOT / 'overlay.nix').read_text()
+        self.assertIn('stage2ReleasePin = pins.aura.extra_sources.aura-stage2-release;', overlay)
+        self.assertIn('stage2ReleaseZip = final.fetchurl {', overlay)
+        recipe = (ROOT / 'pkgs/aura.nix').read_text()
+        install = recipe.split('installPhase = \'\'', 1)[1]
+        self.assertIn('python3 -m zipfile -e ${stage2ReleaseZip} "$NIX_BUILD_TOP/stage2-release"', install)
+        self.assertIn('cp "$NIX_BUILD_TOP/stage2-release/aura.bin" $out/lib/m1n1/m1n1.bin', install)
+        self.assertIn('"${stage2ReleasePin.files."aura.bin".sha256}" "$out/lib/m1n1/m1n1.bin"', install)
+        # Only a custom logo ships the source-built Stage 2.
+        self.assertIn("${if customLogo then ''\n      cp build/aura.bin $out/lib/m1n1/m1n1.bin", install)
+
     def test_stage1_hash_check_rejects_mismatch_and_accepts_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage1_dir = Path(tmp) / 'share/aura/stage1'
