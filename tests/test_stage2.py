@@ -864,8 +864,8 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
     def test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned(self):
         pins = json.loads((ROOT / 'sources.json').read_text())['aura']
         stage1 = pins['extra_sources']['aura-stage1']
-        self.assertEqual(stage1['commit'], '4dbe902be7f3acf7f17b06449001354798955908')
-        if pins.get('release_tag') == 'v1.0.0b21':
+        self.assertEqual(stage1['commit'], '11f47bfdc777da4dbbc44524ffe83883099c4c5e')
+        if pins.get('release_tag') == 'v1.0.0b23':
             self.assertEqual(stage1, {key: pins[key] for key in stage1})
         recipe = (ROOT / 'pkgs/aura.nix').read_text()
         self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
