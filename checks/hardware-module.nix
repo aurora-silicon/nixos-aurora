@@ -63,7 +63,7 @@ let
       "nixosModules.hardware must keep speakersafetyd masked";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
-    assert lib.assertMsg (lib.elem "@wheel" (testing.config.nix.settings.trusted-users or []))
+    assert lib.assertMsg (lib.elem "@wheel" (baseHost.config.nix.settings.trusted-users or []))
       "nixosModules.hardware must include @wheel in trusted-users by default";
     assert lib.assertMsg ((baseHost.options.boot.initrd.systemd.enable.type.name or null) != "bool" || baseHost.config.boot.initrd.systemd.enable)
       "nixosModules.hardware must ensure systemd stage-1 initrd is enabled so aurora-vendor-firmware runs";
