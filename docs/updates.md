@@ -8,6 +8,14 @@ image's source commit. Images follow one of three channels — `channel-testing`
 start from those locked inputs and include your machine's `machine.nix` and
 `owner.nix`.
 
+When a rebuild installs a changed Stage 2 on a running Mac with SEP
+attached, the installer runs the new generation’s identity mirror before
+arming the trial or replacing the boot file. This also covers
+`nixos-rebuild boot`, which does not activate the new services. A failed
+mirror command stops the update. The [mirror’s existing rules](../sep/README.md#os-identity-for-aura-stage-2-aurora-sep-identity-mirror)
+still apply to an undecided driver or ambiguous options. The installer
+does not start the SEP loader or change kernel parameters.
+
 ### Everyday updates and local rebuilds
 
 Update to the latest commit on your configured channel:

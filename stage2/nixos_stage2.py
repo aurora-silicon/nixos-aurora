@@ -97,6 +97,19 @@ ALLOW_DOWNGRADE_FLAG = '/var/lib/aurora-stage2/allow-downgrade'
 BOOT_FILES = ('boot.bin', 'boot-ctxr.bin')
 
 
+def mirror_identity(root, env):
+    """Run the new generation's mirror before the first boot of a changed Stage 2."""
+    # Image assembly can see the build host's driver. Never use it to set
+    # the identity in a factory image or an alternate root.
+    if root != Path('/') or env.get('AURORA_DEVICE_TREE_ESP') or not Path('/run/systemd/system').is_dir():
+        return
+    if not glob.glob('/sys/bus/platform/devices/*.sep/diag/os_identity'):
+        return
+    # A boot-only rebuild does not activate the new units. Use the helper
+    # from this closure directly, without starting the once-per-boot loader.
+    subprocess.run([env['AURORA_SEP_MIRROR']], check=True, timeout=90)
+
+
 class NixosUpdate(bootchain.Update):
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False, boot_file=None):
         super().__init__(root, env, allow_downgrade)
@@ -467,6 +480,7 @@ class NixosUpdate(bootchain.Update):
                 self.keep(digest, target, hold)
             return
         self.check_generations()
+        mirror_identity(self.root, self.env)
         if previous is not None and self.supports_trial():
             self.stage_trial(digest, payload)
         else:
