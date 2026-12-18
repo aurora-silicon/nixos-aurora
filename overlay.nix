@@ -1282,6 +1282,66 @@ in {
   # Trial-then-commit Stage 2 updates (modules/installed.nix): fedora-aurora's
   # updater logic with its NixOS adapter.
   aurora-stage2 = final.callPackage ./stage2/package.nix { };
+  # APFS inspection (apfuse) and boot-stub upgrade tools (aurora-stub,
+  # aurora-upgrade, aurora-esp-check, Recovery shell helpers).
+  aurora-stub-tools = let
+    installerPin = pins.aurora-stub-tools.extra_sources.aurora-installer;
+    installerSrc = final.fetchurl {
+      name = "aurora-installer-${installerPin.commit}.tar.gz";
+      url = installerPin.source_url;
+      hash = installerPin.nix_hash;
+    };
+  in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
+    cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
+    cargoTestFlags = [ "-p" "apfuse-cli" ];
+    nativeBuildInputs = [ final.python3 ];
+    postCheck = ''
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      mkdir -p "$installer"
+      tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      make -C "$installer/tools/upgrade" check PYTHON=${final.python3.interpreter}
+    '';
+    postInstall = ''
+      unit="$out/lib/systemd/system/aurora-stub-finish.service"
+      install -Dm0644 crates/aurora-stub/systemd/aurora-stub-finish.service "$unit"
+      substituteInPlace "$unit" --replace-fail /usr/bin/aurora-stub "$out/bin/aurora-stub"
+      install -Dm0644 \
+        crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
+        crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
+        crates/aurora-stub/data/stage1-metadata/root-pins.sha384 \
+        crates/aurora-stub/data/stage1-metadata/beta.pub \
+        crates/aurora-stub/data/stage1-metadata/beta-mldsa65.der \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.txt \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-mldsa87.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.txt \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-mldsa87.sig \
+        -t "$out/share/aurora-stub/keys/stage1-metadata"
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      if [ ! -d "$installer" ]; then
+        mkdir -p "$installer"
+        tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      fi
+      make -C "$installer/tools/upgrade" install DESTDIR="$out" PREFIX=""
+      substituteInPlace "$out/bin/aurora-upgrade" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      substituteInPlace "$out/bin/aurora-esp-check" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      install -Dm0644 LICENSES/MIT.txt "$out/share/licenses/aurora-stub-tools/MIT.txt"
+    '';
+    passthru = {
+      commit = pins.aurora-stub-tools.commit;
+      installerCommit = installerPin.commit;
+    };
+    meta = {
+      description = "Aurora Silicon APFS and boot-stub upgrade tools";
+      homepage = "https://github.com/aurora-silicon/apfs";
+      license = with final.lib.licenses; [ mit gpl2Only ];
+      mainProgram = "aurora-stub";
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   aurora-bless = rustPackage "aurora-bless" ./locks/aurora-bless.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-bless" ];
     cargoTestFlags = [ "-p" "aurora-bless" "-p" "apple-nvram" "-p" "aurora-nvram" ];
