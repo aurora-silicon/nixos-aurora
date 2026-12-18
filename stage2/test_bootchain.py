@@ -2681,5 +2681,188 @@ class TrialRetryTests(unittest.TestCase):
         self.assertFalse((self.root / 'run/update-aura/transaction').exists())
 
 
+class SepIdentityMirrorGuardTests(unittest.TestCase):
+    """Guard Stage 2 arming/writing when the SEP OS identity mirror is missing, stale, or saved-only."""
+    setUp = BootchainTests.setUp
+    put = BootchainTests.put
+    dtb = BootchainTests.dtb
+    kernel = BootchainTests.kernel
+    apply = BootchainTests.apply
+    trial_setup = TrialTests.trial_setup
+
+    HI = 0x1122334455667788
+    LO = 0x99aabbccddeeff01
+    WANT = b'11223344-5566-7788-99aa-bbccddeeff01\n'
+    STALE = b'deadbeef-0000-1111-2222-333344445555\n'
+    MODPROBE_OK = (
+        f'options apple_sep os_uuid_hi=0x{HI:016x} os_uuid_lo=0x{LO:016x}\n'.encode()
+    )
+
+    def sep_diag(self, value):
+        self.put('/sys/bus/platform/devices/240000000.sep/diag/os_identity', (value + '\n').encode())
+
+    def mirror_path(self):
+        return self.root / 'esp/aurora/sep-os-identity'
+
+    def write_helper(self, body):
+        helper = self.put('/usr/libexec/aurora-sep-identity-mirror', f'#!{sys.executable}\n{body}'.encode())
+        helper.chmod(0o755)
+        return helper
+
+    def mock_modprobe(self, stdout, returncode=0):
+        original = bootchain.subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd and cmd[0] == 'modprobe':
+                return bootchain.subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=b'')
+            return original(cmd, *args, **kwargs)
+
+        return patch.object(bootchain.subprocess, 'run', side_effect=fake_run)
+
+    def test_explicit_valid_mirror_arms_without_running_helper(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        self.put('/esp/aurora/sep-os-identity', self.WANT)
+        marker_ran = self.root / 'ran'
+        self.write_helper(f'from pathlib import Path\nPath({str(marker_ran)!r}).write_text("ran")\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+        self.assertFalse(marker_ran.exists())
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_explicit_missing_mirror_runs_helper_and_verifies_readback(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        mirror = self.mirror_path()
+        self.write_helper(
+            f'from pathlib import Path\n'
+            f'p = Path({str(mirror)!r})\n'
+            f'p.parent.mkdir(parents=True, exist_ok=True)\n'
+            f'p.write_bytes({self.WANT!r})\n'
+        )
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+        self.assertEqual(mirror.read_bytes(), self.WANT)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_explicit_stale_mirror_runs_helper_and_verifies_readback(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        mirror = self.put('/esp/aurora/sep-os-identity', self.STALE)
+        self.write_helper(f'from pathlib import Path\nPath({str(mirror)!r}).write_bytes({self.WANT!r})\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+        self.assertEqual(mirror.read_bytes(), self.WANT)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_explicit_helper_exit_zero_but_still_missing_refuses_without_touching_esp(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        # Helper exits 0 without writing (e.g. unmounted /boot/efi or missing options).
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'missing on the Stage 1 ESP') as ctx:
+                self.apply()
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_explicit_helper_exit_zero_but_still_stale_refuses_without_touching_esp(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        self.put('/esp/aurora/sep-os-identity', self.STALE)
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'is stale after running') as ctx:
+                self.apply()
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.assertNotIn('deadbeef', str(ctx.exception))
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_explicit_missing_or_conflicting_modprobe_options_refuses_without_leaking_uuid(self):
+        for bad_stdout in (
+            b'',
+            b'options apple_sep os_uuid_hi=0 os_uuid_lo=0\n',
+            f'options apple_sep os_uuid_hi=0x{self.HI:016x} os_uuid_hi=0x{self.HI + 1:016x}\n'.encode(),
+            b'options apple_sep os_uuid_hi=notanumber\n',
+        ):
+            self.tearDown()
+            self.setUp()
+            self.trial_setup()
+            self.sep_diag('explicit')
+            with self.mock_modprobe(bad_stdout):
+                with self.assertRaisesRegex(bootchain.Refused, 'missing, invalid, or conflicting') as ctx:
+                    self.apply()
+            self.assertNotIn('11223344', str(ctx.exception))
+            self.assertFalse(self.marker.exists())
+            self.assertFalse(self.candidate.exists())
+
+    def test_chosen_with_saved_only_cmdline_refuses_and_does_not_synthesize_pin(self):
+        self.trial_setup()
+        self.sep_diag('chosen')
+        self.put(
+            '/etc/kernel/cmdline',
+            f'root=UUID=abc apple_sep.os_uuid_hi=0x{self.HI:016x} apple_sep.os_uuid_lo=0x{self.LO:016x}\n'.encode(),
+        )
+        marker_ran = self.root / 'ran'
+        self.write_helper(f'from pathlib import Path\nPath({str(marker_ran)!r}).write_text("ran")\n')
+        with self.mock_modprobe(b''):
+            with self.assertRaisesRegex(bootchain.Refused, 'diag/os_identity=chosen') as ctx:
+                self.apply()
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.assertFalse(marker_ran.exists())
+        self.assertFalse(self.mirror_path().exists())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+
+    def test_chosen_clean_arms_and_chosen_with_stale_mirror_verifies_removal(self):
+        # Clean chosen: no saved options, no mirror -> arms cleanly.
+        self.trial_setup()
+        self.sep_diag('chosen')
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+        # Chosen with stale ESP mirror: helper exits 0 without removing -> refused.
+        self.tearDown()
+        self.setUp()
+        self.trial_setup()
+        self.sep_diag('chosen')
+        mirror = self.put('/esp/aurora/sep-os-identity', self.STALE)
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(b''):
+            with self.assertRaisesRegex(bootchain.Refused, 'stale aurora/sep-os-identity'):
+                self.apply()
+        self.assertFalse(self.marker.exists())
+
+        # Chosen with stale ESP mirror: helper removes it -> read-back verifies removal -> arms cleanly.
+        self.write_helper(f'from pathlib import Path\nPath({str(mirror)!r}).unlink()\n')
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.assertFalse(mirror.exists())
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_explicit_direct_write_legacy_stage1_also_guards_sep_mirror(self):
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.sep_diag('explicit')
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'missing on the Stage 1 ESP'):
+                self.apply()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_offline_image_assembly_env_skips_host_sep_guard(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        self.env['AURORA_DEVICE_TREE_ESP'] = '/run/aurora-image-esp-partuuid'
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+
 if __name__ == '__main__':
     unittest.main()
