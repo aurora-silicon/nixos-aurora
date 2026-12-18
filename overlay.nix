@@ -1000,6 +1000,15 @@ in {
     src = source "aurora-diag";
     pin = pins.aurora-diag;
   };
+  # Upgrade an existing Aurora or Asahi boot stub in place from Linux:
+  # aurora-upgrade (aurora-installer tools/upgrade) with aurora-stub and apfuse
+  # (apfs). modules/upgrade.nix installs it and enables the first-boot check.
+  aurora-stub-tools = final.callPackage ./pkgs/aurora-stub-tools.nix {
+    src = source "apfs";
+    pin = pins.apfs;
+    installerSrc = source "aurora-upgrade";
+    installerPin = pins.aurora-upgrade;
+  };
   # OpenSSH ecdsa-sk keys in the Secure Enclave (aurora-sep-userspace sk/):
   # the provider library, the udev rule giving the sep-key group /dev/sep-key
   # and its sysusers entry. modules/sep.nix installs it and makes the group.

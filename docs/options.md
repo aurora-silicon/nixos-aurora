@@ -1158,6 +1158,32 @@ Name of the Aurora input to update in the consumer flake.
 
 **Declared in:** [installed.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/installed.nix)
 
+## `aurora.upgrade.enable`
+
+Install `aurora-upgrade`, `aurora-stub` and `apfuse`, the tools that
+upgrade an existing Aurora or Asahi boot stub in place from Linux,
+and enable `aurora-stub-finish.service`, which verifies the first
+Linux boot after an upgrade. Run `sudo aurora-upgrade --check` first;
+it changes nothing. The package ships the beta Stage 1 metadata keys
+and sets the update channel to `beta` unless `/etc/aurora/channel` is
+configured elsewhere.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Declared in:** [upgrade.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/upgrade.nix)
+
+## `aurora.upgrade.package`
+
+The aurora-stub-tools package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-stub-tools`
+
+**Declared in:** [upgrade.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/upgrade.nix)
+
 ## `aurora.userpages.enable`
 
 Add `user4k=on` first on the kernel command line and install the
