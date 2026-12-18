@@ -78,12 +78,15 @@
       "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
-      # The display chain and its PMP, as Fedora and ALARM carry them. On the M4
-      # Pro the T6041 display gate brings the external display processors up
-      # only once apple-pmp binds and gives up 20 s into the boot; with the
-      # chain only on an encrypted root it would wait for the passphrase and
-      # leave every external display off. udev loads them during coldplug.
-      "apple-pmp" "mux-apple-display-crossbar" "appledrm"
+      # The display chain, its PMP and the display audio DMA controller
+      # (apple-admac). On the M4 Pro the T6041 display gate brings the external
+      # display processors up only once apple-pmp binds and gives up 20 s into
+      # the boot; on T8152 iBoot external DCPs wait in
+      # dcp_iboot_wait_audio_dma_idle() for their connected apple,dpaudio ADMAC
+      # and isochronous DART to runtime-suspend, which fails with -EBUSY while
+      # apple-admac remains unbound on an encrypted root. udev loads them during
+      # coldplug.
+      "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm"
     ];
     # Apple silicon Macs have no TPM, and the shared distribution kernel has no
     # TPM drivers (its TPM 2.0 CRB interface would need ACPI). Do not ask the

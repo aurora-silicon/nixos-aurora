@@ -28,12 +28,20 @@ let
   readlink = "${pkgs.coreutils}/bin/readlink";
   earlyKms = pkgs.writeShellScript "aurora-early-kms" ''
     set -u
+    admacs=()
     devices=()
     for dev in /sys/bus/platform/devices/*; do
       [ -r "$dev/modalias" ] || continue
       read -r alias < "$dev/modalias" || continue
       case "$alias" in
-        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*) ;;
+        # Coldplug display ADMACs ahead of appledrm so their runtime-PM links
+        # allow the isochronous DARTs to suspend before dcp_iboot_start() runs
+        # dcp_iboot_wait_audio_dma_idle() on T8152 external DCPs.
+        *Capple,*-display-admac|*Capple,*-display-admacC*|*Capple,*admac|*Capple,*admacC*)
+          admacs+=("$(${readlink} -f "$dev")")
+          continue
+          ;;
+        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*|*Capple,*-dcp-iboot|*Capple,*-dcp-ibootC*) ;;
         # appledrm waits for every DCP; an external one binds only after its
         # Type-C/DP PHY, display crossbar, I2C/SPMI PD controller, and for
         # Thunderbolt/USB4 dock displays the ACIO/NHI controllers.
@@ -45,6 +53,7 @@ let
         [ -e "$link/supplier" ] && devices+=("$(${readlink} -f "$link/supplier")")
       done
     done
+    [ ''${#admacs[@]} -gt 0 ] && ${udevadm} trigger --action=add "''${admacs[@]}"
     [ ''${#devices[@]} -gt 0 ] || exit 0
     # Queue them ahead of the coldplug, then the DRM cards that exist
     # already, without waiting: the display processors take a second or
@@ -125,8 +134,12 @@ in {
   # PHY or the T6050 DP and combo PHY, as ALARM's early-KMS hook and Fedora's
   # dracut carry them. A PHY left on the root arrives after the deferred probe
   # timeout: on the M4 mini the DCP at 286e00000 gave up on its dp-phy at
-  # 12.8 s, still in the initrd, and its display stayed off.
-  boot.initrd.availableKernelModules = [ "appledrm" "mux-apple-display-crossbar"
+  # 12.8 s, still in the initrd, and its display stayed off. Carry apple-admac
+  # too: on T8152 external iBoot DCPs wait in dcp_iboot_wait_audio_dma_idle()
+  # for their connected apple,dpaudio ADMAC and isochronous DART to suspend,
+  # and an unbound ADMAC holds the DART in RPM_ACTIVE and fails takeover with
+  # -EBUSY.
+  boot.initrd.availableKernelModules = [ "apple-admac" "appledrm" "mux-apple-display-crossbar"
     "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x"
     "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
   boot.initrd.systemd.services.aurora-early-kms = lib.mkIf config.boot.plymouth.enable {

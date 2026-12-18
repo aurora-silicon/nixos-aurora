@@ -15,12 +15,14 @@ spec.loader.exec_module(basics)
 FLATPAK_BRANCHES = tuple(sorted(json.loads(
     (Path(__file__).resolve().parents[1] / 'flatpak-gl/sdk-lock.json').read_text())))
 # Modules the image's actual initrd must carry: the sequencer, and the display
-# chain with its PMP and every external display's Type-C and DP PHY, as Fedora
-# and ALARM carry them. An external DCP whose PHY only reaches it from the root
-# gives up at the deferred probe timeout and leaves its display off.
-INITRD_MODULES = ('snd-seq', 'apple-pmp', 'appledrm', 'mux-apple-display-crossbar', 'i2c-pasemi-platform',
-                  'tps6598x', 'phy-apple-atc', 'phy-ti-cd2e22', 'phy-apple-dptx', 'atc-t6050-dp',
-                  'phy-apple-t6040-usb2')
+# chain with its PMP, display audio DMA controller (apple-admac) and every
+# external display's Type-C and DP PHY. An external DCP whose PHY only reaches
+# it from the root gives up at the deferred probe timeout and leaves its
+# display off; an unbound display ADMAC holds T8152's isochronous DART active
+# and fails dcp_iboot_wait_audio_dma_idle() with -EBUSY.
+INITRD_MODULES = ('snd-seq', 'apple-admac', 'apple-pmp', 'appledrm', 'mux-apple-display-crossbar',
+                  'i2c-pasemi-platform', 'tps6598x', 'phy-apple-atc', 'phy-ti-cd2e22', 'phy-apple-dptx',
+                  'atc-t6050-dp', 'phy-apple-t6040-usb2')
 MODULE_FILE = re.compile(r'(?:^|/)([^/]+)\.ko(?:\.(?:xz|gz|zst))?$')
 
 
