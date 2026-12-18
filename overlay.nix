@@ -1288,6 +1288,175 @@ in {
   # Trial-then-commit Stage 2 updates (modules/installed.nix): fedora-aurora's
   # updater logic with its NixOS adapter.
   aurora-stage2 = final.callPackage ./stage2/package.nix { };
+  # APFS inspection (apfuse) and boot-stub upgrade tools (aurora-stub,
+  # aurora-upgrade, aurora-esp-check, Recovery shell helpers).
+  aurora-stub-tools = let
+    installerPin = pins.aurora-stub-tools.extra_sources.aurora-installer;
+    installerSrc = final.fetchurl {
+      name = "aurora-installer-${installerPin.commit}.tar.gz";
+      url = installerPin.source_url;
+      hash = installerPin.nix_hash;
+    };
+    runtimePath = final.lib.makeBinPath [
+      final.util-linux
+      final.curl
+      final.aurora-bless
+      final.aurora-nvram
+      final.cryptsetup
+      final.e2fsprogs
+      final.openssl
+      final.systemd
+      final.coreutils
+      final.bash
+      final.zstd
+    ];
+  in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
+    cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
+    cargoTestFlags = [ "-p" "apfuse-cli" ];
+    nativeBuildInputs = [ final.python3 final.makeWrapper final.zstd ];
+    # Bind trust roots, OpenSSL, and Nix store normalized file mode (0444)
+    # immutably at compile time; never read trust roots from caller env.
+    preBuild = ''
+      substituteInPlace crates/aurora-stub/src/stage1_catalog.rs \
+        --replace-fail 'Path::new("/usr/share/aurora-stub/keys/stage1-metadata")' \
+          "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")"
+      grep -Fq "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")" crates/aurora-stub/src/stage1_catalog.rs
+      substituteInPlace crates/aurora-stub/src/stage1_catalog/hybrid.rs \
+        --replace-fail 'Command::new("/usr/bin/openssl")' \
+          'Command::new("${final.lib.getExe final.openssl}")' \
+        --replace-fail 'meta.mode() & 0o7777 != 0o644' \
+          'meta.mode() & 0o7777 != 0o444'
+    '';
+    postCheck = ''
+      cargo test --locked -p aurora-stub -- stage1_catalog::
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      mkdir -p "$installer"
+      tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      substituteInPlace "$installer/tests/test_stage1_owner_enrol.py" \
+        --replace-fail '#!/usr/bin/env python3' '#!${final.python3.interpreter}'
+      make -C "$installer/tools/upgrade" check PYTHON=${final.python3.interpreter}
+    '';
+    postInstall = ''
+      unit="$out/lib/systemd/system/aurora-stub-finish.service"
+      install -Dm0644 crates/aurora-stub/systemd/aurora-stub-finish.service "$unit"
+      substituteInPlace "$unit" --replace-fail /usr/bin/aurora-stub "$out/bin/aurora-stub"
+      printf 'enable aurora-stub-finish.service\n' > "$NIX_BUILD_TOP/85-aurora-upgrade.preset"
+      install -Dm0644 "$NIX_BUILD_TOP/85-aurora-upgrade.preset" "$out/lib/systemd/system-preset/85-aurora-upgrade.preset"
+      install -Dm0444 \
+        crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
+        crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
+        crates/aurora-stub/data/stage1-metadata/root-pins.sha384 \
+        crates/aurora-stub/data/stage1-metadata/beta.pub \
+        crates/aurora-stub/data/stage1-metadata/beta-mldsa65.der \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.txt \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-mldsa87.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.txt \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-mldsa87.sig \
+        -t "$out/share/aurora-stub/keys/stage1-metadata"
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      if [ ! -d "$installer" ]; then
+        mkdir -p "$installer"
+        tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      fi
+      make -C "$installer/tools/upgrade" install DESTDIR="$out" PREFIX=""
+      substituteInPlace "$out/bin/aurora-upgrade" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      substituteInPlace "$out/bin/aurora-esp-check" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      install -Dm0644 \
+        LICENSES/MIT.txt \
+        LICENSES/GPL-2.0.txt \
+        LICENSES/BSD-3-Clause-lzfse.txt \
+        LICENSES/Unicode-3.0.txt \
+        -t "$out/share/licenses/aurora-stub-tools"
+      install -Dm0644 "$installer/tools/upgrade/README.md" "$out/share/doc/aurora-stub-tools/README.aurora-upgrade.md"
+      install -Dm0644 docs/upgrade-stub.md "$out/share/doc/aurora-stub-tools/upgrade-stub.md"
+    '';
+    postFixup = ''
+      # Recovery helpers execute inside macOS 1TR where /nix/store does not exist;
+      # restore plain #!/bin/sh after fixupPhase patchShebangs and verify byte equality.
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      for name in aurora-stage1-enrol.sh aurora-auth-pty.sh; do
+        helper="$out/lib/aurora/$name"
+        sed -i '1s|^#!.*|#!/bin/sh|' "$helper"
+        cmp "$installer/tools/upgrade/$name" "$helper"
+      done
+      # Suffix runtime dependencies so explicit caller PATH overrides win while
+      # absolute-path invocations with minimal PATH resolve all sibling and system tools.
+      wrapProgram "$out/bin/aurora-upgrade" --suffix PATH : "$out/bin:${runtimePath}"
+      wrapProgram "$out/bin/aurora-stub" --suffix PATH : "$out/bin:${runtimePath}"
+      # Consumer checks. Every one fails the build with a message: nothing
+      # relies on errexit seeing through "&&" lists or "!" negations.
+      fail() { echo "aurora-stub-tools: $*" >&2; exit 1; }
+      # Run a packaged program with a minimal PATH, so the wrapper has to
+      # supply every tool it needs. $1 is the exit status the program must
+      # return, $2 a fixed string its output must contain, the rest the
+      # command. aurora-stub and apfuse print their usage and exit 2 for
+      # --help (Error::Usage, then usage()); the Python tools exit 0.
+      probe() {
+        want=$1; banner=$2; shift 2
+        [ -x "$1" ] || fail "$1 is missing or not executable"
+        rc=0
+        output=$(env -i PATH=/nonexistent "$@" 2>&1) || rc=$?
+        [ "$rc" -eq "$want" ] || fail "$* exited $rc, expected $want: $output"
+        case "$output" in
+          *"$banner"*) ;;
+          *) fail "$* did not print \"$banner\": $output" ;;
+        esac
+      }
+      probe 0 "usage: aurora-upgrade" "$out/bin/aurora-upgrade" --help
+      probe 0 "usage:" "$out/bin/aurora-esp-check" --help
+      probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
+      probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
+      # The trust files: the eleven public files, each a regular file with
+      # mode 0444 (fixupPhase adds u+w to 0644 before postFixup; verify no
+      # execute or group/other write bits were set and restore 0444 so Nix
+      # canonicalizes every store file to exact 0444).
+      keydir="$out/share/aurora-stub/keys/stage1-metadata"
+      count=0
+      for keyfile in "$keydir"/*; do
+        if [ ! -f "$keyfile" ]; then fail "$keyfile is not a regular file"; fi
+        if [ -L "$keyfile" ]; then fail "$keyfile is a symlink"; fi
+        mode=$(stat -c '%a' "$keyfile")
+        case "$mode" in
+          444|644) ;;
+          *) fail "$keyfile has mode $mode, expected 444 or 644" ;;
+        esac
+        chmod 0444 "$keyfile"
+        mode=$(stat -c '%a' "$keyfile")
+        if [ "$mode" != 444 ]; then fail "$keyfile has mode $mode after chmod, expected 444"; fi
+        count=$((count + 1))
+      done
+      if [ "$count" -ne 11 ]; then fail "expected 11 trust files in $keydir, found $count"; fi
+      # The compiled helper names store paths, not the FHS ones.
+      stub="$out/bin/.aurora-stub-wrapped"
+      if grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$stub"; then
+        fail "aurora-stub still names the FHS trust directory"
+      fi
+      if grep -qa "/usr/bin/openssl" "$stub"; then
+        fail "aurora-stub still names /usr/bin/openssl"
+      fi
+      if ! grep -qa "$keydir" "$stub"; then
+        fail "aurora-stub does not name the store trust directory $keydir"
+      fi
+      if ! grep -qa "${final.lib.getExe final.openssl}" "$stub"; then
+        fail "aurora-stub does not name ${final.lib.getExe final.openssl}"
+      fi
+    '';
+    passthru = {
+      commit = pins.aurora-stub-tools.commit;
+      installerCommit = installerPin.commit;
+    };
+    meta = {
+      description = "Aurora Silicon APFS and boot-stub upgrade tools";
+      homepage = "https://github.com/aurora-silicon/apfs";
+      license = with final.lib.licenses; [ mit gpl2Only ];
+      mainProgram = "aurora-stub";
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   aurora-bless = rustPackage "aurora-bless" ./locks/aurora-bless.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-bless" ];
     cargoTestFlags = [ "-p" "aurora-bless" "-p" "apple-nvram" "-p" "aurora-nvram" ];
