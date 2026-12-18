@@ -1378,20 +1378,55 @@ in {
       # absolute-path invocations with minimal PATH resolve all sibling and system tools.
       wrapProgram "$out/bin/aurora-upgrade" --suffix PATH : "$out/bin:${runtimePath}"
       wrapProgram "$out/bin/aurora-stub" --suffix PATH : "$out/bin:${runtimePath}"
-      # Consumer checks under a minimal PATH and normalized 0444 store trust files.
-      env -i PATH=/nonexistent "$out/bin/aurora-upgrade" --help >/dev/null
-      env -i PATH=/nonexistent "$out/bin/aurora-stub" --help >/dev/null
-      env -i PATH=/nonexistent "$out/bin/apfuse" --help >/dev/null
-      env -i PATH=/nonexistent "$out/bin/aurora-esp-check" --help >/dev/null
-      for keyfile in "$out/share/aurora-stub/keys/stage1-metadata/"*; do
-        test -f "$keyfile" && ! test -L "$keyfile"
-        test "$(stat -c '%a' "$keyfile")" = "444"
+      # Consumer checks. Every one fails the build with a message: nothing
+      # relies on errexit seeing through "&&" lists or "!" negations.
+      fail() { echo "aurora-stub-tools: $*" >&2; exit 1; }
+      # Run a packaged program with a minimal PATH, so the wrapper has to
+      # supply every tool it needs. $1 is the exit status the program must
+      # return, $2 a fixed string its output must contain, the rest the
+      # command. aurora-stub and apfuse print their usage and exit 2 for
+      # --help (Error::Usage, then usage()); the Python tools exit 0.
+      probe() {
+        want=$1; banner=$2; shift 2
+        [ -x "$1" ] || fail "$1 is missing or not executable"
+        rc=0
+        output=$(env -i PATH=/nonexistent "$@" 2>&1) || rc=$?
+        [ "$rc" -eq "$want" ] || fail "$* exited $rc, expected $want: $output"
+        case "$output" in
+          *"$banner"*) ;;
+          *) fail "$* did not print \"$banner\": $output" ;;
+        esac
+      }
+      probe 0 "usage: aurora-upgrade" "$out/bin/aurora-upgrade" --help
+      probe 0 "usage:" "$out/bin/aurora-esp-check" --help
+      probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
+      probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
+      # The trust files: the eleven public files, each a regular file with
+      # mode 0444, nothing else.
+      keydir="$out/share/aurora-stub/keys/stage1-metadata"
+      count=0
+      for keyfile in "$keydir"/*; do
+        if [ ! -f "$keyfile" ]; then fail "$keyfile is not a regular file"; fi
+        if [ -L "$keyfile" ]; then fail "$keyfile is a symlink"; fi
+        mode=$(stat -c '%a' "$keyfile")
+        if [ "$mode" != 444 ]; then fail "$keyfile has mode $mode, expected 444"; fi
+        count=$((count + 1))
       done
-      # Confirm compiled aurora-stub references store paths rather than FHS /usr paths.
-      ! grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$out/bin/.aurora-stub-wrapped"
-      ! grep -qa "/usr/bin/openssl" "$out/bin/.aurora-stub-wrapped"
-      grep -qa "$out/share/aurora-stub/keys/stage1-metadata" "$out/bin/.aurora-stub-wrapped"
-      grep -qa "${final.lib.getExe final.openssl}" "$out/bin/.aurora-stub-wrapped"
+      if [ "$count" -ne 11 ]; then fail "expected 11 trust files in $keydir, found $count"; fi
+      # The compiled helper names store paths, not the FHS ones.
+      stub="$out/bin/.aurora-stub-wrapped"
+      if grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$stub"; then
+        fail "aurora-stub still names the FHS trust directory"
+      fi
+      if grep -qa "/usr/bin/openssl" "$stub"; then
+        fail "aurora-stub still names /usr/bin/openssl"
+      fi
+      if ! grep -qa "$keydir" "$stub"; then
+        fail "aurora-stub does not name the store trust directory $keydir"
+      fi
+      if ! grep -qa "${final.lib.getExe final.openssl}" "$stub"; then
+        fail "aurora-stub does not name ${final.lib.getExe final.openssl}"
+      fi
     '';
     passthru = {
       commit = pins.aurora-stub-tools.commit;
