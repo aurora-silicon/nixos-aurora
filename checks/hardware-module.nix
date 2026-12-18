@@ -47,6 +47,16 @@ let
       "nixosModules.hardware must install Aurora's cached AVD firmware";
     assert lib.assertMsg (lib.any (p: p.drvPath == speakerPkgs.speakerguardd-v2.drvPath) baseHost.config.environment.systemPackages)
       "nixosModules.hardware must install Aurora's cached speakerguardd-v2";
+    assert lib.assertMsg (lib.any (p: p.drvPath == pkgs.aurora-stub-tools.drvPath) baseHost.config.environment.systemPackages)
+      "nixosModules.hardware must install aurora-stub-tools by default";
+    assert lib.assertMsg (lib.any (p: p.drvPath == pkgs.aurora-stub-tools.drvPath) baseHost.config.systemd.packages)
+      "nixosModules.hardware must register aurora-stub-tools systemd units";
+    assert lib.assertMsg (baseHost.config.environment.etc."aurora/channel".text == "beta\n")
+      "nixosModules.hardware must default /etc/aurora/channel to beta";
+    assert lib.assertMsg (lib.elem "multi-user.target" baseHost.config.systemd.services.aurora-stub-finish.wantedBy)
+      "nixosModules.hardware must enable aurora-stub-finish.service";
+    assert lib.assertMsg (lib.hasInfix "AURORA_OFFER_CHOSEN_DIR" baseHost.config.environment.loginShellInit && lib.hasInfix "aurora-stub upgrade-stub" baseHost.config.environment.loginShellInit)
+      "nixosModules.hardware must wire the deferrable upgrade offer into loginShellInit";
     assert lib.assertMsg (baseHost.config.services.pipewire.package.drvPath == pkgs.aurora-pipewire.drvPath)
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
     assert lib.assertMsg (!(baseHost.config.systemd.services.speakersafetyd.enable or true))

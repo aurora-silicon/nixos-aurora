@@ -307,3 +307,38 @@ def nar_hashes(data):
             raise ValueError('Invalid Nix closure path or NAR hash')
         result[path] = value
     return result
+
+
+DEFAULT_CACHE_PRIORITY = 50
+
+
+def normalize_cache_info(text, *, priority=DEFAULT_CACHE_PRIORITY):
+    """Ensure nix-cache-info advertises mass query support and lower priority than cache.nixos.org.
+
+    nix copy --to file:// writes only StoreDir: /nix/store, which Nix treats as
+    default Priority 40 (tied with cache.nixos.org). Setting WantMassQuery: 1
+    and Priority: 50 lets Nix check cache.nixos.org first for upstream nixpkgs
+    paths and query Aurora only for paths absent upstream.
+    """
+    fields = {}
+    order = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        name, sep, value = line.partition(': ')
+        if not sep or not name or not value:
+            raise ValueError(f'malformed nix-cache-info line: {raw!r}')
+        if name in fields:
+            raise ValueError(f'duplicate nix-cache-info field: {name}')
+        fields[name] = value
+        order.append(name)
+    if fields.get('StoreDir') != '/nix/store':
+        raise ValueError('nix-cache-info must declare StoreDir: /nix/store')
+    if 'WantMassQuery' not in fields:
+        fields['WantMassQuery'] = '1'
+        order.append('WantMassQuery')
+    if 'Priority' not in fields:
+        fields['Priority'] = str(priority)
+        order.append('Priority')
+    return ''.join(f'{name}: {fields[name]}\n' for name in order)

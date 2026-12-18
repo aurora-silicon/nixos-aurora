@@ -312,14 +312,19 @@ in
       environment.systemPackages = [
         auroraPkgs.aurora-bless
         auroraPkgs.aurora-nvram
+        auroraPkgs.aurora-stub-tools
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits
       ];
+      environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+      environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
       systemd.packages = [
+        auroraPkgs.aurora-stub-tools
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits
         auroraPkgs.aurora-m5-platform-config
       ];
+      systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
       services.udev.packages = [
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits

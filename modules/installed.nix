@@ -249,7 +249,7 @@ in {
     systemd.services.aurora-stage2-commit = lib.mkIf cfg.enable {
       description = "Commit a successful Aurora Stage 2 trial";
       wantedBy = [ "multi-user.target" ];
-      after = [ "local-fs.target" "multi-user.target" ];
+      after = [ "local-fs.target" "multi-user.target" "aurora-sep-identity-mirror.service" ];
       before = [ "shutdown.target" ];
       conflicts = [ "shutdown.target" ];
       unitConfig = {
