@@ -1301,6 +1301,8 @@ in {
       final.openssl
       final.systemd
       final.coreutils
+      final.bash
+      final.zstd
     ];
   in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
@@ -1311,7 +1313,7 @@ in {
     preBuild = ''
       substituteInPlace crates/aurora-stub/src/stage1_catalog.rs \
         --replace-fail 'Path::new("/usr/share/aurora-stub/keys/stage1-metadata")' \
-          "Path::new("$out/share/aurora-stub/keys/stage1-metadata")"
+          "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")"
       substituteInPlace crates/aurora-stub/src/stage1_catalog/hybrid.rs \
         --replace-fail 'Command::new("/usr/bin/openssl")' \
           'Command::new("${final.lib.getExe final.openssl}")' \
@@ -1319,7 +1321,7 @@ in {
           'meta.mode() & 0o7777 != 0o444'
     '';
     postCheck = ''
-      cargo test --locked -p aurora-stub -- stage1_catalog::hybrid::both_roots_must_authorize_current_unrevoked_beta_keys
+      cargo test --locked -p aurora-stub -- stage1_catalog::
       installer="$NIX_BUILD_TOP/aurora-installer-src"
       mkdir -p "$installer"
       tar -xzf ${installerSrc} -C "$installer" --strip-components=1
@@ -1329,6 +1331,8 @@ in {
       unit="$out/lib/systemd/system/aurora-stub-finish.service"
       install -Dm0644 crates/aurora-stub/systemd/aurora-stub-finish.service "$unit"
       substituteInPlace "$unit" --replace-fail /usr/bin/aurora-stub "$out/bin/aurora-stub"
+      printf 'enable aurora-stub-finish.service\n' > "$NIX_BUILD_TOP/85-aurora-upgrade.preset"
+      install -Dm0644 "$NIX_BUILD_TOP/85-aurora-upgrade.preset" "$out/lib/systemd/system-preset/85-aurora-upgrade.preset"
       install -Dm0444 \
         crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
         crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
@@ -1352,24 +1356,37 @@ in {
         --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
       substituteInPlace "$out/bin/aurora-esp-check" \
         --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
-      install -Dm0644 LICENSES/MIT.txt "$out/share/licenses/aurora-stub-tools/MIT.txt"
+      install -Dm0644 \
+        LICENSES/MIT.txt \
+        LICENSES/GPL-2.0.txt \
+        LICENSES/BSD-3-Clause-lzfse.txt \
+        LICENSES/Unicode-3.0.txt \
+        -t "$out/share/licenses/aurora-stub-tools"
+      install -Dm0644 "$installer/tools/upgrade/README.md" "$out/share/doc/aurora-stub-tools/README.aurora-upgrade.md"
+      install -Dm0644 docs/upgrade-stub.md "$out/share/doc/aurora-stub-tools/upgrade-stub.md"
     '';
     postFixup = ''
       # Recovery helpers execute inside macOS 1TR where /nix/store does not exist;
-      # restore plain #!/bin/sh after fixupPhase patchShebangs.
-      for helper in "$out/lib/aurora/aurora-stage1-enrol.sh" "$out/lib/aurora/aurora-auth-pty.sh"; do
+      # restore plain #!/bin/sh after fixupPhase patchShebangs and verify byte equality.
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      for name in aurora-stage1-enrol.sh aurora-auth-pty.sh; do
+        helper="$out/lib/aurora/$name"
         sed -i '1s|^#!.*|#!/bin/sh|' "$helper"
-        test "$(head -n 1 "$helper")" = "#!/bin/sh"
+        cmp "$installer/tools/upgrade/$name" "$helper"
       done
       # Suffix runtime dependencies so explicit caller PATH overrides win while
       # absolute-path invocations with minimal PATH resolve all sibling and system tools.
       wrapProgram "$out/bin/aurora-upgrade" --suffix PATH : "$out/bin:${runtimePath}"
       wrapProgram "$out/bin/aurora-stub" --suffix PATH : "$out/bin:${runtimePath}"
-      # Consumer checks under a minimal PATH.
+      # Consumer checks under a minimal PATH and normalized 0444 store trust files.
       env -i PATH=/nonexistent "$out/bin/aurora-upgrade" --help >/dev/null
       env -i PATH=/nonexistent "$out/bin/aurora-stub" --help >/dev/null
       env -i PATH=/nonexistent "$out/bin/apfuse" --help >/dev/null
       env -i PATH=/nonexistent "$out/bin/aurora-esp-check" --help >/dev/null
+      for keyfile in "$out/share/aurora-stub/keys/stage1-metadata/"*; do
+        test -f "$keyfile" && ! test -L "$keyfile"
+        test "$(stat -c '%a' "$keyfile")" = "444"
+      done
       # Confirm compiled aurora-stub references store paths rather than FHS /usr paths.
       ! grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$out/bin/.aurora-stub-wrapped"
       ! grep -qa "/usr/bin/openssl" "$out/bin/.aurora-stub-wrapped"
