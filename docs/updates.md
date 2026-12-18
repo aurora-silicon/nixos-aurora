@@ -143,7 +143,14 @@ installer and is never modified.
   `aurora.stage2.requiredBoards` (`j700`, `j616s` and `j614s` by default). At
   install time `aurora-install-stage2` verifies the image digest, confirms the
   ESP matches the booted FAT partition, skips unchanged files, and refuses to
-  downgrade aura unless `/var/lib/aurora-stage2/allow-downgrade` exists for
+  downgrade aura or replace the selected Stage 2 with an older U-Boot
+  source. The U-Boot version carries the pinned commit and its UTC commit
+  time. Identical sources can replace each other across builds. The
+  updater recognizes older packages by their verified hash or commit.
+  If the U-Boot bytes change and either source is unknown, the updater
+  keeps the installed image. A reproducible build can use an arbitrary
+  timestamp. An intentional rollback requires
+  `/var/lib/aurora-stage2/allow-downgrade` for
   that run (`sudo touch` it before `sudo nixos-rebuild boot`; it is removed
   afterward). When `aurora.secureBoot.enable` is set, the Stage 2 image is
   signed with the owner's Stage 2 key before installation. Set

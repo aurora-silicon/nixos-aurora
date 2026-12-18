@@ -900,6 +900,66 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.payload)
 
 
+    def uboot_image(self, day):
+        # The newer source was built first. Neither date nor the release number orders these.
+        source = {12: '20261214072907-g870bd78147dd', 14: '20261215133403-g1a09488a581d'}[day]
+        hour = 23 if day == 12 else 16
+        banner = f'U-Boot 2026.07-aurora-src.{source} (Dec 15 2026 - {hour}:00:00 +0000)'.encode()
+        return b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0)
+
+    def test_older_uboot_is_held_for_both_trial_and_direct_install(self):
+        self.target.write_bytes(self.uboot_image(14))
+        self.stage2(self.uboot_image(12))
+        before = self.esp()
+        for version in (b'1.0.0b4', b'1.0.0b3'):
+            with self.subTest(stage1=version), patch('sys.stderr') as stderr:
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                self.update().check()
+                self.install()
+                written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+                self.assertIn("candidate's U-Boot", written)
+                self.assertIn('/var/lib/aurora-stage2/allow-downgrade', written)
+                self.assertNotIn('sudo update-aura', written)
+                self.assertEqual(self.esp(), before)
+
+    def test_reproducible_build_date_cannot_identify_the_installed_source(self):
+        # An unkeyed build with SOURCE_DATE_EPOCH=1 may contain newer drivers.
+        banner = b'U-Boot 2026.07 (Jan 01 1970 - 00:00:01 +0000)'
+        live = b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0)
+        self.target.write_bytes(live)
+        self.stage2(self.uboot_image(12))
+        before = self.esp()
+        for version in (b'1.0.0b21', b'1.0.0b3'):
+            with self.subTest(stage1=version), patch('sys.stderr'):
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                self.update().check()
+                self.install()
+                self.assertEqual(self.esp(), before)
+
+    def test_newer_uboot_repairs_an_old_install_through_a_trial(self):
+        old = self.uboot_image(12)
+        self.target.write_bytes(old)
+        fixed = self.stage2(self.uboot_image(14))
+        self.install()
+        self.assertEqual(self.candidate.read_bytes(), fixed)
+        self.assertEqual(self.target.read_bytes(), old)
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), fixed)
+        self.assertEqual(self.prev.read_bytes(), old)
+
+    def test_armed_uboot_downgrade_is_withdrawn(self):
+        self.target.write_bytes(self.uboot_image(14))
+        self.stage2(self.uboot_image(12))
+        self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.install()
+        self.assertTrue(self.marker.exists())
+        self.install()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), self.uboot_image(14))
+
     def test_a_downgrade_flag_file_allows_one_run(self):
         # nixos-rebuild drops the environment, so the override is a file install consumes.
         self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
@@ -920,6 +980,42 @@ class NixosTrialTests(unittest.TestCase):
         with patch('sys.stderr'):
             self.install()
         self.unchanged()
+
+    def test_missing_uboot_driver_is_refused_without_prior_target(self):
+        # On an empty default slot there is no working image to keep, so both
+        # check() and direct install() must refuse a U-Boot missing the board's
+        # active storage driver unless the explicit override is set.
+        self.put('/proc/device-tree/soc/nvme@325cc0000/compatible', b'apple,t8112-nvme-ans2\0')
+        self.target.unlink()
+        missing = self.stage2(self.uboot_image(14))
+        before = self.esp()
+        for version in (b'1.0.0b21', b'1.0.0b3'):
+            with self.subTest(stage1=version):
+                self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version + b'\0')
+                for mode in ('check', 'install'):
+                    with self.assertRaises(Refused) as ctx:
+                        getattr(self.update(), mode)()
+                    message = str(ctx.exception)
+                    self.assertIn('apple,t8112-nvme-ans2', message)
+                    self.assertIn('/var/lib/aurora-stage2/allow-downgrade', message)
+                    self.assertNotIn('sudo update-aura', message)
+                    self.assertEqual(self.esp(), before)
+
+        # Explicit one-run flag file overrides the refusal on both check and direct install.
+        flag = self.put('/var/lib/aurora-stage2/allow-downgrade', b'')
+        self.update().check()
+        self.install()
+        self.assertEqual(self.target.read_bytes(), missing)
+        self.assertFalse(flag.exists())
+
+        # A candidate carrying the required storage driver installs directly on an empty slot.
+        self.target.unlink()
+        banner = (b'U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d '
+                  b'(Dec 15 2026 - 16:00:00 +0000)\0apple,t8112-nvme-ans2\0')
+        compatible = self.stage2(b'AURA' + dtb('j413', cells=5) + gzip.compress(banner, mtime=0))
+        self.update().check()
+        self.install()
+        self.assertEqual(self.target.read_bytes(), compatible)
 
 class ProvenanceTests(unittest.TestCase):
     def test_bootchain_is_fedora_auroras_unchanged(self):

@@ -113,11 +113,16 @@ class NixosUpdate(bootchain.Update):
         if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1' or self.downgrade_flag.is_file():
             self.allow_downgrade = True
 
-    def downgrade_hold(self, payload):
-        reason = super().downgrade_hold(payload)
+    def _nixos_override(self, reason):
         return reason and reason.replace(
             "run 'sudo update-aura --allow-downgrade' once to allow it",
             f"run 'sudo touch {ALLOW_DOWNGRADE_FLAG}' and rebuild once to allow it")
+
+    def downgrade_hold(self, payload, target=None):
+        return self._nixos_override(super().downgrade_hold(payload, target))
+
+    def uboot_driver_hold(self, payload):
+        return self._nixos_override(super().uboot_driver_hold(payload))
 
     def consume_downgrade_flag(self):
         if self.downgrade_flag.is_file():
@@ -436,6 +441,8 @@ class NixosUpdate(bootchain.Update):
             pass
         if target.is_file() and self.stage2_hold(target, payload):
             return  # install leaves the ESP Stage 2 as it is, so no generation loses its trees.
+        if not target.is_file() and not self.allow_downgrade and (driver := self.uboot_driver_hold(payload)):
+            raise Refused(driver)
         self.check_generations()
 
     def install(self):
@@ -466,6 +473,8 @@ class NixosUpdate(bootchain.Update):
             else:
                 self.keep(digest, target, hold)
             return
+        if previous is None and not self.allow_downgrade and (driver := self.uboot_driver_hold(payload)):
+            raise Refused(driver)
         self.check_generations()
         if previous is not None and self.supports_trial():
             self.stage_trial(digest, payload)

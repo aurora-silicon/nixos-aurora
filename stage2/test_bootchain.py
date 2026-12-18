@@ -1,4 +1,5 @@
 import contextlib
+from datetime import timezone
 import functools
 import gzip
 import hashlib
@@ -727,13 +728,17 @@ class TrialTests(unittest.TestCase):
     def test_same_kernel_boot_input_updates_trial_after_commit(self):
         # aura, U-Boot and m1n1.conf updates keep the kernel but are new candidates.
         self.trial_setup()
+        # A live U-Boot identified by its git revision (uboot_downgrade_hold).
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', b'U-Boot 2026.07-g1ee10f7efb8b (Dec 01 2026 - 06:15:03 +0000)')
         self.sane()
         self.apply()
         self.trial_boot()
         self.commit()
         self.ordinary_boot()
         for path, content in (('/usr/lib64/m1n1/m1n1.bin', b'AURA-2'),
-                              ('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', b'U-BOOT-2'),
+                              # A changed U-Boot needs a source key (uboot_downgrade_hold).
+                              ('/usr/share/uboot/apple_m1/u-boot-nodtb.bin',
+                               b'U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d (Dec 15 2026 - 13:34:03 +0000)'),
                               ('/etc/m1n1.conf', b'display=1920x1080\n')):
             with self.subTest(path=path):
                 live = self.target.read_bytes()
@@ -1666,6 +1671,390 @@ class Stage1PathTests(unittest.TestCase):
                 self.put('/usr/lib64/m1n1/m1n1.bin', self.PACKAGED)
                 self.hook()
                 self.assert_armed()
+
+    # Banners from real images (FRESH-INSTALL-LATEST, 2026-12-16).
+    FEDORA_89DAA88A = b'UBOOT\0U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)\0'
+    ALARM_870BD781 = b'UBOOT\0U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)\0'
+    # 1a09488a is the newer source, built earlier than ALARM's 870bd781.
+    ALARM_1A09488A = b'UBOOT\0U-Boot 2026.07-g1a09488a581d (Dec 15 2026 - 16:25:22 +0000)\0'
+    UEFI_1A09488A = b'UEFI\0U-Boot 2026.07-g1a09488a581d (Dec 15 2026 - 15:41:26 +0000)\0'
+    NIXOS_1A09488A = b'NIX\0U-Boot 2026.07 (Dec 15 2026 - 13:34:03 +0000) 2026.07-2-asahi\0'
+    UNKNOWN_COMMIT = b'UBOOT\0U-Boot 2026.07-g0123456789ab (Dec 16 2026 - 01:00:00 +0000)\0'
+    # Keyed builds: source commit time and commit in the version, banner date from SOURCE_DATE_EPOCH.
+    KEYED_870BD781 = b'UBOOT\0U-Boot 2026.07-aurora-src.20261214072907-g870bd78147dd (Dec 14 2026 - 07:29:07 +0000)\0'
+    KEYED_1A09488A = b'UBOOT\0U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d (Dec 15 2026 - 13:34:03 +0000)\0'
+    # The same source built elsewhere, at another time: another image, one source key.
+    KEYED_1A09488A_LATER = (b'UEFI\0U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d '
+                            b'(Dec 15 2026 - 15:41:00 +0000)\0')
+    OTHER_COMMIT_SAME_TIME = b'UBOOT\0U-Boot 2026.07-aurora-src.20261215133403-gdeadbeef0000 (Dec 15 2026 - 13:34:03 +0000)\0'
+
+    def composed_target(self, uboot):
+        """The live Stage 2 as update-aura composes it: aura, a tree, U-Boot's gzip stream, options."""
+        tree = bootchain.FDT_MAGIC + (40).to_bytes(4, 'big') + bytes(32)
+        self.target.write_bytes(self.PACKAGED + tree + gzip.compress(uboot, mtime=0) + b'display=120\n')
+        self.loaded(self.target.read_bytes())
+
+    def uboot_case(self, running, packaged, version=None):
+        self.setUp()
+        self.setup(version) if version else self.setup()
+        self.composed_target(running)
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', packaged)
+
+    def known_image(self, image, commit='1a09488a581da791e2acb853dc8934cf9394049d'):
+        return patch.dict(bootchain.UNKEYED_UBOOT_IMAGES, {hashlib.sha256(image).hexdigest(): commit})
+
+    def test_uboot_source(self):
+        at = bootchain.datetime
+        self.assertEqual(bootchain.uboot_source(self.KEYED_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        self.assertEqual(bootchain.uboot_source(b'U-Boot 2026.07-aurora-src.20261215133403 (Dec 15 2026 - 13:34:03 +0000)'),
+                         (at(2026, 12, 15, 13, 34, 3), None))
+        # Built before the key: the commit in a git build's version, or a known image.
+        self.assertEqual(bootchain.uboot_source(self.ALARM_870BD781), (at(2026, 12, 14, 7, 29, 7), '870bd78147dd'))
+        self.assertEqual(bootchain.uboot_source(self.UEFI_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        with self.known_image(self.NIXOS_1A09488A):
+            self.assertEqual(bootchain.uboot_source(self.NIXOS_1A09488A), (at(2026, 12, 15, 13, 34, 3), '1a09488a581d'))
+        for unknown in (self.FEDORA_89DAA88A, self.NIXOS_1A09488A, self.UNKNOWN_COMMIT, b'U-BOOT',
+                        b'U-Boot 2026.07-aurora-src.2026121513340 (Dec 15 2026 - 13:34:03 +0000)',
+                        b'U-Boot 2026.07-aurora-src.20261315133403 (Dec 15 2026 - 13:34:03 +0000)'):
+            with self.subTest(unknown=unknown):
+                self.assertIsNone(bootchain.uboot_source(unknown))
+
+    # Every unkeyed U-Boot image any distribution published (the 2026-12-16 inventory of
+    # every public Fedora, Debian, NixOS and ALARM release): name, sha256, banner, commit.
+    PUBLISHED_UNKEYED_UBOOT = (
+        ('fedora 2026.07-1.fc44', 'b20a37997e5039ab9a008c49a0e3e9d49c7b5da017cf646d69cca389d91e29f3',
+         'U-Boot 2026.07 (Oct 18 2026 - 00:00:00 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('fedora 2026.07-10.fc44', '9fab5dd21159552f6a13cf941c4f6ba56f43bf2a3f8c2822c619f00feac6bf77',
+         'U-Boot 2026.07 (Nov 09 2026 - 00:00:00 +0000)', '48c6b2c5f24e9a245c82d402ad11767ece9e384b'),
+        ('fedora 2026.07-10.fc45', '5a3cc1a1e3b6e1854f5e9ee86d7894d59d25ceafb03d2eeef2f5c0fa9d52302e',
+         'U-Boot 2026.07 (Nov 09 2026 - 00:00:00 +0000)', '48c6b2c5f24e9a245c82d402ad11767ece9e384b'),
+        ('fedora 2026.07-13.fc44', '2d8c14f70daa5e1d217d1b1b27f5f8c41381d936c502706152b43bca942b4eee',
+         'U-Boot 2026.07 (Nov 10 2026 - 00:00:00 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('fedora 2026.07-13.fc45', '2e78fca911cf8b1bb48115946b161b5329d93854638e17e72111b2e86521aac3',
+         'U-Boot 2026.07 (Nov 10 2026 - 00:00:00 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('fedora 2026.07-14.fc44', '4bc83b24b374e4674a6c5f7256a702234702595b6d8993ce5075571706b8490d',
+         'U-Boot 2026.07 (Nov 28 2026 - 00:00:00 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('fedora 2026.07-14.fc45', '5c75d629b48ef961e9ec147942a11dd83f99f52f4ea115a96eecf82297548bcd',
+         'U-Boot 2026.07 (Nov 28 2026 - 00:00:00 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('fedora 2026.07-15.fc44', '36e425b8dc653cdd32b2d9d289083501f471a17266bbcec2722ccc6a871b0a53',
+         'U-Boot 2026.07 (Dec 01 2026 - 00:00:00 +0000)', '1ee10f7efb8b5b282f10a8c6322addfe2d606164'),
+        ('fedora 2026.07-16.fc44', '077e646720857006dc3e8491b9fdb03bdf1a5517cfcae01e2bc1d1dc2a078baa',
+         'U-Boot 2026.07 (Dec 03 2026 - 00:00:00 +0000)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('fedora 2026.07-16.fc45', '97e8dd5bea334656ec0e90861093a3b2c1cb66caac0b6e3416d6b79516d6e7a6',
+         'U-Boot 2026.07 (Dec 03 2026 - 00:00:00 +0000)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('fedora 2026.07-19.fc44', '057d400387e4adf4c1fd90c5d31f5d795722e53c11407dc983c36c0a4d7dda3a',
+         'U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)', '89daa88a0401f02d3477b3da08ada9f0dd46a10b'),
+        ('fedora 2026.07-19.fc45', 'd3c5df701ca88dede4ef16626a1c1ba7de435443dd74a89974a84ac5d6c4c32c',
+         'U-Boot 2026.07 (Dec 09 2026 - 00:00:00 +0000)', '89daa88a0401f02d3477b3da08ada9f0dd46a10b'),
+        ('fedora 2026.07-2.fc44', 'b20a37997e5039ab9a008c49a0e3e9d49c7b5da017cf646d69cca389d91e29f3',
+         'U-Boot 2026.07 (Oct 18 2026 - 00:00:00 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('fedora 2026.07-3.fc44', '8b785248171b1cb54fe4458f0e54bc774d30039424d9f6a133c9a6383619c705',
+         'U-Boot 2026.07 (Oct 23 2026 - 00:00:00 +0000)', '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c'),
+        ('fedora 2026.07-4.fc44', '838ced3fdf8fcb05ed9d8c60801d7de1337aef02a3e9161d70f6663c03cb7d90',
+         'U-Boot 2026.07 (Oct 30 2026 - 00:00:00 +0000)', '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96'),
+        ('fedora 2026.07-5.fc44', '3bcee3c8173b54a40bb27bf52f060686dd2edbf730bb69a3b048cc46675906b8',
+         'U-Boot 2026.07 (Nov 01 2026 - 00:00:00 +0000)', '7d97eb149b45ffc87cdab87fbaae4d312fda8589'),
+        ('fedora 2026.07-6.fc44', '094ef0fbcf25b7a14695eae07b4d7bce632b37affea4b87870c03c648ef09059',
+         'U-Boot 2026.07 (Nov 01 2026 - 00:00:00 +0000)', 'd30213eadcaa886f4206d7661b61bc6cf7837828'),
+        ('fedora 2026.07-7.fc44', 'fd17da58c67ee635df6ebf98d3789877ff8423c4789af112e5f9c607b11280bb',
+         'U-Boot 2026.07 (Nov 05 2026 - 00:00:00 +0000)', '279c4afa4bbaf600af1c2f493c75d8aadc206243'),
+        ('fedora 2026.07-7.fc45', 'a6aaaf4bfe8e01ca1ed3b30c10cdfdb79f2924c3a36bf0a9bfd93bd608fed1f7',
+         'U-Boot 2026.07 (Nov 02 2026 - 00:00:00 +0000)', 'd30213eadcaa886f4206d7661b61bc6cf7837828'),
+        ('fedora 2026.07-8.fc45', '316b5f4fbc22c498c38ca8d34cef04c8538725bc343b602142a2c2d32b80b41f',
+         'U-Boot 2026.07 (Nov 05 2026 - 00:00:00 +0000)', '279c4afa4bbaf600af1c2f493c75d8aadc206243'),
+        ('fedora 2026.07-9.fc44', '92c524d7c8408302be14c8c378ad904e7dfb7671ae7ddcc929ba9e7c1944205b',
+         'U-Boot 2026.07 (Nov 07 2026 - 00:00:00 +0000)', 'e1ef8b636fc915278490f556477cfbb021b23a11'),
+        ('fedora 2026.07-9.fc45', 'fa86b08cdbc1924d1a2ff6b4c35cf90f8d44ade57bcab44b33ac12315f6a74c6',
+         'U-Boot 2026.07 (Nov 07 2026 - 00:00:00 +0000)', 'e1ef8b636fc915278490f556477cfbb021b23a11'),
+        ('debian 2026.07.aurora11-1', '706bbd999dc49ea1e46bd2cde2549dbf2ad5c1eafa4f6b60dc998178c9a0806e',
+         'U-Boot 2026.07 (Nov 20 2026 - 00:00:00 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('debian 2026.07.aurora11-1', 'bc15aed4433b51a8dbc1fd7c6503c3761d375e41859c28db7978bb58f8050739',
+         'U-Boot 2026.07 (Nov 21 2026 - 19:09:11 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('debian 2026.07.aurora12-1', 'eaf9beec112bf19ca4185cab0e541b2068fdd7dcf4dcc9b11c04c78255f99b65',
+         'U-Boot 2026.07 (Nov 28 2026 - 08:29:16 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('debian 2026.07.aurora13-1', '727e8ff3475a6e56b50648881299b5748fec79a118b876df972b14a9c4aafb19',
+         'U-Boot 2026.07 (Dec 02 2026 - 13:20:45 +0000)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('debian 2026.07.aurora13-3', 'f1264405d5041f4493c2a81adac6cdab8986bba2101f312554a098253ddb8027',
+         'U-Boot 2026.07 (Dec 12 2026 - 13:17:17 +0000)', '44d2a3e6247283cefdc2c94c337f2f69f5f8ccc3'),
+        ('debian 2026.07.aurora14-2', '61f3b7c7e5b7a2befaf995c410fbb4dd7abc2dadf90698037495acca9dd4b89a',
+         'U-Boot 2026.07 (Dec 14 2026 - 10:17:07 +0000)', '870bd78147ddbce0f8ef2e3aceb05f099df3835b'),
+        ('nixos 2026.07 store 0bnb5m6r,c97qsq66,gw17rb61,qvahd0rw,sr0d3d6d', 'e03228e7012c91d1ef8b910e0e5937f4729e697857fe115ffb912344191563c3',
+         'U-Boot 2026.07 (Oct 13 2026 - 02:29:21 +0000) 2026.07-2-asahi', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('nixos 2026.07 store kvhhip2g', 'ce107aafea00fd8cd59b8c69642541314252e2e83c73cd0f4bef598aa6052274',
+         'U-Boot 2026.07 (Oct 23 2026 - 09:39:23 +0000) 2026.07-2-asahi', '38b39feacc5e636766b2cc69963c0b4b9242ad19'),
+        ('nixos 2026.07 store jz9q96a8', 'e398c3cc6063a1163f93172c3fdf8d21107738e865d961ddb65a33cf9c859d12',
+         'U-Boot 2026.07 (Oct 23 2026 - 09:54:36 +0000) 2026.07-2-asahi', '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c'),
+        ('nixos 2026.07 store yd1rayl9', '529c2b1ea6b66d23a0745e1fc057b3e9ab7e88279dcd8ef60952758805973b28',
+         'U-Boot 2026.07 (Oct 29 2026 - 12:12:18 +0000) 2026.07-2-asahi', '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96'),
+        ('nixos 2026.07 store p300kibi', '2919967d316676f63b5d5a0aa53c6f9beee27e64214724bfa9c8871a78ee9be0',
+         'U-Boot 2026.07 (Nov 01 2026 - 03:26:05 +0000) 2026.07-2-asahi', '7d97eb149b45ffc87cdab87fbaae4d312fda8589'),
+        ('nixos 2026.07 store 20mygphj,hih8lqnf,pphf05kd,qd3f9liq,qpywvg1g,w1h66icv', '2e62cbaa8c8e53c59d6a85197661e1e3189a6f55e804a769339522eb93e5334c',
+         'U-Boot 2026.07 (Nov 01 2026 - 07:27:16 +0000) 2026.07-2-asahi', 'd30213eadcaa886f4206d7661b61bc6cf7837828'),
+        ('nixos 2026.07 store 0mz4x3pi,cx2p4qw9', '81c06286aeb0ceeb4202d8359f87e783468866773d9167439d4d00c0105abd73',
+         'U-Boot 2026.07 (Nov 04 2026 - 22:13:02 +0000) 2026.07-2-asahi', '279c4afa4bbaf600af1c2f493c75d8aadc206243'),
+        ('nixos 2026.07 store gbjfczka,h68gw16v', 'ee384fcc1489343a0d4fbe6cc68feee7b1d913dd6c713997d3325e5fc7bb775f',
+         'U-Boot 2026.07 (Nov 07 2026 - 08:57:28 +0000) 2026.07-2-asahi', 'e1ef8b636fc915278490f556477cfbb021b23a11'),
+        ('nixos 2026.07 store qca01y1g', '81169321894cc03dd4100786db9519271e5018018481ee31695a438836c570a2',
+         'U-Boot 2026.07 (Nov 09 2026 - 13:56:42 +0000) 2026.07-2-asahi', '48c6b2c5f24e9a245c82d402ad11767ece9e384b'),
+        ('nixos 2026.07 store 0dbz0fs1,2vxcjzv1,40ham2aw,a2zpa54n,a9xg3r59,b4fsbdy0,f8z3lwz8,g8iys2cl,iqv2yzc9,izin3xgj,mvnahw01,qgcasyqx', 'e8fa7ea9d6eb00b4be21e735608a52f9499c98825c3f447e43d364323efcb45a',
+         'U-Boot 2026.07 (Nov 10 2026 - 06:40:38 +0000) 2026.07-2-asahi', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('nixos 2026.07 store bhlbjfcl', '056316c0eb9ce672e5c1a588298c1418f9dfed0bef2cd9c189212b8f4a3ec2a1',
+         'U-Boot 2026.07 (Nov 26 2026 - 14:16:28 +0000) 2026.07-2-asahi', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('nixos 2026.07 store jsqhj5fm', '1d16026c8e49cf4a98401ccdbfac6e845eadea65e75bca75e81c270ef7b2e694',
+         'U-Boot 2026.07 (Dec 01 2026 - 06:15:03 +0000) 2026.07-2-asahi', '1ee10f7efb8b5b282f10a8c6322addfe2d606164'),
+        ('nixos 2026.07 store s47k2kqg', 'f52b42aee87f369d85e6ffe1ada4a6f61388e6fa5271cfa90fa510b9f78437d2',
+         'U-Boot 2026.07 (Dec 01 2026 - 12:36:39 +0000) 2026.07-2-asahi', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('alarm 2026.07.aurora15-7', 'adc1d5ec4ce22bed71092c04a5c80975854034f35651deb8e3b595cd45e8807d',
+         'U-Boot 2026.07-aurora-src.20261214072907-g870bd78147dd (Dec 14 2026 - 07:29:07 +0000)', '870bd78147ddbce0f8ef2e3aceb05f099df3835b'),
+        ('alarm 2026.07.aurora15-6', '8ad4450120f42e9a985a975e050188a711592da4fa72a0adecef93a34dec33d4',
+         'U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)', '870bd78147ddbce0f8ef2e3aceb05f099df3835b'),
+        ('alarm 2026.07.aurora15-4', 'a6b4196f5182839fb6e0d30e66930eeed11488235aa7a44f6a059b6f0d44d924',
+         'U-Boot 2026.07-gc34d0d8c0a92 (Dec 14 2026 - 00:29:03 +0000)', 'c34d0d8c0a92b6d34efcff11397aa2f75f1d5d1d'),
+        ('alarm 2026.07.aurora15-4', '5d649af7235f3b811687160522b96cc28b57086d25ef962c69d13c4d2cb719c9',
+         'U-Boot 2026.07-gc34d0d8c0a92 (Dec 13 2026 - 20:21:02 +0000)', 'c34d0d8c0a92b6d34efcff11397aa2f75f1d5d1d'),
+        ('alarm 2026.07.aurora15-2', 'f79c14ea7f3b6c46ea46d4d044afd363ed129e8fbf9940db2031563b1430b325',
+         'U-Boot 2026.07-g0eb95ea82e8a (Dec 11 2026 - 01:31:56 +0000)', '0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da'),
+        ('alarm 2026.07.aurora15-2', 'f4e92e99407e686a2427382a8460abf4dbde111ea38db795242e0ca59981562b',
+         'U-Boot 2026.07-g0eb95ea82e8a (Dec 09 2026 - 09:25:08 +0000)', '0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da'),
+        ('alarm 2026.07.aurora15-2', '785b097ac72da56d41ef2de29d7e0c4a4adbf219d991739f25722bfeb919087c',
+         'U-Boot 2026.07-g0eb95ea82e8a (Dec 08 2026 - 14:54:24 +0000)', '0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da'),
+        ('alarm 2026.07.aurora15-1', 'c5f798a1b9067b1b7bd48104df5a4259bfb6a8612a2b2cadaa96e08029ef5f67',
+         'U-Boot 2026.07-g0eb95ea82e8a (Dec 05 2026 - 15:16:29 +0000)', '0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da'),
+        ('alarm 2026.07.aurora14-1', '4d2fd136e393d5d4dceb86452473a8e71ed3e748b1a17ddd580f78a9e0ef04d9',
+         'U-Boot 2026.07-g5c0d5fe1a222 (Dec 02 2026 - 19:24:39 +0000)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('alarm 2026.07.aurora14-1', '9e623f24120be1e3f393742105e0eb0397c72113db96bd9571ce14dd1a2cd268',
+         'U-Boot 2026.07-g5c0d5fe1a222 (Dec 02 2026 - 16:00:01 +0000)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+        ('alarm 2026.07.aurora13-1', '1ea54eb23f2120e3674a3947afcd0a779ef8984e8fd59480416f0f03a15535a5',
+         'U-Boot 2026.07-g1ee10f7efb8b (Dec 02 2026 - 11:35:08 +0000)', '1ee10f7efb8b5b282f10a8c6322addfe2d606164'),
+        ('alarm 2026.07.aurora13-1', '87cf5f5570f081ccdaee10206562a40c8a71a35b38c312e50e40354c9a5b48dd',
+         'U-Boot 2026.07-g1ee10f7efb8b (Dec 01 2026 - 11:08:40 +0000)', '1ee10f7efb8b5b282f10a8c6322addfe2d606164'),
+        ('alarm 2026.07.aurora12-1', '9d5985b1c7f8af10282ff0e5555dd9cfb784768570c07c4b94e5ca0e0f669751',
+         'U-Boot 2026.07-g84382f65f672 (Nov 30 2026 - 07:29:42 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('alarm 2026.07.aurora12-1', '00523b02b907f30529cb1619e4e94f1945952ebab21f619e8bc3522659acc334',
+         'U-Boot 2026.07-g84382f65f672 (Nov 30 2026 - 02:23:19 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('alarm 2026.07.aurora12-1', '1240aadb7d8a156032cbc0e15af9157ee0e1c998e7e705723ca630e5a0beb1d3',
+         'U-Boot 2026.07-g84382f65f672 (Nov 28 2026 - 16:58:39 +0000)', '84382f65f6725263f1bdb3c9594607cef610e0a7'),
+        ('alarm 2026.07.aurora11-1', '41588c56c30aac4a0b4acf2ca379f501ba46d8d33f752d422142533043c3b7b5',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 22 2026 - 16:32:18 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora11-1', '394827bb9f5ccd45957c632d5eeb5ed8183284a1a5db9dffedf22440b9e29808',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 21 2026 - 15:41:39 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora11-1', 'b6b31eb16dd8c0ba48c3c87c1e421ec862323a6f0d4477b9c6a5ac6e75dc0123',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 21 2026 - 06:05:06 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora11-1', '89a669e3801f6e82c095324fa45103dc3fee1f1900e660f55b3b39aa8a8c6762',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 12 2026 - 09:18:09 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora11-1', '5b5e815e3783719351dbdffd0e9ac7d8c8912b3282e5f89504866cde10429f69',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 11 2026 - 10:08:18 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora11-1', 'ff0fa411b421f3c16b4742d58a7347d340c14ecc901b11296e3feeffc176d163',
+         'U-Boot 2026.07-g250385f8c8aa (Nov 10 2026 - 07:39:57 +0000)', '250385f8c8aaafd47a8f7990f6efe0443c28d0b5'),
+        ('alarm 2026.07.aurora8-1', 'cb7c44f44924fad0c17013f8594fca0644b0e41bd652bb1c39927595bdf54809',
+         'U-Boot 2026.07-g48c6b2c5f24e (Nov 09 2026 - 23:15:30 +0000)', '48c6b2c5f24e9a245c82d402ad11767ece9e384b'),
+        ('alarm 2026.07.aurora7-2', 'bc998248efb69ae4754d81730b3c36439afee82a57991241ee1be540d8df9c17',
+         'U-Boot 2026.07-ge1ef8b636fc9 (Nov 08 2026 - 05:46:48 +0000)', 'e1ef8b636fc915278490f556477cfbb021b23a11'),
+        ('alarm 2026.07.aurora7-1', 'd1975cba71b1c3b57c08fe76e68c82c76701926a6b8ed79ca7569cb7722e1908',
+         'U-Boot 2026.07-ge1ef8b636fc9 (Nov 07 2026 - 18:33:47 +0000)', 'e1ef8b636fc915278490f556477cfbb021b23a11'),
+        ('alarm 2026.07.aurora6-2', 'ae19fc25b065cba92270d1dc189087ea253519f7da7a3f3a6abb5189aa0a2ac4',
+         'U-Boot 2026.07-g279c4afa4bba (Nov 05 2026 - 17:14:18 +0000)', '279c4afa4bbaf600af1c2f493c75d8aadc206243'),
+        ('alarm 2026.07.aurora6-1', 'ef375894c8cd5232e899571aab2d0393ac93c3fc6f96cb005225c83ac0daa050',
+         'U-Boot 2026.07-gd30213eadcaa (Nov 01 2026 - 16:57:18 +0000)', 'd30213eadcaa886f4206d7661b61bc6cf7837828'),
+        ('alarm 2026.07.aurora5-1', '9b0c7e8d363177b42ebc256608c607c9a061456d8ff8f24072a8982e2752b4ef',
+         'U-Boot 2026.07-g01f255b63673 (Nov 01 2026 - 06:50:19 +0000)', '01f255b636737bc783b581b04584d1224ab06cf4'),
+        ('alarm 2026.07.aurora5-1', 'e75bdea3e41e9ef992d8c007738146e33c88ab4ce293c35f9e15e6d0c313a507',
+         'U-Boot 2026.07-g7d97eb149b45 (Nov 01 2026 - 05:40:32 +0000)', '7d97eb149b45ffc87cdab87fbaae4d312fda8589'),
+        ('alarm 2026.07.aurora4-1', '1d2112b638d000c9b7dccc9ac82b3f938d689921b625f3a357c358d4913ec09a',
+         'U-Boot 2026.07-g2409ad5a25f8 (Oct 31 2026 - 07:21:27 +0000)', '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96'),
+        ('alarm 2026.07.aurora4-1', '830a10e39e4c6ede82d0c9a340104aaccd74159a06e59b1d425b500047dcc92e',
+         'U-Boot 2026.07-g2409ad5a25f8 (Oct 30 2026 - 04:17:57 +0000)', '2409ad5a25f88ec5ef42e1afdd6e29957a2fac96'),
+        ('alarm 2026.07.aurora3-1', 'ecfcc532d077aac7f8f4a7fe413ec8851627e4f835312af3ef35c0e5ccd230e0',
+         'U-Boot 2026.07-g7680260272f3 (Oct 23 2026 - 15:14:01 +0000)', '7680260272f3612a13f0c9a6c7bfbc5e9ba7ce8c'),
+        ('alarm 2026.07.aurora2-1', '1e235421d0f6df08a9a8278f71f2cb5806c5d90d797f5bfffa559e228845d591',
+         'U-Boot 2026.07-g0cb6fed6a105 (Oct 23 2026 - 08:27:21 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('alarm 2026.07.aurora2-1', 'c56b2fe8791e8350269ff2aba6cfb7fb27e7dd08da6dd060dd65091155623056',
+         'U-Boot 2026.07-g0cb6fed6a105 (Oct 19 2026 - 03:16:18 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('alarm 2026.07.aurora2-1', '6d8abdcc3fa53449ed9fa6c801b4d6f8d0082ceac71f62972fc216177ecd42e5',
+         'U-Boot 2026.07-g0cb6fed6a105 (Oct 18 2026 - 13:40:07 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('u-boot-release v0.1.0', '012fccb286f756b4ef83b90c6e8981025e105fe4cfd31c728d02746acf37e05b',
+         'U-Boot 2026.07-g5e7f18cdee5c (Oct 13 2026 - 09:56:44 +0000)', '5e7f18cdee5c4826e7b5404ff46d164e85d138ea'),
+        ('u-boot-release v0.1.0', '222f8e83392aa1e3ff54d9bb5bb3700cc87ced449b7bbde9f9b4b136153b44d2',
+         'U-Boot 2026.07-g5e7f18cdee5c (Oct 13 2026 - 09:57:27 +0000)', '5e7f18cdee5c4826e7b5404ff46d164e85d138ea'),
+        ('installer 2026.07.aurora2-1', '4b0c5f3a90220e503da30defc4f9fa8ec33c348fe40f4671b9ea39a018148227',
+         'U-Boot 2026.07-g0cb6fed6a105 (Oct 18 2026 - 07:28:18 +0000)', '0cb6fed6a10512d1013a4a80b6d83c3d56140f2f'),
+        ('test-kit 5c0d5fe1', '34df061ce229c79a0b5b1ae48b5cb193881bc3a7f9d947952f0847e23799c89d',
+         'U-Boot 2026.07-g5c0d5fe1a222 (Dec 03 2026 - 00:05:18 +1100)', '5c0d5fe1a222edac2ffad2face9c720a443b7c06'),
+    )
+
+    def test_every_published_unkeyed_uboot_is_known(self):
+        for name, digest, banner, commit in self.PUBLISHED_UNKEYED_UBOOT:
+            with self.subTest(image=name, sha256=digest):
+                self.assertIn(commit, bootchain.UNKEYED_UBOOT_COMMITS)
+                if bootchain.UNKEYED_UBOOT_IMAGES.get(digest):
+                    self.assertEqual(bootchain.UNKEYED_UBOOT_IMAGES[digest], commit)
+                else:  # A git build: its banner names the commit.
+                    source = bootchain.uboot_source(b'\0' + banner.encode() + b'\0')
+                    self.assertIsNotNone(source)
+                    self.assertTrue(commit.startswith(source[1]))
+
+    def test_unkeyed_uboot_sources_are_commit_times(self):
+        for commit, stamp in bootchain.UNKEYED_UBOOT_COMMITS.items():
+            self.assertRegex(commit, '^[0-9a-f]{40}$')
+            bootchain.datetime.strptime(stamp, '%Y%m%d%H%M%S')
+        for digest, commit in bootchain.UNKEYED_UBOOT_IMAGES.items():
+            self.assertRegex(digest, '^[0-9a-f]{64}$')
+            self.assertIn(commit, bootchain.UNKEYED_UBOOT_COMMITS)
+
+    def test_rtb1_uboot_replaces_the_live_870bd781_built_later(self):
+        # ALARM's live 870bd781 was built at 23:46, after its 1a09488a (16:25);
+        # by source, 1a09488a (committed 2026-12-15 13:34) is the newer one.
+        for packaged in (self.ALARM_1A09488A, self.KEYED_1A09488A):
+            with self.subTest(packaged=packaged):
+                self.uboot_case(self.ALARM_870BD781, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_the_live_870bd781_built_later_does_not_replace_1a09488a(self):
+        # The build-date guard allowed this real downgrade.
+        self.uboot_case(self.ALARM_1A09488A, self.ALARM_870BD781)
+        self.assert_kept(self.esp(), "the candidate's U-Boot (source 2026-12-14 07:29:07 UTC 870bd78147dd) is older "
+                                     'than the U-Boot in m1n1/boot.bin (source 2026-12-15 13:34:03 UTC 1a09488a581d)')
+
+    def test_the_same_source_built_at_another_time_is_no_downgrade(self):
+        # NixOS's 1a09488a (13:34) and the installer's UEFI build of it (15:41).
+        for running, packaged in ((self.UEFI_1A09488A, self.NIXOS_1A09488A),
+                                  (self.NIXOS_1A09488A, self.UEFI_1A09488A),
+                                  (self.KEYED_1A09488A_LATER, self.KEYED_1A09488A),
+                                  (self.UEFI_1A09488A, self.KEYED_1A09488A)):
+            with self.subTest(running=running, packaged=packaged), self.known_image(self.NIXOS_1A09488A):
+                self.uboot_case(running, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_a_newer_or_unchanged_uboot_is_armed(self):
+        for running, packaged in ((self.KEYED_870BD781, self.KEYED_1A09488A),
+                                  (self.FEDORA_89DAA88A, self.FEDORA_89DAA88A)):  # the same image
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_a_live_uboot_of_unknown_source_is_held_even_with_an_early_build_date(self):
+        fixed_epoch = b'UBOOT\0U-Boot 2026.07 (Jan 01 1970 - 00:00:01 +0000)\0'
+        for running in (fixed_epoch, self.UNKNOWN_COMMIT, self.FEDORA_89DAA88A, b'U-BOOT'):
+            with self.subTest(running=running):
+                self.uboot_case(running, self.KEYED_870BD781)
+                self.assert_kept(self.esp(), 'is of unknown source and the candidate')
+
+    def test_a_known_fedora_build_can_upgrade_to_a_keyed_source(self):
+        with self.known_image(self.FEDORA_89DAA88A, '89daa88a0401f02d3477b3da08ada9f0dd46a10b'):
+            self.uboot_case(self.FEDORA_89DAA88A, self.KEYED_870BD781)
+            self.hook()
+            self.assert_armed()
+
+    def test_the_debian_aurora13_to_aurora14_repair_is_armed(self):
+        # Debian's 13-3 (44d2a3e6) and 14-2 (870bd781): no commit in either version.
+        aurora13 = b'DEB\0U-Boot 2026.07 (Dec 12 2026 - 08:30:00 +0000)\0'
+        aurora14 = b'DEB\0U-Boot 2026.07 (Dec 14 2026 - 09:00:00 +0000)\0'
+        with self.known_image(aurora13, '44d2a3e6247283cefdc2c94c337f2f69f5f8ccc3'), \
+                self.known_image(aurora14, '870bd78147ddbce0f8ef2e3aceb05f099df3835b'):
+            self.uboot_case(aurora13, aurora14)
+            self.hook()
+            self.assert_armed()
+            self.uboot_case(aurora14, aurora13)
+            self.assert_kept(self.esp(), "the candidate's U-Boot (source 2026-12-12 08:03:55 UTC 44d2a3e62472) is older")
+
+    def storage_tree(self, nvme=b'apple,t8152-nvme-ans2\0', status=None):
+        """A device tree with J873g's storage nodes, as /proc/device-tree shows them."""
+        self.put('/proc/device-tree/soc/mailbox@316010300/compatible', b'apple,t8152-ans-mailbox\0')
+        self.put('/proc/device-tree/soc/mailbox@316010300/phandle', (7).to_bytes(4, 'big'))
+        self.put('/proc/device-tree/soc/sart@325c50000/compatible', b'apple,t8152-sart\0')
+        self.put('/proc/device-tree/soc/sart@325c50000/phandle', (8).to_bytes(4, 'big'))
+        self.put('/proc/device-tree/soc/nvme@325cc0000/compatible', nvme)
+        self.put('/proc/device-tree/soc/nvme@325cc0000/mboxes', (7).to_bytes(4, 'big'))
+        self.put('/proc/device-tree/soc/nvme@325cc0000/apple,sart', (8).to_bytes(4, 'big'))
+        if status:
+            self.put('/proc/device-tree/soc/nvme@325cc0000/status', status)
+
+    def test_boot_storage_nodes_come_from_the_live_tree(self):
+        self.setup()
+        self.storage_tree()
+        self.assertEqual(bootchain.Update(self.root, self.env).boot_storage_nodes(),
+                         [('/soc/nvme@325cc0000', ['apple,t8152-nvme-ans2']),
+                          ('/soc/mailbox@316010300', ['apple,t8152-ans-mailbox']),
+                          ('/soc/sart@325c50000', ['apple,t8152-sart'])])
+        self.storage_tree(status=b'disabled\0')
+        self.assertEqual(bootchain.Update(self.root, self.env).boot_storage_nodes(), [])
+
+    def test_a_uboot_without_this_macs_storage_driver_is_held(self):
+        # J873g: a U-Boot from before T8152 support has no driver for its NVMe, mailbox or SART.
+        t8152 = (b'\0apple,t8152-nvme-ans2\0apple,t8152-ans-mailbox\0apple,t8152-sart\0')
+        with_drivers = self.KEYED_1A09488A + t8152
+        without = self.KEYED_1A09488A + b'\0apple,t8103-nvme-ans2\0apple,asc-mailbox-v4\0apple,t8103-sart\0'
+        for running, packaged, armed in ((self.ALARM_870BD781, with_drivers, True),
+                                         (self.ALARM_870BD781, without, False),
+                                         (b'U-BOOT', without, False)):  # whatever the live U-Boot
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.storage_tree()
+                if armed:
+                    self.hook()
+                    self.assert_armed()
+                else:
+                    self.assert_kept(self.esp(), "has no driver for this Mac's /soc/nvme@325cc0000 "
+                                                 '(apple,t8152-nvme-ans2); /soc/mailbox@316010300 '
+                                                 '(apple,t8152-ans-mailbox); /soc/sart@325c50000 (apple,t8152-sart), '
+                                                 'so it could not boot from internal storage')
+
+    def test_a_driver_match_is_a_whole_string(self):
+        self.assertTrue(bootchain.uboot_matches(b'x\0apple,t8152-sart\0', 'apple,t8152-sart'))
+        self.assertTrue(bootchain.uboot_matches(b'apple,t8152-sart\0', 'apple,t8152-sart'))
+        self.assertFalse(bootchain.uboot_matches(b'x\0zapple,t8152-sart\0', 'apple,t8152-sart'))
+        self.assertFalse(bootchain.uboot_matches(b'x\0apple,t8152-sartx\0', 'apple,t8152-sart'))
+
+    def test_an_older_source_is_not_written_by_direct_replacement_either(self):
+        self.uboot_case(self.KEYED_1A09488A, self.KEYED_870BD781, version='1.0.0b3')  # No aura-try.
+        self.assert_kept(self.esp(), "the candidate's U-Boot (source 2026-12-14 07:29:07 UTC 870bd78147dd) is older")
+
+    def test_another_commit_with_the_same_source_time_is_held(self):
+        self.uboot_case(self.KEYED_1A09488A, self.OTHER_COMMIT_SAME_TIME)
+        self.assert_kept(self.esp(), 'has the same source time as, but another commit than,')
+
+    def test_a_candidate_of_unknown_source_is_held(self):
+        # J873g: a packaged U-Boot from before the board's support over a newer one.
+        for running, packaged in ((self.ALARM_870BD781, self.FEDORA_89DAA88A),
+                                  (self.ALARM_870BD781, self.UNKNOWN_COMMIT),
+                                  (self.KEYED_1A09488A, self.NIXOS_1A09488A),
+                                  (self.KEYED_870BD781, b'U-BOOT')):
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.assert_kept(self.esp(), 'is of unknown source (no source key; not a known build), so it cannot '
+                                             'be shown to be no older than the U-Boot in m1n1/boot.bin')
+
+    def test_a_held_uboot_is_armed_when_allowed(self):
+        for running, packaged in ((self.KEYED_1A09488A, self.KEYED_870BD781),
+                                  (self.ALARM_870BD781, self.FEDORA_89DAA88A)):
+            with self.subTest(running=running, packaged=packaged):
+                self.uboot_case(running, packaged)
+                self.hook(allow_downgrade=True)
+                self.assert_armed()
+
+    @unittest.skipUnless(os.environ.get('AURORA_UBOOT_IMAGES'), 'set AURORA_UBOOT_IMAGES to a dir of real images')
+    def test_real_uboot_images(self):
+        # FRESH-INSTALL-LATEST's cases.json: real images and the decision each pair needs.
+        images = Path(os.environ['AURORA_UBOOT_IMAGES'])
+        cases = json.loads((images / 'cases.json').read_text())
+        real = {name: (images / meta['file']).read_bytes() for name, meta in cases['binaries'].items()}
+        for name, meta in cases['binaries'].items():
+            with self.subTest(image=name):
+                self.assertEqual(hashlib.sha256(real[name]).hexdigest(), meta['sha256'])
+                stamp, commit = bootchain.uboot_source(real[name])
+                self.assertEqual(int(stamp.replace(tzinfo=timezone.utc).timestamp()), meta['epoch'])
+                self.assertTrue(meta['commit'].startswith(commit))
+        for case in cases['cases']:
+            with self.subTest(case=case):
+                self.uboot_case(real[case['current']], real[case['candidate']])
+                if case['hold']:
+                    self.assert_kept(self.esp(), 'is older than')
+                else:
+                    self.hook()
+                    self.assert_armed()
 
     def test_a_point_release_is_newer_than_its_beta(self):
         self.setup()
