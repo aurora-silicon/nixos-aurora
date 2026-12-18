@@ -6,6 +6,7 @@
 pkgs.testers.runNixOSTest {
   name = "aurora-stub-tools-vm";
   requiredFeatures.kvm = false;
+  node.pkgsReadOnly = false;
   nodes.machine = _: {
     imports = [ self.nixosModules.hardware ];
     # Keep aurora.hardware.platform.enable at its real default (true) while
