@@ -323,6 +323,16 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.trial_boot('m1n1/boot.bin.next')
         self.sane()
+        # A recording Stage 1 (1.0.0b13) still reporting the old image's digest
+        # must refuse to commit without touching the ESP or attempt state.
+        esp_before = self.esp()
+        attempts_before = {p.name: p.read_bytes() for p in sorted(self.attempts.iterdir())}
+        with self.assertRaisesRegex(Refused, 'measurement'):
+            self.explicit().commit()
+        self.assertEqual(self.esp(), esp_before)
+        self.assertEqual({p.name: p.read_bytes() for p in sorted(self.attempts.iterdir())}, attempts_before)
+        # Once Stage 1 reports the trial candidate's digest, commit succeeds.
+        self.loaded(payload)
         self.explicit().commit()
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')

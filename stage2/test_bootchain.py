@@ -1374,6 +1374,114 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         with patch.object(bootchain.os, 'replace', side_effect=replace):
             self.apply()
 
+    def test_ordinary_commit_requires_matching_stage1_measurement(self):
+        # 1. Recording Stage 1 (b23) with stale, missing, or conflicting measurement refuses before touching ESP.
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 f'stage1;0;next-stage;0;0;0;{hashlib.sha256(b"GOOD-STAGE2").hexdigest()}\0'.encode())
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        self.sane()
+        # Stale measurement (old GOOD-STAGE2 instead of candidate) -> refused, ESP untouched.
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.target.with_name('boot.bin.prev').exists())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+        # Missing measurement on recording Stage 1 -> refused, ESP untouched.
+        (self.root / 'proc/device-tree/chosen/aurora,measure-0').unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.target.with_name('boot.bin.prev').exists())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+        # Conflicting next-stage measurements -> refused, ESP untouched.
+        cand_digest = bootchain.loaded_digest(self.candidate.read_bytes())
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 f'stage1;0;next-stage;0;0;0;{cand_digest}\0'.encode())
+        self.put('/proc/device-tree/chosen/aurora,measure-1',
+                 f'stage1;0;next-stage;0;0;0;{hashlib.sha256(b"GOOD-STAGE2").hexdigest()}\0'.encode())
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        (self.root / 'proc/device-tree/chosen/aurora,measure-1').unlink()
+
+        # Matching measurement -> commits cleanly.
+        self.commit()
+        self.assertNotEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.marker.exists())
+
+        # 2. Signed candidate (AURSIGT1 trailer): full signed receipt hash AND loaded_digest body match.
+        self.tearDown()
+        self.setUp()
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 f'stage1;0;next-stage;0;0;0;{hashlib.sha256(b"GOOD-STAGE2").hexdigest()}\0'.encode())
+        signer = self.put(
+            '/usr/bin/aurora-secboot',
+            f'#!{sys.executable}\nimport struct, sys\n'
+            'data = open(sys.argv[3], "rb").read()\n'
+            'body_len = len(data)\n'
+            'trailer = b"aura_sigPAYLOAD" + struct.pack("<Q", body_len) + b"AURSIGT1"\n'
+            'open(sys.argv[4], "wb").write(data + trailer)\n'.encode(),
+        )
+        signer.chmod(0o755)
+        self.apply()
+        signed_payload = self.candidate.read_bytes()
+        body_digest = bootchain.loaded_digest(signed_payload)
+        full_digest = hashlib.sha256(signed_payload).hexdigest()
+        self.assertNotEqual(body_digest, full_digest)
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 f'stage1;0;next-stage;0;0;0;{body_digest}\0'.encode())
+        self.sane()
+        self.commit()
+        self.assertEqual(hashlib.sha256(self.target.read_bytes()).hexdigest(), full_digest)
+
+        # 3. Only known non-recording trial loaders (b4..b11) may commit without a measurement;
+        # absent, unparseable, dev-*, pre-b4, and >= b12 loaders MUST refuse without touching ESP.
+        for bad_ver in (None, b'unknown\0', b'dev-8785b07e4bf4\0', b'1.0.0b3\0', b'1.0.0b12\0'):
+            self.tearDown()
+            self.setUp()
+            self.trial_setup()
+            self.apply()
+            attempt_path = self.attempt(self.candidate.read_bytes())
+            attempt_before = attempt_path.read_bytes()
+            if bad_ver is None:
+                for p in ('aura,stage1-version', 'aurora,aura-stage1-version', 'asahi,m1n1-stage1-version'):
+                    f = self.root / 'proc/device-tree/chosen' / p
+                    if f.exists():
+                        f.unlink()
+            else:
+                self.put('/proc/device-tree/chosen/aura,stage1-version', bad_ver)
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+            self.sane()
+            with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+                self.commit()
+            self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+            self.assertFalse(self.target.with_name('boot.bin.prev').exists())
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+            self.assertEqual(attempt_path.read_bytes(), attempt_before)
+
+        # Known non-recording trial loader control (1.0.0b8) still commits without measurement.
+        self.tearDown()
+        self.setUp()
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b8\0')
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        self.sane()
+        self.commit()
+        self.assertFalse(self.marker.exists())
+
 
 class Stage1PathTests(unittest.TestCase):
     """Stage 2 is written only where this boot's Stage 1 loads it, and never older (#452)."""
