@@ -82,6 +82,7 @@ NEEDS = {
     'bankstown': ['bankstown'],
     'neo-platform': ['aurora-neo-platform-config'],
     'aurora-bless': ['aurora-bless'],
+    'aurora-stub-tools': ['aurora-stub-tools', 'aurora-stub-tools/aurora-installer'],
     'camera-denoise': ['camera-denoise'],
     'camera-denoise-framing': ['camera-denoise'],
     'kbd-light': ['kbd-light'],

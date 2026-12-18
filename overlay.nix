@@ -1291,11 +1291,35 @@ in {
       url = installerPin.source_url;
       hash = installerPin.nix_hash;
     };
+    runtimePath = final.lib.makeBinPath [
+      final.util-linux
+      final.curl
+      final.aurora-bless
+      final.aurora-nvram
+      final.cryptsetup
+      final.e2fsprogs
+      final.openssl
+      final.systemd
+      final.coreutils
+    ];
   in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
     cargoTestFlags = [ "-p" "apfuse-cli" ];
-    nativeBuildInputs = [ final.python3 ];
+    nativeBuildInputs = [ final.python3 final.makeWrapper ];
+    # Bind trust roots, OpenSSL, and Nix store normalized file mode (0444)
+    # immutably at compile time; never read trust roots from caller env.
+    preBuild = ''
+      substituteInPlace crates/aurora-stub/src/stage1_catalog.rs \
+        --replace-fail 'Path::new("/usr/share/aurora-stub/keys/stage1-metadata")' \
+          "Path::new("$out/share/aurora-stub/keys/stage1-metadata")"
+      substituteInPlace crates/aurora-stub/src/stage1_catalog/hybrid.rs \
+        --replace-fail 'Command::new("/usr/bin/openssl")' \
+          'Command::new("${final.lib.getExe final.openssl}")' \
+        --replace-fail 'meta.mode() & 0o7777 != 0o644' \
+          'meta.mode() & 0o7777 != 0o444'
+    '';
     postCheck = ''
+      cargo test --locked -p aurora-stub -- stage1_catalog::hybrid::both_roots_must_authorize_current_unrevoked_beta_keys
       installer="$NIX_BUILD_TOP/aurora-installer-src"
       mkdir -p "$installer"
       tar -xzf ${installerSrc} -C "$installer" --strip-components=1
@@ -1305,7 +1329,7 @@ in {
       unit="$out/lib/systemd/system/aurora-stub-finish.service"
       install -Dm0644 crates/aurora-stub/systemd/aurora-stub-finish.service "$unit"
       substituteInPlace "$unit" --replace-fail /usr/bin/aurora-stub "$out/bin/aurora-stub"
-      install -Dm0644 \
+      install -Dm0444 \
         crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
         crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
         crates/aurora-stub/data/stage1-metadata/root-pins.sha384 \
@@ -1329,6 +1353,28 @@ in {
       substituteInPlace "$out/bin/aurora-esp-check" \
         --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
       install -Dm0644 LICENSES/MIT.txt "$out/share/licenses/aurora-stub-tools/MIT.txt"
+    '';
+    postFixup = ''
+      # Recovery helpers execute inside macOS 1TR where /nix/store does not exist;
+      # restore plain #!/bin/sh after fixupPhase patchShebangs.
+      for helper in "$out/lib/aurora/aurora-stage1-enrol.sh" "$out/lib/aurora/aurora-auth-pty.sh"; do
+        sed -i '1s|^#!.*|#!/bin/sh|' "$helper"
+        test "$(head -n 1 "$helper")" = "#!/bin/sh"
+      done
+      # Suffix runtime dependencies so explicit caller PATH overrides win while
+      # absolute-path invocations with minimal PATH resolve all sibling and system tools.
+      wrapProgram "$out/bin/aurora-upgrade" --suffix PATH : "$out/bin:${runtimePath}"
+      wrapProgram "$out/bin/aurora-stub" --suffix PATH : "$out/bin:${runtimePath}"
+      # Consumer checks under a minimal PATH.
+      env -i PATH=/nonexistent "$out/bin/aurora-upgrade" --help >/dev/null
+      env -i PATH=/nonexistent "$out/bin/aurora-stub" --help >/dev/null
+      env -i PATH=/nonexistent "$out/bin/apfuse" --help >/dev/null
+      env -i PATH=/nonexistent "$out/bin/aurora-esp-check" --help >/dev/null
+      # Confirm compiled aurora-stub references store paths rather than FHS /usr paths.
+      ! grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$out/bin/.aurora-stub-wrapped"
+      ! grep -qa "/usr/bin/openssl" "$out/bin/.aurora-stub-wrapped"
+      grep -qa "$out/share/aurora-stub/keys/stage1-metadata" "$out/bin/.aurora-stub-wrapped"
+      grep -qa "${final.lib.getExe final.openssl}" "$out/bin/.aurora-stub-wrapped"
     '';
     passthru = {
       commit = pins.aurora-stub-tools.commit;
