@@ -255,7 +255,8 @@ asahi272_out = machine.succeed(
 assert "sudo aurora-stub upgrade-aura" in asahi272_out, asahi272_out
 assert "v1.4.14" in asahi272_out and "unknown" not in asahi272_out, asahi272_out
 
-# Stage 1 b23 + stale Stage 2 b22.1 guides NixOS Stage 2 update (not upgrade-aura).
+# Stage 1 b23 + known stale Stage 2 b22.1 follows managed/custom NixOS update
+# paths and only suggests restarting if the updater armed a next-boot trial.
 machine.succeed(
     "printf '27.2\\0' > /tmp/dt-s2-stale/aurora,os-fw-version && "
     "printf '27.2\\0' > /tmp/dt-s2-stale/aurora,system-fw-version && "
@@ -268,10 +269,17 @@ s2_stale_out = machine.succeed(
 )
 assert "Stage 2 update needed" in s2_stale_out, s2_stale_out
 assert "1.0.0b22.1" in s2_stale_out, s2_stale_out
-assert "sudo nixos-rebuild switch" in s2_stale_out, s2_stale_out
+assert "sudo aurora-update" in s2_stale_out, s2_stale_out
+assert "custom flake input" in s2_stale_out, s2_stale_out
+assert "next-boot trial" in s2_stale_out, s2_stale_out
+assert "aurora-stage2-commit.service" in s2_stale_out, s2_stale_out
 assert "upgrade-aura" not in s2_stale_out, s2_stale_out
+assert "nixos-rebuild" not in s2_stale_out, s2_stale_out
+assert "reboot" not in s2_stale_out.lower(), s2_stale_out
 
-# Stage 1 b23 with missing Stage 2 also prompts for Stage 2 update (not silent).
+# Stage 1 b23 with unavailable/missing Stage 2 reports version cannot be
+# determined and suggests inspecting the boot configuration, with NO privileged
+# command, update command, reboot, or restart instruction.
 machine.succeed(
     "printf '27.2\\0' > /tmp/dt-s2-missing/aurora,os-fw-version && "
     "printf '1.0.0b23\\0' > /tmp/dt-s2-missing/aurora,aura-stage1-version"
@@ -280,9 +288,11 @@ s2_missing_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-s2-missing AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "Stage 2 update needed" in s2_missing_out, s2_missing_out
-assert "sudo nixos-rebuild switch" in s2_missing_out, s2_missing_out
-assert "upgrade-aura" not in s2_missing_out, s2_missing_out
+assert "unavailable" in s2_missing_out.lower(), s2_missing_out
+assert "cannot be determined" in s2_missing_out.lower(), s2_missing_out
+assert "boot configuration" in s2_missing_out.lower(), s2_missing_out
+for forbidden in ("sudo", "nixos-rebuild", "aurora-update", "update-aura", "upgrade-aura", "reboot", "restart"):
+    assert forbidden not in s2_missing_out.lower(), f"unexpected {forbidden!r} in missing-Stage-2 output: {s2_missing_out}"
 
 # Matched 27.2 + b23 Stage 1 + b23 Stage 2 is silent.
 machine.succeed(
