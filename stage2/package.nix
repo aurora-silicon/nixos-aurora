@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, makeWrapper, python3, dtc, util-linux, coreutils }:
+{ lib, stdenvNoCC, makeWrapper, python3, dtc, util-linux, coreutils, aurora-sep }:
 # The Stage 2 trial updater: fedora-aurora's bootchain.py, unchanged, and the
 # NixOS adapter around it (modules/installed.nix runs it). The install check
 # runs both suites against the installed copies, with dtc.
@@ -19,6 +19,7 @@ stdenvNoCC.mkDerivation {
     install -Dm644 bootchain.py nixos_stage2.py -t $out/libexec/aurora
     makeWrapper ${python3.interpreter} $out/bin/aurora-stage2 \
       --add-flags "-I $out/libexec/aurora/nixos_stage2.py" \
+      --set AURORA_SEP_MIRROR ${aurora-sep}/libexec/aurora-sep-identity-mirror \
       --prefix PATH : ${lib.makeBinPath [ dtc util-linux coreutils ]}
     runHook postInstall
   '';
