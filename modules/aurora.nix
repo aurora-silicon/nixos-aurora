@@ -192,9 +192,11 @@
       # splits it into a standalone package. Pull it in automatically once
       # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
       ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
-    # Ship the beta Stage 1 channel pin and enable aurora-stub-finish.service
-    # (inert via ConditionPathExistsGlob unless an upgrade staged state).
+    # Ship the beta Stage 1 channel pin, deferrable login upgrade offer, and
+    # enable aurora-stub-finish.service (inert via ConditionPathExistsGlob
+    # unless an upgrade staged state).
     environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+    environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
     systemd.packages = [ pkgs.aurora-stub-tools ];
     systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
   };
