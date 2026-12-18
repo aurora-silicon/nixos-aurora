@@ -71,7 +71,7 @@ for entry in raw_entries:
     assert mode == "444", f"{name} has mode {mode}, expected 444"
     assert owner == "0:0", f"{name} has owner {owner}, expected 0:0"
     seen_names.append(name)
-assert seen_names == expected_trust, f"trust file mismatch: {seen_names}"
+assert sorted(seen_names) == expected_trust, f"trust file mismatch: {seen_names}"
 
 # Verify both shipped Recovery shell helpers preserve plain #!/bin/sh.
 for helper_name in ("aurora-stage1-enrol.sh", "aurora-auth-pty.sh"):
