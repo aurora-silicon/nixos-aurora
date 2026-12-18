@@ -12,8 +12,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cache_inputs import (TRANSPORT_FIELDS, cache_fields, expected_outputs, require_coverage,
-                          signed_identity, store_paths)
+from cache_inputs import (TRANSPORT_FIELDS, cache_fields, expected_outputs, normalize_cache_info,
+                          require_coverage, signed_identity, store_paths)
 
 BASE = r'https://github\.com/aurora-silicon/nixos-aurora/releases/download/cache-[A-Za-z0-9._-]+'
 
@@ -76,7 +76,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
     if not records and source is not None:
         raise ValueError('no signed cache entries')
     origin = source if source is not None else previous_metadata
-    shutil.copyfile(origin / 'nix-cache-info', site / 'nix-cache-info')
+    (site / 'nix-cache-info').write_text(normalize_cache_info((origin / 'nix-cache-info').read_text()))
     (destination / 'site/index.html').write_text('Aurora NixOS development binary cache\n')
     if previous_metadata is not None:
         for previous, previous_fields in previous_entries.values():
