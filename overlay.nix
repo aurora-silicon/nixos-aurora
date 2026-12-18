@@ -1307,13 +1307,14 @@ in {
   in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
     cargoTestFlags = [ "-p" "apfuse-cli" ];
-    nativeBuildInputs = [ final.python3 final.makeWrapper ];
+    nativeBuildInputs = [ final.python3 final.makeWrapper final.zstd ];
     # Bind trust roots, OpenSSL, and Nix store normalized file mode (0444)
     # immutably at compile time; never read trust roots from caller env.
     preBuild = ''
       substituteInPlace crates/aurora-stub/src/stage1_catalog.rs \
         --replace-fail 'Path::new("/usr/share/aurora-stub/keys/stage1-metadata")' \
           "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")"
+      grep -Fq "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")" crates/aurora-stub/src/stage1_catalog.rs
       substituteInPlace crates/aurora-stub/src/stage1_catalog/hybrid.rs \
         --replace-fail 'Command::new("/usr/bin/openssl")' \
           'Command::new("${final.lib.getExe final.openssl}")' \
@@ -1325,6 +1326,8 @@ in {
       installer="$NIX_BUILD_TOP/aurora-installer-src"
       mkdir -p "$installer"
       tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      substituteInPlace "$installer/tests/test_stage1_owner_enrol.py" \
+        --replace-fail '#!/usr/bin/env python3' '#!${final.python3.interpreter}'
       make -C "$installer/tools/upgrade" check PYTHON=${final.python3.interpreter}
     '';
     postInstall = ''
@@ -1402,14 +1405,22 @@ in {
       probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
       probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
       # The trust files: the eleven public files, each a regular file with
-      # mode 0444, nothing else.
+      # mode 0444 (fixupPhase adds u+w to 0644 before postFixup; verify no
+      # execute or group/other write bits were set and restore 0444 so Nix
+      # canonicalizes every store file to exact 0444).
       keydir="$out/share/aurora-stub/keys/stage1-metadata"
       count=0
       for keyfile in "$keydir"/*; do
         if [ ! -f "$keyfile" ]; then fail "$keyfile is not a regular file"; fi
         if [ -L "$keyfile" ]; then fail "$keyfile is a symlink"; fi
         mode=$(stat -c '%a' "$keyfile")
-        if [ "$mode" != 444 ]; then fail "$keyfile has mode $mode, expected 444"; fi
+        case "$mode" in
+          444|644) ;;
+          *) fail "$keyfile has mode $mode, expected 444 or 644" ;;
+        esac
+        chmod 0444 "$keyfile"
+        mode=$(stat -c '%a' "$keyfile")
+        if [ "$mode" != 444 ]; then fail "$keyfile has mode $mode after chmod, expected 444"; fi
         count=$((count + 1))
       done
       if [ "$count" -ne 11 ]; then fail "expected 11 trust files in $keydir, found $count"; fi
