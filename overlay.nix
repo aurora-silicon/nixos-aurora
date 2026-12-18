@@ -173,13 +173,10 @@ in {
     # Ambient white point in Night Light (AmbientWhitePoint in kwinrc, on by
     # default where a light sensor with a colour channel is present), fed by
     # iio-sensor-proxy's ColorTemperature. The same
-    # patch is in fedora-aurora's and alarm-aurora's kwin packages. Also
-    # upstream c9d72079 (6.8 branch), as in Fedora's kwin 6.8.2-3: no crash on
-    # a scanout device without a render device (DisplayLink).
+    # patch is in fedora-aurora's and alarm-aurora's kwin packages.
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
-        ./patches/kwin-handle-missing-render-device.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
@@ -259,6 +256,7 @@ in {
     doCheck = true;
     checkPhase = ''
       runHook preCheck
+      glib-compile-schemas data
       export XDG_DATA_DIRS="${final.gsettings-desktop-schemas}/share/gsettings-schemas/${final.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
       meson test --no-rebuild --print-errorlogs gcm-self-test ambient-policy ambient-service
       runHook postCheck
@@ -279,17 +277,8 @@ in {
     mesonFlags = map (flag: if final.lib.hasPrefix "-Dvendor-conf-file=" flag
       then "-Dvendor-conf-file=${gnomeInitialSetupVendor}" else flag) old.mesonFlags;
   });
-  # GDM looks for GNOME Initial Setup's session in its own store path. Only the
-  # display manager's daemon uses this build (modules/gnome-initial-setup.nix),
-  # so gnome-shell, which links GDM's library, is not rebuilt.
-  aurora-gdm = prev.gdm.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ map stableFile [
-      ./patches/gdm-initial-setup-session-path.patch
-    ];
-  });
   aurora-sep = final.callPackage ./sep/package.nix { };
   # Use the same libinput release and ordered patches as alarm-aurora.
-  # The pinned nixpkgs libinput (1.31.3) predates the gesture changes.
   libinput = prev.libinput.overrideAttrs (old: let
     version = "1.32.0";
     revision = "e6f68066b6ec52df195ec6c8cb1dfb26c45ea1e0";
@@ -758,7 +747,6 @@ in {
       ./patches/mutter-power-save-onscreens-dispose.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
-      ./patches/mutter-ctm-night-light-fallback.patch
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch

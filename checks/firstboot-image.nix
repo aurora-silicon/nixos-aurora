@@ -109,9 +109,10 @@ let
     "GNOME Initial Setup runs on GNOME images only" = gnome.aurora.gnomeInitialSetup.enable
       && gnome.services.gnome.gnome-initial-setup.enable
       && !kde.aurora.gnomeInitialSetup.enable && !minimal.aurora.gnomeInitialSetup.enable;
-    "GDM finds GNOME Initial Setup's session in the system profile" =
-      gnome.services.displayManager.generic.execCmd == "exec ${gnomePkgs.aurora-gdm}/bin/gdm"
-      && patchedWith "gdm-initial-setup-session-path.patch" gnomePkgs.aurora-gdm
+    "GDM finds GNOME Initial Setup's session via XDG_DATA_DIRS" =
+      lib.versionAtLeast gnomePkgs.gdm.version "51"
+      && lib.elem "${builtins.unsafeDiscardStringContext (toString gnomePkgs.gnome-initial-setup)}/share"
+        (lib.splitString ":" (builtins.unsafeDiscardStringContext (gnome.systemd.services.display-manager.environment.XDG_DATA_DIRS or "")))
       && lib.any (package: package.pname or "" == "gnome-initial-setup") gnome.services.displayManager.gdm.extraPackages;
     "GNOME Initial Setup keeps its account and password pages" =
       lib.any (lib.hasInfix "aurora-gnome-initial-setup-vendor.conf") gnomePkgs.gnome-initial-setup.mesonFlags;

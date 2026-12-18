@@ -37,6 +37,9 @@
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
     # against the binary cache while staying overridable.
     nix.settings.http-connections = lib.mkDefault 8;
+    nix.settings.trusted-users = lib.mkDefault [ "root" "@wheel" ];
+    nix.channel.enable = lib.mkDefault false;
+    nix.nixPath = lib.mkDefault [ "nixpkgs=${pkgs.path}" ];
     networking.hostName = lib.mkDefault "aurora";
     networking.networkmanager.enable = lib.mkDefault true;
     boot.loader.grub.enable = lib.mkDefault (!config.boot.loader.systemd-boot.enable);
