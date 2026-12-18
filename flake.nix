@@ -26,7 +26,7 @@
       makeSystem = desktop: nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [ apple-silicon.nixosModules.default self.nixosModules.default self.nixosModules.installed
-          { nixpkgs.overlays = overlays; aurora.desktop = desktop; nix.registry.nixpkgs.flake = lib.mkDefault nixpkgs; }
+          { nixpkgs.overlays = overlays; aurora.desktop = desktop; nix.registry.nixpkgs.flake = nixpkgs.lib.mkDefault nixpkgs; }
           ./modules/image.nix ];
       };
       makeEdgeSystem = desktop: (makeSystem desktop).extendModules {
