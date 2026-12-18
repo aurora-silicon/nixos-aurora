@@ -484,6 +484,7 @@ class NixosUpdate(bootchain.Update):
         if previous is not None and self.supports_trial():
             self.stage_trial(digest, payload)
         else:
+            self.verify_sep_identity_mirror(target)
             self.replace(target, previous, payload)
         self.consume_downgrade_flag()
 

@@ -186,11 +186,18 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
       # splits it into a standalone package. Pull it in automatically once
       # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
       ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
+    # Ship the beta Stage 1 channel pin, deferrable login upgrade offer, and
+    # enable aurora-stub-finish.service (inert via ConditionPathExistsGlob
+    # unless an upgrade staged state).
+    environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+    environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
+    systemd.packages = [ pkgs.aurora-stub-tools ];
+    systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
   };
 }

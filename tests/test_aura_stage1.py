@@ -12,10 +12,10 @@ class AuraStage1Tests(unittest.TestCase):
     def test_canonical_stage1_release_is_vendored_and_verified(self):
         pins = json.loads((ROOT / 'sources.json').read_text())['aura']
         release = pins['extra_sources']['aura-stage1-release']
-        self.assertEqual(release['release_tag'], 'v1.0.0b21')
-        self.assertEqual(release['archive_file'], 'aura-1.0.0b21-stage1.zip')
-        self.assertEqual(release['sha256'], '061176f2985d3253ee1c4bd580d99a23840e18553e18ed865667f37293b31930')
-        self.assertEqual(release['nix_hash'], 'sha256-BhF28phdMlPuHEvVgNmaI4QOGFU+GO2GVmfzcpOzGTA=')
+        self.assertEqual(release['release_tag'], 'v1.0.0b23')
+        self.assertEqual(release['archive_file'], 'aura-1.0.0b23-stage1.zip')
+        self.assertEqual(release['sha256'], '90902aa61de9605018638f7d6c4b18e8e8f1afc72775f70621278c319962a2e4')
+        self.assertEqual(release['nix_hash'], 'sha256-kJAqph3pYFAYY499bEsY6Ojxr8cndfcGISeMMZliouQ=')
 
         overlay = (ROOT / 'overlay.nix').read_text()
         self.assertIn('stage1ReleasePin = pins.aura.extra_sources.aura-stage1-release;', overlay)
