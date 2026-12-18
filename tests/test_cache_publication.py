@@ -119,6 +119,21 @@ class CachePublicationTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
         self.assertFalse((self.root / 'output').exists())
 
+    def test_normalizes_nix_cache_info_with_mass_query_and_priority_50(self):
+        self.prepare()
+        self.assertEqual(
+            (self.root / 'output/site/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 50\n',
+        )
+
+    def test_preserves_explicit_nix_cache_info_priority(self):
+        (self.source / 'nix-cache-info').write_text('StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 42\n')
+        self.prepare()
+        self.assertEqual(
+            (self.root / 'output/site/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 42\n',
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

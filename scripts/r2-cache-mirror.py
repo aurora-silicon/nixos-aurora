@@ -37,6 +37,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cache_inputs import normalize_cache_info
+
 REPOSITORY = 'aurora-silicon/nixos-aurora'
 NIX32 = '0123456789abcdfghijklmnpqrsvwxyz'
 NARINFO = re.compile(r'[a-z0-9]{32}\.narinfo')
@@ -186,7 +189,7 @@ def plan(cache, output):
         metadata.append({'key': info.name, 'content_type': 'text/x-nix-narinfo', 'cache_control': NARINFO_CACHE})
     if not metadata:
         raise ValueError('the cache has no narinfo files')
-    shutil.copyfile(cache_info, output / 'cache' / 'nix-cache-info')
+    (output / 'cache' / 'nix-cache-info').write_text(normalize_cache_info(cache_info.read_text()))
     metadata.append({'key': 'nix-cache-info', 'content_type': 'text/x-nix-cache-info', 'cache_control': CACHE_INFO})
     result = {
         'schema': 1,
