@@ -55,7 +55,7 @@ let
       "nixosModules.hardware must default /etc/aurora/channel to beta";
     assert lib.assertMsg (lib.elem "multi-user.target" baseHost.config.systemd.services.aurora-stub-finish.wantedBy)
       "nixosModules.hardware must enable aurora-stub-finish.service";
-    assert lib.assertMsg (lib.hasInfix "aurora_upgrade_offer_check" baseHost.config.environment.loginShellInit)
+    assert lib.assertMsg (lib.hasInfix "AURORA_OFFER_CHOSEN_DIR" baseHost.config.environment.loginShellInit && lib.hasInfix "aurora-stub upgrade-stub" baseHost.config.environment.loginShellInit)
       "nixosModules.hardware must wire the deferrable upgrade offer into loginShellInit";
     assert lib.assertMsg (baseHost.config.services.pipewire.package.drvPath == pkgs.aurora-pipewire.drvPath)
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
