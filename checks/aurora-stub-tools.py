@@ -151,14 +151,29 @@ for forbidden in (
     assert forbidden not in beta_lower, f"unexpected trust/wrapper error ({forbidden}): {beta_lines[0]}"
 
 # Verify the deferrable login upgrade offer wired by modules/hardware.nix:
-# silent on non-Apple VM boot, offers one-shot upgrade on Asahi 13.5 / Gravity
-# 26.6.2 and Stage 1 upgrade on 27.2+b21, suppresses when deferred or up to date,
-# and never uses "convert" wording.
-quiet_vm = machine.succeed("bash -ilc 'true' 2>&1")
+# silent on non-Apple VM boot with zero leaked shell symbols, handles canonical
+# (aurora,*) and legacy (asahi,*) DT keys, offers one-shot upgrade on Asahi 13.5 /
+# Gravity 26.6.2, offers Stage 1 upgrade on 27.2+b17/b21.2/v1.4.14, guides
+# NixOS Stage 2 update when Stage 1 is b23 but Stage 2 is stale/missing, stays
+# silent when Stage 1+2 are both b23, honors permanent and timed deferrals
+# (including for blocked system firmware), and never uses "convert" wording.
+quiet_vm = machine.succeed(
+    "bash -ilc 'type aura_ge_b23 >/dev/null 2>&1 && echo LEAK_FN; "
+    "test -n \"${os_fw:-}\" && echo LEAK_VAR; true' 2>&1"
+)
 assert "Aurora Linux" not in quiet_vm, f"non-Apple VM should not print offer: {quiet_vm}"
+assert "LEAK_" not in quiet_vm, f"login offer leaked shell symbols: {quiet_vm}"
 
-machine.succeed("mkdir -p /tmp/dt-asahi /tmp/dt-gravity /tmp/dt-s1 /tmp/dt-uptodate /tmp/dt-sysfw /tmp/offer-state")
-machine.succeed("printf '13.5\\0' > /tmp/dt-asahi/asahi,os-fw-version && printf '27.2\\0' > /tmp/dt-asahi/asahi,system-fw-version && printf 'v1.4.14\\0' > /tmp/dt-asahi/m1n1-stage1-version")
+machine.succeed(
+    "mkdir -p /tmp/dt-asahi /tmp/dt-gravity /tmp/dt-canon-b17 /tmp/dt-b212 "
+    "/tmp/dt-asahi272 /tmp/dt-s2-stale /tmp/dt-s2-missing /tmp/dt-uptodate "
+    "/tmp/dt-sysfw-canon /tmp/offer-state"
+)
+machine.succeed(
+    "printf '13.5\\0' > /tmp/dt-asahi/asahi,os-fw-version && "
+    "printf '27.2\\0' > /tmp/dt-asahi/asahi,system-fw-version && "
+    "printf 'v1.4.14\\0' > /tmp/dt-asahi/asahi,m1n1-stage1-version"
+)
 asahi_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
@@ -168,7 +183,10 @@ assert "v1.0.0b23" in asahi_out, asahi_out
 assert "Nothing runs automatically" in asahi_out, asahi_out
 assert "convert" not in asahi_out.lower(), asahi_out
 
-machine.succeed("printf '26.6.2\\0' > /tmp/dt-gravity/asahi,os-fw-version && printf '27.2.1\\0' > /tmp/dt-gravity/asahi,system-fw-version")
+machine.succeed(
+    "printf '26.6.2\\0' > /tmp/dt-gravity/asahi,os-fw-version && "
+    "printf '27.2.1\\0' > /tmp/dt-gravity/asahi,system-fw-version"
+)
 grav_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-gravity AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
@@ -176,7 +194,7 @@ grav_out = machine.succeed(
 assert "sudo aurora-stub upgrade-stub" in grav_out, grav_out
 assert "convert" not in grav_out.lower(), grav_out
 
-# Deferral silences the reminder at next login.
+# Permanent and timed deferrals: future timestamp suppresses, expired timestamp re-shows.
 machine.succeed("touch /tmp/offer-state/user-defer")
 deferred_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
@@ -185,24 +203,116 @@ deferred_out = machine.succeed(
 assert "Aurora Linux" not in deferred_out, f"deferred offer should be silent: {deferred_out}"
 machine.succeed("rm -f /tmp/offer-state/user-defer")
 
-# 27.2 + b21 offers upgrade-aura; 27.2 + b23 is silent; sysfw < 27.2 advises macOS update.
-machine.succeed("printf '27.2\\0' > /tmp/dt-s1/asahi,os-fw-version && printf 'v1.0.0b21\\0' > /tmp/dt-s1/aurora,aura-stage1-version")
-s1_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-s1 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+machine.succeed("echo $(( $(date +%s) + 3600 )) > /tmp/offer-state/offer-deferred")
+future_defer_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-aura" in s1_out, s1_out
+assert "Aurora Linux" not in future_defer_out, f"future timed deferral should be silent: {future_defer_out}"
 
-machine.succeed("printf '27.2\\0' > /tmp/dt-uptodate/asahi,os-fw-version && printf 'v1.0.0b23\\0' > /tmp/dt-uptodate/aurora,aura-stage1-version")
+machine.succeed("echo $(( $(date +%s) - 60 )) > /tmp/offer-state/offer-deferred")
+expired_defer_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "sudo aurora-stub upgrade-stub" in expired_defer_out, f"expired deferral should show offer: {expired_defer_out}"
+machine.succeed("rm -f /tmp/offer-state/offer-deferred")
+
+# Canonical-only aurora,* keys on 27.2 + b17 offer upgrade-aura.
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-canon-b17/aurora,os-fw-version && "
+    "printf '27.2\\0' > /tmp/dt-canon-b17/aurora,system-fw-version && "
+    "printf '1.0.0b17\\0' > /tmp/dt-canon-b17/aurora,aura-stage1-version"
+)
+b17_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-canon-b17 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "sudo aurora-stub upgrade-aura" in b17_out, b17_out
+assert "1.0.0b17" in b17_out, b17_out
+
+# Point release 1.0.0b21.2 (and git suffix) must still offer upgrade-aura.
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-b212/asahi,os-fw-version && "
+    "printf '1.0.0b21.2-3-gabcdef12\\0' > /tmp/dt-b212/aurora,aura-stage1-version"
+)
+b212_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-b212 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "sudo aurora-stub upgrade-aura" in b212_out, b212_out
+assert "1.0.0b21.2-3-gabcdef12" in b212_out, b212_out
+
+# Asahi v1.4.14 on 27.2 (legacy m1n1-stage1-version only) shows v1.4.14 and offers upgrade-aura.
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-asahi272/asahi,os-fw-version && "
+    "printf 'v1.4.14\\0' > /tmp/dt-asahi272/asahi,m1n1-stage1-version"
+)
+asahi272_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi272 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "sudo aurora-stub upgrade-aura" in asahi272_out, asahi272_out
+assert "v1.4.14" in asahi272_out and "unknown" not in asahi272_out, asahi272_out
+
+# Stage 1 b23 + stale Stage 2 b22.1 guides NixOS Stage 2 update (not upgrade-aura).
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-s2-stale/aurora,os-fw-version && "
+    "printf '27.2\\0' > /tmp/dt-s2-stale/aurora,system-fw-version && "
+    "printf '1.0.0b23\\0' > /tmp/dt-s2-stale/aurora,aura-stage1-version && "
+    "printf '1.0.0b22.1\\0' > /tmp/dt-s2-stale/aurora,aura-stage2-version"
+)
+s2_stale_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-s2-stale AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "Stage 2 update needed" in s2_stale_out, s2_stale_out
+assert "1.0.0b22.1" in s2_stale_out, s2_stale_out
+assert "sudo nixos-rebuild switch" in s2_stale_out, s2_stale_out
+assert "upgrade-aura" not in s2_stale_out, s2_stale_out
+
+# Stage 1 b23 with missing Stage 2 also prompts for Stage 2 update (not silent).
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-s2-missing/aurora,os-fw-version && "
+    "printf '1.0.0b23\\0' > /tmp/dt-s2-missing/aurora,aura-stage1-version"
+)
+s2_missing_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-s2-missing AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "Stage 2 update needed" in s2_missing_out, s2_missing_out
+assert "sudo nixos-rebuild switch" in s2_missing_out, s2_missing_out
+assert "upgrade-aura" not in s2_missing_out, s2_missing_out
+
+# Matched 27.2 + b23 Stage 1 + b23 Stage 2 is silent.
+machine.succeed(
+    "printf '27.2\\0' > /tmp/dt-uptodate/aurora,os-fw-version && "
+    "printf '27.2\\0' > /tmp/dt-uptodate/aurora,system-fw-version && "
+    "printf '1.0.0b23\\0' > /tmp/dt-uptodate/aurora,aura-stage1-version && "
+    "printf '1.0.0b23\\0' > /tmp/dt-uptodate/aurora,aura-stage2-version"
+)
 up_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-uptodate AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "Aurora Linux" not in up_out, f"up-to-date host should be silent: {up_out}"
+assert "Aurora Linux" not in up_out, f"up-to-date b23/b23 host should be silent: {up_out}"
 
-machine.succeed("printf '26.6.2\\0' > /tmp/dt-sysfw/asahi,os-fw-version && printf '26.6.2\\0' > /tmp/dt-sysfw/asahi,system-fw-version")
+# Canonical firmware floor check: sysfw < 27.2 advises macOS update and respects deferral.
+machine.succeed(
+    "printf '26.6.2\\0' > /tmp/dt-sysfw-canon/aurora,os-fw-version && "
+    "printf '26.6.2\\0' > /tmp/dt-sysfw-canon/aurora,system-fw-version"
+)
 sysfw_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-sysfw AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-sysfw-canon AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
 assert "Update macOS first" in sysfw_out, sysfw_out
+assert "26.6.2" in sysfw_out, sysfw_out
+
+machine.succeed("touch /tmp/offer-state/user-defer")
+sysfw_deferred_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-sysfw-canon AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "Aurora Linux" not in sysfw_deferred_out, f"deferred sysfw notice should be silent: {sysfw_deferred_out}"
+machine.succeed("rm -f /tmp/offer-state/user-defer")
