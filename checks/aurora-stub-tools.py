@@ -178,7 +178,9 @@ asahi_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-stub" in asahi_out, asahi_out
+assert "sudo aurora-stub upgrade-stub --version beta" in asahi_out, asahi_out
+assert "keeps your configured channel unchanged" in asahi_out, asahi_out
+assert "Stage 2 may arm independently" in asahi_out, asahi_out
 assert "v1.0.0b23" in asahi_out, asahi_out
 assert "Nothing runs automatically" in asahi_out, asahi_out
 assert "convert" not in asahi_out.lower(), asahi_out
@@ -191,7 +193,7 @@ grav_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-gravity AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-stub" in grav_out, grav_out
+assert "sudo aurora-stub upgrade-stub --version beta" in grav_out, grav_out
 assert "convert" not in grav_out.lower(), grav_out
 
 # Permanent and timed deferrals: future timestamp suppresses, expired timestamp re-shows.
@@ -215,7 +217,7 @@ expired_defer_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-stub" in expired_defer_out, f"expired deferral should show offer: {expired_defer_out}"
+assert "sudo aurora-stub upgrade-stub --version beta" in expired_defer_out, f"expired deferral should show offer: {expired_defer_out}"
 machine.succeed("rm -f /tmp/offer-state/offer-deferred")
 
 # Canonical-only aurora,* keys on 27.2 + b17 offer upgrade-aura.
@@ -228,7 +230,9 @@ b17_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-canon-b17 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-aura" in b17_out, b17_out
+assert "sudo aurora-stub upgrade-aura --version beta" in b17_out, b17_out
+assert "keeps your configured channel unchanged" in b17_out, b17_out
+assert "Stage 2 may arm independently" in b17_out, b17_out
 assert "1.0.0b17" in b17_out, b17_out
 
 # Point release 1.0.0b21.2 (and git suffix) must still offer upgrade-aura.
@@ -240,7 +244,7 @@ b212_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-b212 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-aura" in b212_out, b212_out
+assert "sudo aurora-stub upgrade-aura --version beta" in b212_out, b212_out
 assert "1.0.0b21.2-3-gabcdef12" in b212_out, b212_out
 
 # Asahi v1.4.14 on 27.2 (legacy m1n1-stage1-version only) shows v1.4.14 and offers upgrade-aura.
@@ -252,7 +256,7 @@ asahi272_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi272 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-aura" in asahi272_out, asahi272_out
+assert "sudo aurora-stub upgrade-aura --version beta" in asahi272_out, asahi272_out
 assert "v1.4.14" in asahi272_out and "unknown" not in asahi272_out, asahi272_out
 
 # Stage 1 b23 + known stale Stage 2 b22.1 follows managed/custom NixOS update
@@ -317,6 +321,9 @@ sysfw_out = machine.succeed(
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
 assert "Update macOS first" in sysfw_out, sysfw_out
+assert "sudo aurora-stub upgrade-stub --version beta" in sysfw_out, sysfw_out
+assert "keeps your configured channel unchanged" in sysfw_out, sysfw_out
+assert "Stage 2 may arm independently" in sysfw_out, sysfw_out
 assert "26.6.2" in sysfw_out, sysfw_out
 
 machine.succeed("touch /tmp/offer-state/user-defer")
