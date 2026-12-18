@@ -120,17 +120,18 @@ machine.succeed(
 rc_ov, out_ov = machine.execute(
     "env -i PATH=/tmp/override-bin /run/current-system/sw/bin/aurora-stub upgrade-aura --list 2>&1"
 )
-assert rc_ov == 0, f"override probe failed (rc={rc_ov}): {out_ov}"
+assert rc_ov == 1, f"override probe exited {rc_ov}, expected 1: {out_ov}"
 assert "OVERRIDE_CURL_INVOKED" in out_ov, f"caller PATH override did not win: {out_ov}"
 
 # Verify unmodified bare-PATH upgrade-aura --list authenticates the 11 normalized
 # 0444 store trust files with store OpenSSL (hybrid::load succeeds) and reaches
-# wrapped runtime curl (failing only at offline network resolution).
+# wrapped runtime curl (failing closed with rc=1 only because the VM is offline).
 rc_list, out_list = machine.execute(
     "env -i PATH=/nonexistent /run/current-system/sw/bin/aurora-stub upgrade-aura --list 2>&1"
 )
-assert rc_list == 0, f"upgrade-aura --list exited {rc_list}: {out_list}"
+assert rc_list == 1, f"upgrade-aura --list exited {rc_list}, expected 1 offline: {out_list}"
 assert "Configured channel: beta" in out_list, out_list
+assert "no verified Stage 1 releases available" in out_list, out_list
 assert (
     "stable: unavailable (refusing: no packaged signing key pin for the stable Stage 1 channel)"
     in out_list
