@@ -101,15 +101,34 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertIn('fex.commit == pin.commit', recipe)
         self.assertNotIn(self.pins['fex-emu']['commit'], recipe)
 
+    def test_proton_vkd3d_uses_root_steam_native_and_fex_vulkan_headers(self):
+        recipe = (ROOT / 'pkgs/proton/vkd3d-proton.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json', recipe)
+        self.assertIn('rootPins.aurora-steam-native', recipe)
+        self.assertIn('rootPins.fex-emu.extra_sources.Vulkan-Headers', recipe)
+        self.assertNotIn(self.pins['aurora-steam-native']['commit'], recipe)
+
     def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
         selected = module.select_sources(['proton'], self.archives)
         expected = {'proton/' + key for key in manifest['archives']}
         expected.add('fex-emu')
+        expected.add('aurora-steam-native')
         expected.update('fex-emu/' + key for key in self.pins['fex-emu']['extra_sources'])
         self.assertEqual(selected, sorted(expected))
         self.assertEqual({key for key in manifest['archives'] if key.startswith('fex-')},
                          {'fex-fmt', 'fex-xxhash'})
+        self.assertEqual(
+            {key for key in manifest['archives'] if key.startswith('vkd3d-')},
+            {
+                'vkd3d-proton',
+                'vkd3d-spirv-headers',
+                'vkd3d-dxil-spirv',
+                'vkd3d-dxil-spirv-headers',
+                'vkd3d-dxbc-spirv',
+                'vkd3d-dxbc-spirv-headers',
+            },
+        )
         self.assertIn('llvm-mingw', manifest['archives'])
         for key, record in manifest['archives'].items():
             name, urls, digest = self.archives['proton/' + key]

@@ -67,8 +67,14 @@ let
   mkdir -p "$HOME" "$XDG_DATA_HOME"
   test -x ${steam}/bin/steam
   test -x ${steam}/bin/aurora-play
+  test -x ${steam}/bin/aurora-fex-vk
+  test -x ${steam}/bin/aurora-core-pin
+  test -x ${pkgs.steam-unwrapped}/lib/aurora-steam-native/libexec/aurora-core-pinner
   grep -qx 'Exec=aurora-play' ${steam}/share/applications/org.aurorasilicon.Play.desktop
   ${steam}/bin/aurora-play --help > /dev/null
+  ${steam}/bin/aurora-fex-vk --help > /dev/null
+  ${steam}/bin/aurora-core-pin --help > /dev/null
+  AURORA_CORE_PIN=0 ${steam}/bin/aurora-core-pin --check > /dev/null
   test ! -e "$XDG_DATA_HOME/aurora-proton"
   test -x ${pkgs.aurora-proton}/proton
   test -f ${pkgs.aurora-proton}/files/bin/wine
@@ -81,7 +87,15 @@ let
       cmp "${pkgs.aurora-proton.fexWine}/lib/wine/$path" "${pkgs.aurora-proton}/files/lib/wine/$path"
     done
   done
+  for dll in d3d12.dll d3d12core.dll; do
+    cmp "${pkgs.aurora-proton.vkd3dProton}/lib/wine/vkd3d-proton/aarch64-windows/$dll" \
+      "${pkgs.aurora-proton}/files/lib/wine/vkd3d-proton/aarch64-windows/$dll"
+  done
+  grep -aq 'Running rasterizer ordered views with sample interlock' \
+    "${pkgs.aurora-proton}/files/lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll"
   cmp ${pkgs.aurora-proton.fexWine}/share/licenses/FEX-LICENSE ${pkgs.aurora-proton}/aurora-fex-LICENSE
+  cmp ${pkgs.aurora-proton.vkd3dProton}/share/licenses/vkd3d-proton-LICENSE \
+    ${pkgs.aurora-proton}/aurora-vkd3d-proton-LICENSE
   test -s ${pkgs.aurora-proton}/aurora-wine-LGPL-2.1
   grep -q 'Aurora-Proton${pkgs.aurora-proton.version}' ${pkgs.aurora-proton}/compatibilitytool.vdf
   ${pkgs.python3}/bin/python3 ${../steam/test-play.py} \

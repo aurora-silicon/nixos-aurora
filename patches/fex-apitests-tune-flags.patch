@@ -19,7 +19,7 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 --- a/unittests/APITests/CMakeLists.txt
 +++ b/unittests/APITests/CMakeLists.txt
-@@ -15,20 +15,25 @@
+@@ -17,20 +17,25 @@
    HostFeatures
    HotSMCPageTracker
    InterruptableConditionVariable
@@ -48,7 +48,7 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  
  foreach(API_TEST ${TESTS})
    add_executable(${API_TEST} ${API_TEST}.cpp)
-@@ -43,10 +48,6 @@
+@@ -45,11 +50,6 @@
  catch_discover_tests(DirectSyscallPassthrough
    TEST_SUFFIX ".DirectSyscallPassthrough.APITest")
  
@@ -56,10 +56,11 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 -target_link_libraries(ThunkDBPrefixes PRIVATE ${LIBS} CommonTools LinuxEmulation Catch2::Catch2WithMain)
 -catch_discover_tests(ThunkDBPrefixes
 -  TEST_SUFFIX ".ThunkDBPrefixes.APITest")
- 
- target_include_directories(AddrCacheAnchor PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
- target_include_directories(RegisterAllocationSpillSlots PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
-@@ -57,8 +58,10 @@
+-
+ add_executable(VMATracking VMATracking.cpp)
+ target_link_libraries(VMATracking PRIVATE ${LIBS} CommonTools LinuxEmulation Catch2::Catch2WithMain)
+ catch_discover_tests(VMATracking
+@@ -69,8 +69,10 @@
  target_include_directories(DiskCache PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  target_include_directories(HardwareTSO PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  target_include_directories(PatchableDataMasks PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
@@ -72,9 +73,9 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  target_include_directories(VectorMemPair PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  target_include_directories(WritePriorityMutex PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  if (ENABLE_VIXL_DISASSEMBLER)
-@@ -82,4 +85,4 @@
+@@ -94,4 +96,4 @@
  foreach(API_TEST ${TESTS})
    add_dependencies(api_tests ${API_TEST})
  endforeach()
--add_dependencies(api_tests DirectSyscallPassthrough ThunkDBPrefixes)
-+add_dependencies(api_tests DirectSyscallPassthrough)
+-add_dependencies(api_tests DirectSyscallPassthrough ThunkDBPrefixes VMATracking ProcMaps)
++add_dependencies(api_tests DirectSyscallPassthrough VMATracking ProcMaps)
