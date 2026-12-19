@@ -33,8 +33,11 @@ stdenvNoCC.mkDerivation {
     lib=$out/lib/aurora-steam-native
     install -Dm755 install-steam-arm64.py $lib/install-steam-arm64.py
     install -Dm755 bin/steam-native4k $lib/bin/steam-native4k
+    install -Dm755 bin/aurora-fex-vk $lib/bin/aurora-fex-vk
+    install -Dm755 bin/aurora-core-pin $lib/bin/aurora-core-pin
     install -Dm755 bin/aurora-play $lib/bin/aurora-play
     install -Dm755 libexec/steam-native4k-launch-loop.sh $lib/libexec/steam-native4k-launch-loop.sh
+    install -Dm755 libexec/aurora-core-pinner $lib/libexec/aurora-core-pinner
     for f in share/applications/steam-native-arm64.desktop share/applications/org.aurorasilicon.Play.desktop \
         share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg; do
       install -Dm644 $f $lib/$f
@@ -49,6 +52,8 @@ stdenvNoCC.mkDerivation {
     if grep -n '@[A-Z0-9_]*@' $out/bin-steam; then exit 1; fi
     install -Dm755 $out/bin-steam $out/bin/steam && rm $out/bin-steam
     ln -s $lib/bin/aurora-play $out/bin/aurora-play
+    ln -s $lib/bin/aurora-fex-vk $out/bin/aurora-fex-vk
+    ln -s $lib/bin/aurora-core-pin $out/bin/aurora-core-pin
     install -Dm644 ${./steam.desktop} $out/share/applications/steam.desktop
     install -Dm644 share/applications/org.aurorasilicon.Play.desktop $out/share/applications/org.aurorasilicon.Play.desktop
     install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg \
@@ -62,13 +67,18 @@ stdenvNoCC.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     HOME="$TMPDIR/play-home" $out/bin/aurora-play --help > /dev/null
+    $out/bin/aurora-fex-vk --help > /dev/null
+    $out/bin/aurora-core-pin --help > /dev/null
+    AURORA_CORE_PIN=0 $out/bin/aurora-core-pin --check > /dev/null
     runHook postInstallCheck
   '';
   doCheck = true;
   checkPhase = ''
     runHook preCheck
     desktop-file-validate ${./steam.desktop} share/applications/org.aurorasilicon.Play.desktop
-    for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-aurora-play-settings.py; do
+    for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
+      tests/test-aurora-play-settings.py tests/test-aurora-fex-vk.py \
+      tests/test-aurora-core-pinner.py; do
       python3 -I "$t"
     done
     python3 ${./test-play.py} bin/aurora-play

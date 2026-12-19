@@ -200,6 +200,8 @@ buildRuntimeEnv {
 
   extraInstallCommands = ''
     ln -s ${steam-unwrapped}/share $out/share
+    ln -s ${steam-unwrapped}/bin/aurora-fex-vk $out/bin/aurora-fex-vk
+    ln -s ${steam-unwrapped}/bin/aurora-core-pin $out/bin/aurora-core-pin
     makeWrapper ${steam-unwrapped}/bin/aurora-play $out/bin/aurora-play \
       --set AURORA_STEAM_LAUNCHER "$out/bin/steam" \
       ${lib.optionalString (extraEnv ? STEAM_EXTRA_COMPAT_TOOLS_PATHS)
