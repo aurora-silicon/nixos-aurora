@@ -2,9 +2,12 @@
 let
   inherit (nixpkgs) lib;
   graphicsFixture = pkgs.runCommandCC "steam-configured-graphics-fixture" {} ''
-    mkdir -p "$out/lib"
+    mkdir -p "$out/lib" "$out/share/vulkan/icd.d"
     printf '%s\n' 'int aurora_graphics_fixture(void) { return 42; }' > driver.c
     $CC -shared -fPIC -Wl,-soname,libaurora_fixture.so driver.c -o "$out/lib/libaurora_fixture.so"
+    $CC -shared -fPIC -Wl,-soname,libvulkan_aurora.so driver.c -o "$out/lib/libvulkan_aurora.so"
+    printf '{"file_format_version":"1.0.1","ICD":{"api_version":"1.4.370","library_arch":"64","library_path":"%s/lib/libvulkan_aurora.so"}}\n' "$out" \
+      > "$out/share/vulkan/icd.d/aurora_icd.aarch64.json"
   '';
   system = self.nixosConfigurations.aurora-minimal.extendModules {
     modules = [ ({ lib, ... }: {
@@ -102,6 +105,13 @@ let
     ${pkgs.steam-unwrapped}/lib/aurora-steam-native/bin/.aurora-play-wrapped ${pkgs.aurora-proton}
   ${pkgs.python3}/bin/python3 ${../steam/test-installer.py} \
     ${pkgs.steam-unwrapped}/lib/aurora-steam-native/install-steam-arm64.py
+  ${pkgs.python3}/bin/python3 ${../steam/test-fex-vk.py} \
+    ${steam}/bin/aurora-fex-vk
+  fhs_check="$(${steam.run}/bin/steam-run aurora-fex-vk --check)"
+  printf '%s\n' "$fhs_check" | grep -qFx 'host_icd: /usr/share/vulkan/icd.d/aurora_icd.aarch64.json'
+  printf '%s\n' "$fhs_check" | grep -qFx 'slr_lib: ${graphicsFixture}/lib/libvulkan_aurora.so'
+  host_check="$(AURORA_FEX_VK_HOST_ICD=${graphicsFixture}/share/vulkan/icd.d/aurora_icd.aarch64.json ${steam}/bin/aurora-fex-vk --check)"
+  printf '%s\n' "$host_check" | grep -qFx 'slr_lib: ${graphicsFixture}/lib/libvulkan_aurora.so'
   python3 ${./steam-runtime.py} ${runtimeConfig}
   ${pkgs.python3}/bin/python3 - ${steam.fhsenv} <<'PY'
 import json, pathlib, struct, sys
