@@ -20,7 +20,7 @@ out=$root/out/$profile-installer
 [[ ! -e $out ]]
 mkdir -p "$out" "$root/out/$profile-build"
 image=$root/out/$profile-build/aurora.raw
-size=8G;[[ $desktop == minimal ]] || size=24G
+size=12G;[[ $desktop == minimal ]] || size=24G
 truncate -s "$size" "$image"
 loop='';loop_lock='';target=$(mktemp -d /tmp/aurora-nixos-image.XXXXXX);chmod 0755 "$target"
 cleanup() {
