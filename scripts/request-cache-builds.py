@@ -59,27 +59,36 @@ def plan_rebuild(missing_packages, active_runs, jobs_for_run, *, head_sha, is_an
         run_id = run['id']
         event = run.get('event')
         jobs = jobs_for_run(run_id)
-        eval_jobs = [job for job in jobs if job.get('name') == 'evaluate']
-        eval_done = bool(eval_jobs) and all(job.get('status') == 'completed' for job in eval_jobs)
-        eval_ok = eval_done and any(job.get('conclusion') == 'success' for job in eval_jobs)
+        # New checks.yml runs split `plan` (~1m) from `evaluate` (~27m); fall
+        # back to `evaluate` for legacy in-flight runs without a `plan` job.
+        plan_jobs = [job for job in jobs if job.get('name') == 'plan']
+        if not plan_jobs:
+            plan_jobs = [job for job in jobs if job.get('name') == 'evaluate']
+        plan_done = bool(plan_jobs) and all(job.get('status') == 'completed' for job in plan_jobs)
+        plan_ok = plan_done and any(job.get('conclusion') == 'success' for job in plan_jobs)
+        eval_failed = any(
+            job.get('name') == 'evaluate' and job.get('status') == 'completed'
+            and job.get('conclusion') not in (None, 'success')
+            for job in jobs
+        )
         hw_jobs = []
         for job in jobs:
             match = HARDWARE_JOB.fullmatch(job.get('name', ''))
             if match is not None:
                 hw_jobs.append((match[1], job))
         if event == 'workflow_dispatch':
-            if not eval_done or (eval_ok and not hw_jobs):
+            if not plan_done or (plan_ok and not eval_failed and not hw_jobs):
                 pending_runs.append(run_id)
                 continue
         elif event == 'push':
-            if not eval_done:
+            if not plan_done:
                 run_sha = run.get('head_sha', '')
                 if run_sha and (run_sha == head_sha or is_ancestor(run_sha, head_sha)):
                     pending_runs.append(run_id)
                 continue
         else:
             continue
-        if eval_ok:
+        if plan_ok and not eval_failed:
             for pkg, job in hw_jobs:
                 if job.get('status') != 'completed' or job.get('conclusion') == 'success':
                     in_flight.add(pkg)
