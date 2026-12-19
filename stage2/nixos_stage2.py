@@ -136,6 +136,22 @@ class NixosUpdate(bootchain.Update):
         if self.downgrade_flag.is_file():
             self.downgrade_flag.unlink()
 
+    def wait_for_trial_probes(self):
+        # A manually armed trial may have no updater guard to end the wait.
+        trial = self.chosen('aurora,trial')
+        if not trial:
+            return
+        try:
+            _, candidate, receipt, marker, relative = self.trial_paths()
+            if trial != relative or self.marker(marker) != ('spent', relative):
+                return
+            owned = self.armed_trial(candidate, receipt, relative)
+        except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            # The locked commit still reports any invalid trial state.
+            return
+        if owned is not None:
+            self.wait_probe()
+
     def aura_path(self):
         if self.env.get('AURORA_STAGE2_DIR'):
             return self.path(self.env['AURORA_STAGE2_DIR']) / 'aura.bin'
@@ -508,12 +524,16 @@ def main(argv=None):
         'guard': 'the trial was left as it is',
     }[args.mode]
     try:
+        root = Path(env.get('AURORA_STAGE2_ROOT', '/'))
+        if args.mode == 'commit':
+            # Wait before locking so the guard can recover a trial that never settles.
+            NixosUpdate(root, env, boot_file=args.boot_file).wait_for_trial_probes()
         # One lock for bootloader installs and the boot-time services.
         lock = Path(env.get('AURORA_STAGE2_LOCK', '/run/lock/aurora-stage2.lock'))
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open('a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
-            update = NixosUpdate(Path(env.get('AURORA_STAGE2_ROOT', '/')), env, boot_file=args.boot_file)
+            update = NixosUpdate(root, env, boot_file=args.boot_file)
             getattr(update, args.mode)()
     except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f'aurora-stage2 {args.mode}: {error}; {kept}', file=sys.stderr)
