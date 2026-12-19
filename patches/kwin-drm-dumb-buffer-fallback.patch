@@ -1,0 +1,34 @@
+From: DjDeveloperr <hey@djdev.me>
+Subject: [PATCH] backends/drm: fall through to DumbBuffer import when direct scanout fails
+
+When the display GPU and EGL render device compare equal (for example on
+simpledrm/llvmpipe or early renderD128 boot before direct scanout formats
+succeed), EglGbmLayerSurface::createSurface() returned immediately from
+doTestFormats(..., MultiGpuImportMode::None) even when it yielded nullptr.
+That prevented falling through to MultiGpuImportMode::GpuCopy and
+MultiGpuImportMode::DumbBuffer, causing "Preparing test buffer failed",
+a black screen, and plasma-setup startup failure.
+
+Only return early when MultiGpuImportMode::None produces a valid surface,
+matching the render-node branch immediately below.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ src/backends/drm/drm_egl_layer_surface.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_egl_layer_surface.cpp
+index 1111111..2222222 100644
+--- a/src/backends/drm/drm_egl_layer_surface.cpp
++++ b/src/backends/drm/drm_egl_layer_surface.cpp
+@@ -417,7 +417,9 @@ std::unique_ptr<EglGbmLayerSurface::Surface> EglGbmLayerSurface::createSurface(c
+         return nullptr;
+     };
+     if (m_gpu->renderDevice() == m_eglBackend->renderDevice()) {
+-        return doTestFormats(sortedFormats, MultiGpuImportMode::None);
++        if (auto surface = doTestFormats(sortedFormats, MultiGpuImportMode::None)) {
++            return surface;
++        }
+     }
+     // special case, we're using different display devices but the same render device
+     const auto device = m_gpu->renderDevice();

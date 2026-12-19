@@ -174,9 +174,13 @@ in {
     # default where a light sensor with a colour channel is present), fed by
     # iio-sensor-proxy's ColorTemperature. The same
     # patch is in fedora-aurora's and alarm-aurora's kwin packages.
+    # Also allow EglGbmLayerSurface::createSurface() to fall through to
+    # MultiGpuImportMode::DumbBuffer when direct scanout fails (e.g. simpledrm /
+    # llvmpipe / early renderD128).
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
+        ./patches/kwin-drm-dumb-buffer-fallback.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
