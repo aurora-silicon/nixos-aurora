@@ -70,7 +70,9 @@ def previous_commit(state, repository, tag):
         return entry['commit']
     releases = lib.gh_api(f'repos/{repository}/releases?per_page=100')
     current = next(r for r in releases if r['tag_name'] == tag)
-    older = sorted((r for r in releases if TAG.fullmatch(r['tag_name']) and r['created_at'] < current['created_at']),
+    older = sorted((r for r in releases
+                    if TAG.fullmatch(r['tag_name']) and '.part' not in r['tag_name']
+                    and r['created_at'] < current['created_at']),
                    key=lambda r: r['created_at'])
     return older[-1]['target_commitish'] if older else None
 
