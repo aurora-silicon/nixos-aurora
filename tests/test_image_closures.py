@@ -158,10 +158,17 @@ class ImageClosuresTests(unittest.TestCase):
         steps = [job.index(marker) for marker in (
             'scripts/import-build-cache.py --output build-import.json --image-channel',
             'scripts/verify-image-closure.py --proof build-import.json',
-            'nix flake check --max-jobs 1',
+            'nix flake check --no-build',
             'bash scripts/build-image',
             'subject-path: out/*-filesystems.tar.zst')]
         self.assertEqual(steps, sorted(steps))
+
+    def test_auto_chain_rollout_is_opt_in_and_guards_edge_runs(self):
+        workflow = (module.ROOT / '.github/workflows/auto-chain-rollout.yml').read_text()
+        self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", workflow)
+        self.assertIn('Publish current native Nix cache snapshot', workflow)
+        self.assertIn('Native Aurora NixOS images', workflow)
+        self.assertIn('Attest Edge image proof', workflow)
 
 if __name__ == '__main__':
     unittest.main()
