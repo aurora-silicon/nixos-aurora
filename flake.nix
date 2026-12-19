@@ -60,7 +60,9 @@
           plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
-          gnome-settings-daemon gnome-control-center fwupd;
+          gnome-settings-daemon gnome-control-center gnome-shell gnome-initial-setup
+          fwupd udisks networkmanager xdg-desktop-portal-gtk lsp-plugins nqptp;
+        gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
@@ -105,6 +107,11 @@
         flatpak-gl = pkgs.aurora-flatpak-gl;
         flatpak-gl-edge = pkgs.auroraEdgePackages.aurora-flatpak-gl;
         kwin = pkgs.kdePackages.kwin;
+        kinfocenter = pkgs.kdePackages.kinfocenter;
+        ksystemstats = pkgs.kdePackages.ksystemstats;
+        plasma-setup = pkgs.kdePackages.plasma-setup;
+        plasma-workspace = pkgs.kdePackages.plasma-workspace;
+        discover = pkgs.kdePackages.discover;
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;

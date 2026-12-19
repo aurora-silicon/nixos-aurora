@@ -20,10 +20,11 @@ WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
 # Preserve the package allowlist shared by the planner and receipt verifier.
 GCP_PACKAGES = frozenset({
-    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
-    'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
-    'pipewire', 'plymouth', 'rusticl', 'kernel-edge', 'mesa-edge', 'lavapipe-edge',
-    'rusticl-edge',
+    'aura', 'discover', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
+    'kernel', 'ksystemstats', 'kwin', 'lavapipe', 'libfprint',
+    'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
+    'networkmanager', 'pipewire', 'plasma-workspace', 'plymouth', 'rusticl',
+    'udisks', 'kernel-edge', 'mesa-edge', 'lavapipe-edge', 'rusticl-edge',
 })
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
