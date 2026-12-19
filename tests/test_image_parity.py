@@ -134,6 +134,14 @@ class ImageParityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not carry apple-pmp, appledrm$'):
             self.check()
 
+    def test_display_audio_dma_must_be_in_the_actual_initrd(self):
+        self.write_initrd(name for name in module.INITRD_MODULES if name != 'apple-admac')
+        with self.assertRaisesRegex(ValueError, 'does not carry apple-admac$'):
+            self.check()
+        splash = (ROOT / 'modules/boot-splash.nix').read_text()
+        self.assertIn('*-display-admac', splash)
+        self.assertIn('*-dcp-iboot', splash)
+
     def test_initrd_module_files_may_spell_dashes_as_underscores(self):
         self.write_initrd(name.replace('-', '_') for name in module.INITRD_MODULES)
         self.check()

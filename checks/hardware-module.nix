@@ -72,9 +72,9 @@ let
     assert lib.assertMsg (!baseHost.config.boot.initrd.systemd.tpm2.enable)
       "nixosModules.hardware must default boot.initrd.systemd.tpm2.enable to false on Apple Silicon";
     assert lib.assertMsg (lib.all (m: lib.elem m baseHost.config.boot.initrd.availableKernelModules)
-      [ "apple-pmp" "mux-apple-display-crossbar" "appledrm" "i2c-pasemi-platform" "tps6598x" "phy-apple-atc"
+      [ "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm" "i2c-pasemi-platform" "tps6598x" "phy-apple-atc"
         "phy-ti-cd2e22" "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ])
-      "nixosModules.hardware must bring the display chain and every external display's PHY up in the initrd";
+      "nixosModules.hardware must bring the display chain, display ADMAC and every external display's PHY up in the initrd";
     assert lib.assertMsg (edgeHost.config.boot.kernelPackages.kernel.drvPath == pkgs.auroraEdgePackages.linux-asahi.kernel.drvPath)
       "aurora.hardware.edge = true must select Aurora's cached Edge kernel";
     assert lib.assertMsg (edgeHost.config.hardware.graphics.package.drvPath == pkgs.auroraEdgePackages.mesa.drvPath)

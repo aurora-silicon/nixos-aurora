@@ -103,6 +103,8 @@ let
         "every external display's DP PHY comes up with the display, as on Fedora and ALARM" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
+        "the display audio DMA controller comes up with the display so isochronous DARTs can runtime-suspend" =
+          lib.elem "apple-admac" config.boot.initrd.availableKernelModules;
         "the PipeWire daemon carries the filter-graph volume and latency fixes" = let
           package = config.services.pipewire.package;
           patched = suffix: lib.any (patch: lib.hasSuffix suffix (toString patch)) (package.patches or [ ]);
