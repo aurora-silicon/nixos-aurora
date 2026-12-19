@@ -1,0 +1,140 @@
+From 74908b53970d3f6006e8fb8d8d6e05f9cc50c47b Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Fri, 18 Dec 2026 14:42:49 +1100
+Subject: [PATCH] kms/impl-device: Reschedule deferred cursor updates after
+ page flip
+
+When a hardware cursor moves while a page flip is already in flight,
+MetaKmsCursorManager marks the cursor plane invalidated and calls
+meta_kms_impl_device_schedule_process(). Because cursor-only updates
+are injected lazily by the update filter rather than queued in
+crtc_frame->pending_update, two paths drop the deferred update:
+
+1. With the deadline timer active, meta_kms_impl_device_schedule_process()
+   returns early while crtc_frame->pending_page_flip is set without
+   recording that a process was requested. When the in-flight flip
+   completes, notify_crtc_frame_ready() returns early on
+   !crtc_frame->pending_update and never reschedules processing.
+
+2. On the fallback flush path, meta_onscreen_native_finish_frame()
+   records onscreen_native->needs_flush and returns IDLE while
+   onscreen_native->posted_frame is non-NULL, and
+   maybe_post_next_frame_if_gl_finished() never schedules a flush update
+   when posted_frame clears with no next_frame queued.
+
+Under 125 Hz pointer input on a 120 Hz ProMotion panel, every beat
+collision with an in-flight flip strands the cursor update for a full
+input period (~8 ms), causing periodic 12.5 ms (80 Hz) steps and
+leaving the final cursor position stale if motion stops during a flip.
+
+Track pending_schedule_process on CrtcFrame and re-invoke
+meta_kms_impl_device_schedule_process() from notify_crtc_frame_ready()
+when set, and reschedule a flush update from
+maybe_post_next_frame_if_gl_finished() when needs_flush remains set
+after posted_frame clears.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/backends/native/meta-kms-impl-device.c | 16 ++++++++++++++--
+ src/backends/native/meta-onscreen-native.c | 15 ++++++++++++++-
+ 2 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
+index a348978..5f51e61 100644
+--- a/src/backends/native/meta-kms-impl-device.c
++++ b/src/backends/native/meta-kms-impl-device.c
+@@ -68,6 +68,7 @@ typedef struct _CrtcDeadline
+   MetaKmsUpdate *pending_update;
+   gboolean await_flush;
+   gboolean pending_page_flip;
++  gboolean pending_schedule_process;
+   int64_t kms_ready_time_us;
+ 
+   struct {
+@@ -1463,11 +1464,13 @@ static void
+ notify_crtc_frame_ready (CrtcFrame *crtc_frame)
+ {
+   MetaKmsCrtc *crtc = crtc_frame->crtc;
++  gboolean pending_schedule_process = crtc_frame->pending_schedule_process;
+ 
+   crtc_frame->pending_page_flip = FALSE;
+   crtc_frame->deadline.is_deadline_page_flip = FALSE;
++  crtc_frame->pending_schedule_process = FALSE;
+ 
+-  if (!crtc_frame->pending_update)
++  if (!crtc_frame->pending_update && !pending_schedule_process)
+     return;
+ 
+   if (crtc_frame->await_flush)
+@@ -1551,6 +1554,7 @@ crtc_page_flip_feedback_mode_set_fallback (MetaKmsCrtc *crtc,
+   CrtcFrame *crtc_frame = user_data;
+ 
+   crtc_frame->pending_page_flip = FALSE;
++  crtc_frame->pending_schedule_process = FALSE;
+ }
+ 
+ static void
+@@ -1561,6 +1565,7 @@ crtc_page_flip_feedback_discarded (MetaKmsCrtc  *crtc,
+   CrtcFrame *crtc_frame = user_data;
+ 
+   crtc_frame->pending_page_flip = FALSE;
++  crtc_frame->pending_schedule_process = FALSE;
+ }
+ 
+ static const MetaKmsPageFlipListenerVtable crtc_page_flip_listener_vtable = {
+@@ -1661,6 +1666,7 @@ do_process (MetaKmsImplDevice *impl_device,
+       meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED)
+     {
+       crtc_frame->pending_page_flip = TRUE;
++      crtc_frame->pending_schedule_process = FALSE;
+       meta_kms_feedback_set_ready_time_us (feedback,
+                                            crtc_frame->kms_ready_time_us);
+     }
+@@ -2290,7 +2296,12 @@ meta_kms_impl_device_schedule_process (MetaKmsImplDevice *impl_device,
+   if (is_using_deadline_timer (impl_device))
+     {
+       if (crtc_frame->pending_page_flip)
+-        return;
++        {
++          crtc_frame->pending_schedule_process = TRUE;
++          return;
++        }
++
++      crtc_frame->pending_schedule_process = FALSE;
+ 
+       if (ensure_deadline_timer_armed (impl_device, crtc_frame))
+         return;
+@@ -2353,6 +2364,7 @@ disarm_all_frame_sources (MetaKmsImplDevice *impl_device)
+       crtc_frame->deadline.is_deadline_page_flip = FALSE;
+       crtc_frame->await_flush = FALSE;
+       crtc_frame->pending_page_flip = FALSE;
++      crtc_frame->pending_schedule_process = FALSE;
+       disarm_crtc_frame_deadline_timer (crtc_frame);
+ 
+       discard_update (impl_device, &crtc_frame->pending_update);
+diff --git a/src/backends/native/meta-onscreen-native.c b/src/backends/native/meta-onscreen-native.c
+index 3c85bb2..a1d56c3 100644
+--- a/src/backends/native/meta-onscreen-native.c
++++ b/src/backends/native/meta-onscreen-native.c
+@@ -250,7 +250,20 @@ maybe_post_next_frame_if_gl_finished (CoglOnscreen *onscreen)
+   ClutterFrame *frame = onscreen_native->next_frame;
+ 
+   if (frame == NULL)
+-    return;
++    {
++      if (onscreen_native->needs_flush &&
++          !onscreen_native->posted_frame &&
++          onscreen_native->view)
++        {
++          ClutterStageView *stage_view = CLUTTER_STAGE_VIEW (onscreen_native->view);
++          ClutterFrameClock *frame_clock =
++            clutter_stage_view_get_frame_clock (stage_view);
++
++          if (frame_clock)
++            clutter_frame_clock_schedule_flush_update (frame_clock);
++        }
++      return;
++    }
+ 
+   if (render_source &&
+       g_hash_table_contains (render_source->frames, frame) &&
