@@ -37,6 +37,11 @@ let
     modules = [ { aurora.secureBoot.keyDir = "${builtins.storeDir}/unsafe-keys"; } ];
   };
   upgradePackage = installed.pkgs.aurora-speaker-upgrade;
+  withoutProres = installed.extendModules {
+    modules = [ { aurora.video.proresV4l2 = false; } ];
+  };
+  proresFfmpeg = installed.pkgs.aurora-ffmpeg;
+  gstPluginPath = config: config.environment.sessionVariables.GST_PLUGIN_PATH_1_0 or null;
   # avd-fw 6062e851, whose 0x12000-byte v4 image the T8122 (M3) device tree
   # of linux#2586 no longer fits.
   olderAvdFirmware = installed.extendModules {
@@ -142,6 +147,15 @@ assert lib.assertMsg
     && minimalWithFraming.config.aurora.cameraDenoise.package.enableFraming
     && !kdeWithoutFraming.config.aurora.cameraDenoise.package.enableFraming)
   "aurora.cameraDenoise.framing.enable must toggle between the framing and lean camera-denoise packages";
+assert lib.assertMsg
+  (lib.elem proresFfmpeg installed.config.environment.systemPackages
+    && builtins.match "/nix/store/[^/:]+-aurora-gst-video4linux2/lib/gstreamer-1.0" (gstPluginPath installed.config) != null
+    && !(installed.config.environment.sessionVariables ? GST_PLUGIN_SYSTEM_PATH_1_0))
+  "Every profile must install aurora-ffmpeg and put only the patched video4linux2 plugin on GST_PLUGIN_PATH_1_0";
+assert lib.assertMsg
+  (!(lib.elem proresFfmpeg withoutProres.config.environment.systemPackages)
+    && gstPluginPath withoutProres.config == null)
+  "Turning aurora.video.proresV4l2 off must leave FFmpeg and the GStreamer plugin path unchanged";
 assert lib.assertMsg
   ((awdl.config.environment.etc.${awdlSleepHook}.source or null)
       == "${awdl.pkgs.omdrop-awdl}/lib/systemd/system-sleep/omdrop-awdl"
