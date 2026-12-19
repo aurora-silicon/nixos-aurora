@@ -19,12 +19,16 @@ WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
 # Preserve the package allowlist shared by the planner and receipt verifier.
+# Keep plasma-workspace and udisks on sandboxed hosted runners: Namespace
+# runners auto-disable Nix sandboxing, which leaks Ubuntu's /etc/os-release into
+# plasma-workspace's CMake (tripping UBUNTU_PACKAGEKIT alongside
+# GLIBC_LOCALE_PREGENERATED) and stalls udisks's build.
 GCP_PACKAGES = frozenset({
     'aura', 'discover', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
     'kernel', 'ksystemstats', 'kwin', 'lavapipe', 'libfprint',
     'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
-    'networkmanager', 'pipewire', 'plasma-workspace', 'plymouth', 'rusticl',
-    'udisks', 'kernel-edge', 'mesa-edge', 'lavapipe-edge', 'rusticl-edge',
+    'networkmanager', 'pipewire', 'plymouth', 'rusticl',
+    'kernel-edge', 'mesa-edge', 'lavapipe-edge', 'rusticl-edge',
 })
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
