@@ -69,6 +69,11 @@ let
       "nixosModules.hardware must ensure systemd stage-1 initrd is enabled so aurora-vendor-firmware runs";
     assert lib.assertMsg (baseHost.config.boot.initrd.systemd.services ? aurora-vendor-firmware)
       "nixosModules.hardware must register aurora-vendor-firmware in stage-1 initrd";
+    assert lib.assertMsg (lib.all (host:
+      lib.all (m: lib.elem m host.config.boot.initrd.availableKernelModules)
+        [ "dwc3-apple" "phy-apple-atc" "tps6598x" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ]
+    ) [ baseHost edgeHost ])
+      "nixosModules.hardware must include the USB-C keyboard chain for early root unlock";
     assert lib.assertMsg (!baseHost.config.boot.initrd.systemd.tpm2.enable)
       "nixosModules.hardware must default boot.initrd.systemd.tpm2.enable to false on Apple Silicon";
     assert lib.assertMsg (lib.all (m: lib.elem m baseHost.config.boot.initrd.availableKernelModules)
