@@ -96,6 +96,13 @@ let
       && !(kde.systemd.services ? display-manager);
     "the KDE greeter waits for the disk step" = lib.elem "aurora-firstboot.service" greeter.after
       && greeter.unitConfig.ConditionPathExists == "!/var/lib/aurora/firstboot/pending";
+    "graphical display managers wait for the Apple GPU render node" =
+      lib.elem "aurora-gpu-ready.service" greeter.after
+      && lib.elem "aurora-gpu-ready.service" greeter.wants
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.wants
+      && lib.elem "aurora-gpu-ready.service" kde.systemd.services.plymouth-quit.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.plymouth-quit.after;
     "Plasma Login may log the setup user in automatically: no UID floor" = autologinAuth != [ ]
       && !(lib.any (lib.hasInfix "pam_succeed_if.so") autologinAuth);
     "Plasma Login reads Plasma Setup's autologin from /etc/plasmalogin.conf.d" =
