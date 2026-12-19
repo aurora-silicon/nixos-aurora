@@ -20,6 +20,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 15
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      pool: ${{ steps.plan.outputs.pool }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      - id: plan
+        name: Select changed derivations from committed Git flakes
+        run: python3 scripts/ci-plan.py >> "$GITHUB_OUTPUT"
+
   evaluate:
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
@@ -28,9 +53,6 @@ jobs:
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
     timeout-minutes: 60
-    outputs:
-      packages: ${{ steps.plan.outputs.packages }}
-      pool: ${{ steps.plan.outputs.pool }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -57,9 +79,6 @@ jobs:
           path: result-docs/share/doc/aurora/
           if-no-files-found: error
           retention-days: 30
-      - id: plan
-        name: Select changed derivations from committed Git flakes
-        run: python3 scripts/ci-plan.py >> "$GITHUB_OUTPUT"
       - name: Evaluate all profiles and hardware packages
         run: |
           nix flake check --no-build
@@ -166,8 +185,8 @@ jobs:
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
   hardware:
-    needs: evaluate
-    if: needs.evaluate.outputs.packages != '[]'
+    needs: plan
+    if: needs.plan.outputs.packages != '[]'
     # FEX guest Mesa contains x86 code. All other hosted packages build on ARM.
     runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Firefox takes hours on the 4-core runner.
@@ -180,7 +199,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
     steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -268,8 +287,8 @@ jobs:
   pool:
     # The cache verifier resolves this display name for both old and new runs.
     name: hardware (${{ matrix.package }})
-    needs: evaluate
-    if: needs.evaluate.outputs.pool != '[]'
+    needs: plan
+    if: needs.plan.outputs.pool != '[]'
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
@@ -282,5 +301,5 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        package: ${{ fromJSON(needs.evaluate.outputs.pool) }}
+        package: ${{ fromJSON(needs.plan.outputs.pool) }}
     steps: *package-steps

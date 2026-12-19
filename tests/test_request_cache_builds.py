@@ -154,6 +154,45 @@ class RequestCacheBuildsTests(unittest.TestCase):
         self.assertEqual(decision['action'], 'dispatch')
         self.assertEqual(decision['packages'], ['aura'])
 
+    def test_split_plan_job_counts_in_flight_hardware_while_evaluate_runs(self):
+        active = [{'id': 305, 'event': 'push', 'head_sha': HEAD, 'status': 'in_progress'}]
+        jobs = {305: [
+            {'name': 'plan', 'status': 'completed', 'conclusion': 'success'},
+            {'name': 'evaluate', 'status': 'in_progress', 'conclusion': None},
+            {'name': 'hardware (aura)', 'status': 'in_progress', 'conclusion': None},
+        ]}
+        decision = module.plan_rebuild(
+            ['aura', 'uboot'], active, jobs.__getitem__,
+            head_sha=HEAD, is_ancestor=lambda *_: True,
+        )
+        self.assertEqual(decision['action'], 'dispatch')
+        self.assertEqual(decision['in_flight'], ['aura'])
+        self.assertEqual(decision['packages'], ['uboot'])
+
+    def test_split_plan_job_does_not_count_coverage_after_evaluate_fails(self):
+        active = [{'id': 306, 'event': 'push', 'head_sha': HEAD, 'status': 'in_progress'}]
+        jobs = {306: [
+            {'name': 'plan', 'status': 'completed', 'conclusion': 'success'},
+            {'name': 'evaluate', 'status': 'completed', 'conclusion': 'failure'},
+            {'name': 'hardware (aura)', 'status': 'in_progress', 'conclusion': None},
+        ]}
+        decision = module.plan_rebuild(
+            ['aura'], active, jobs.__getitem__,
+            head_sha=HEAD, is_ancestor=lambda *_: True,
+        )
+        self.assertEqual(decision['action'], 'dispatch')
+        self.assertEqual(decision['in_flight'], [])
+        self.assertEqual(decision['packages'], ['aura'])
+
+    def test_checks_workflow_runs_hardware_from_plan_in_parallel_with_evaluate(self):
+        text = (ROOT / '.github/workflows/checks.yml').read_text()
+        self.assertIn('\n  plan:\n', text)
+        hardware, pool = text.split('  hardware:\n')[1].split('  pool:\n')
+        self.assertIn('needs: plan', hardware)
+        self.assertIn('needs.plan.outputs.packages', hardware)
+        self.assertIn('needs: plan', pool)
+        self.assertIn('needs.plan.outputs.pool', pool)
+
     def test_active_main_runs_filters_completed_pr_and_fork_runs(self):
         payload = {'workflow_runs': [
             {'id': 1, 'status': 'completed', 'event': 'push', 'head_branch': 'main',
