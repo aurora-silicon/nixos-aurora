@@ -168,6 +168,8 @@ in
     (lib.mkIf cfg.substituter.enable {
       nix.settings.extra-substituters = [ "https://pkgs.aurorasilicon.org/nixos-aurora/cache" ];
       nix.settings.extra-trusted-public-keys = [ (lib.removeSuffix "\n" (builtins.readFile ../keys/cache.pub)) ];
+      nix.settings.http-connections = lib.mkDefault 8;
+      nix.settings.trusted-users = [ "@wheel" ];
     })
 
     (lib.mkIf cfg.kernel.enable {

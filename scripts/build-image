@@ -157,6 +157,7 @@ edge = '  aurora.edge.enable = true;\n' if sys.argv[5] == 'edge' else ''
               aurora.inputs.apple-silicon.overlays.default
               aurora.overlays.default
             ];
+            nix.registry.nixpkgs.flake = aurora.inputs.nixpkgs.lib.mkDefault aurora.inputs.nixpkgs;
           }
           # Hardware and installer layout (keep this import).
           ./machine.nix
