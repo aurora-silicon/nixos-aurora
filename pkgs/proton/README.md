@@ -1,6 +1,6 @@
 # Aurora Proton for ARM64
 
-This package replaces Wine's `ntdll.so`, `winepulse.so`, both FEX Wine pairs, and
+This package replaces Wine's `ntdll.so`, `winepulse.so`, `win32u.so`, both FEX Wine pairs, and
 `vkd3d-proton`'s `d3d12.dll` and `d3d12core.dll` in GE-Proton11-9's native AArch64
 release.
 The internal Steam compatibility-tool name is `Aurora-Proton11-9`.
@@ -17,6 +17,13 @@ library before replacing it.
 up to 7.1 on wider endpoints. This avoids distorted audio in Buck Up and Drive!
 on 7.1.4 devices. Stereo, 5.1 and 7.1 endpoints and the host channel map
 remain unchanged. Packaging checks WinePulse against GE's Unix interface.
+
+`proton/wine-win32u-vulkan-vr-ext-null-guard.patch` (from the pinned
+`aurora-steam-native` revision) guards `parse_instance_extensions()` and
+`parse_device_extensions()` in `dlls/win32u/vulkan.c` against `NULL` `getenv()`
+results when OpenXR environment variables are unset. `ntdll.nix` enables
+FreeType, Fontconfig, D-Bus, EGL and Vulkan configure checks so rebuilt
+`win32u.so` retains all GE-Proton11-9 runtime `dlopen` SONAMEs and Unix ABI.
 
 `fex-wine.nix` reuses the host FEX source and submodules from the root
 `sources.json`. The Proton manifest adds LLVM-MinGW, fmt and xxHash.
@@ -37,6 +44,7 @@ The recipes were adapted, with the owner's authorization, from
 The signal fix retains its author attribution and LGPL-2.1-or-later license.
 The package retains GE's licenses alongside `aurora-wine-LGPL-2.1`,
 `aurora-wine-sve-guard.patch`, `aurora-wine-pulse-cap-8ch.patch`,
+`aurora-wine-win32u-vulkan-vr-ext-null-guard.patch`,
 `aurora-fex-LICENSE`, `aurora-vkd3d-proton-LICENSE`, `aurora-vkd3d-proton-COPYING`,
 `aurora-dxil-spirv-LICENSE.MIT` and `aurora-dxbc-spirv-LICENSE`.
 

@@ -1,7 +1,7 @@
 From: Aurora NixOS maintainers
 Subject: [PATCH] fex-vk: support NixOS opengl-driver ICDs, Nix store drivers, and provider path
 
-Upstream: aurora-silicon/aurora-steam-native at e5b26caf.
+Upstream: aurora-silicon/aurora-steam-native at 88e471cf.
 License: MIT, matching bin/aurora-fex-vk.
 
 On NixOS, the host Borealis Vulkan ICD lives under /run/opengl-driver/share/vulkan/icd.d/
@@ -12,16 +12,16 @@ FEX guest Mesa provider directory at NixOS's /var/lib/aurora/fex/mesa-rootfs mou
 
 --- a/bin/aurora-fex-vk
 +++ b/bin/aurora-fex-vk
-@@ -27,6 +27,8 @@
- HOST_ICD_CANDIDATES = (
-     "/usr/share/vulkan/icd.d/aurora_icd.aarch64.json",
+@@ -29,6 +29,8 @@
      "/usr/share/vulkan/icd.d/asahi_icd.aarch64.json",
+     "/usr/share/vulkan/icd.d/aurora_icd.json",
+     "/usr/share/vulkan/icd.d/asahi_icd.json",
 +    "/run/opengl-driver/share/vulkan/icd.d/aurora_icd.aarch64.json",
 +    "/run/opengl-driver/share/vulkan/icd.d/asahi_icd.aarch64.json",
  )
- SLR_GUEST_ICDS = (
-     "/usr/lib/pressure-vessel/overrides/share/vulkan/icd.d/aurora_icd.x86_64.json",
-@@ -38,7 +40,7 @@
+ HOST_LIB_SEARCH_DIRS = (
+     "/usr/lib/aarch64-linux-gnu",
+@@ -45,7 +47,7 @@
      "VK_LAYER_VALVE_rpo",
      "VK_LAYER_VALVE_fdm_injection",
  })
@@ -30,9 +30,9 @@ FEX guest Mesa provider directory at NixOS's /var/lib/aurora/fex/mesa-rootfs mou
  MAX_JSON_BYTES = 1 << 20
  MAX_VDF_BYTES = 1 << 20
  MAX_REG_BYTES = 32 << 20
-@@ -95,9 +97,13 @@
+@@ -89,14 +91,18 @@
              usr_variant = "/usr" + normalized
-             if _host_path(host_root, usr_variant).exists():
+             if _host_path(host_root, usr_variant).is_file():
                  normalized = usr_variant
 -        if not normalized.startswith("/usr/"):
 +        if normalized.startswith("/usr/"):
@@ -44,10 +44,29 @@ FEX guest Mesa provider directory at NixOS's /var/lib/aurora/fex/mesa-rootfs mou
 -                f"{candidate}: ICD.library_path {library_path!r} is not under /usr"
 +                f"{candidate}: ICD.library_path {library_path!r} is not under /usr or /nix/store"
              )
- 
          host_lib = _host_path(host_root, normalized)
-@@ -105,7 +111,7 @@
+         if not host_lib.is_file():
+             return None
+-        return normalized, host_lib
++        return slr_library_path, host_lib
+ 
+     if "/" in library_path or "\\" in library_path or library_path in (".", ".."):
+         raise ValueError(
+@@ -107,7 +113,7 @@
+         normalized = f"{search_dir}/{library_path}"
+         host_lib = _host_path(host_root, normalized)
+         if host_lib.is_file():
+-            return normalized, host_lib
++            return "/run/interpreter-host" + normalized, host_lib
+ 
+     return None
+ 
+@@ -130,10 +136,10 @@
+         resolved = _resolve_host_library_path(candidate, icd.get("library_path"), host_root)
+         if resolved is None:
              continue
+-        normalized, host_lib = resolved
++        slr_library_path, host_lib = resolved
  
          slr_icd_entry = {
 -            "library_path": "/run/interpreter-host" + normalized,
@@ -55,7 +74,7 @@ FEX guest Mesa provider directory at NixOS's /var/lib/aurora/fex/mesa-rootfs mou
              "library_arch": str(icd.get("library_arch", "64")),
          }
          if icd.get("api_version"):
-@@ -704,9 +710,12 @@
+@@ -732,9 +738,12 @@
          out["PRESSURE_VESSEL_EMULATOR"] = str(derived_emu_path)
  
      existing_ro = out.get("PRESSURE_VESSEL_FILESYSTEMS_RO", "")

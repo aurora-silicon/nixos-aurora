@@ -16,10 +16,22 @@
   libpulseaudio,
   alsa-lib,
   udev,
+  freetype,
+  fontconfig,
+  dbus,
+  libglvnd,
+  vulkan-loader,
 }:
 let
+  rootPins = builtins.fromJSON (builtins.readFile ../../sources.json);
   pin = builtins.fromJSON (builtins.readFile ./sources.json);
   source = name: fetchurl pin.archives.${name};
+  steamNativePin = rootPins.aurora-steam-native;
+  steamNativeArchive = fetchurl {
+    name = "aurora-steam-native-${steamNativePin.commit}.tar.gz";
+    url = steamNativePin.source_url;
+    hash = steamNativePin.nix_hash;
+  };
   vkXml = source "vk-xml";
   videoXml = source "video-xml";
   geSource = source "ge-source";
@@ -31,7 +43,7 @@ stdenv.mkDerivation {
   inherit (pin) version;
   src = source "wine";
   nativeBuildInputs = [ autoconf bison flex perl python3 pkg-config patchelf clang-unwrapped lld llvm util-linux ];
-  buildInputs = [ libpulseaudio alsa-lib udev ];
+  buildInputs = [ libpulseaudio alsa-lib udev freetype fontconfig dbus libglvnd vulkan-loader ];
   configurePhase = ''
     runHook preConfigure
     export XDG_CACHE_HOME="$TMPDIR/cache"
@@ -61,35 +73,59 @@ stdenv.mkDerivation {
     cd "$wineSource"
     patch -Np1 < ${./wine-sve-guard.patch}
     patch -Np1 < ${./wine-pulse-cap-8ch.patch}
+    tar -xzOf ${steamNativeArchive} \
+      "aurora-steam-native-${steamNativePin.commit}/proton/wine-win32u-vulkan-vr-ext-null-guard.patch" \
+      > "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
+    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
     perl tools/make_requests
     perl tools/make_specfiles
     (cd dlls/winevulkan && python3 make_vulkan -x ${vkXml} -X ${videoXml})
     autoreconf -if
     mkdir build
     cd build
-    ../configure --enable-archs=aarch64 --disable-tests --without-x --without-freetype --without-fontconfig \
+    ../configure --enable-archs=aarch64 --disable-tests --without-x --without-wayland \
+      --with-freetype --with-fontconfig --with-dbus --with-opengl --with-vulkan \
       --with-pulse --with-udev --with-alsa
+    for macro in \
+      'SONAME_LIBFREETYPE "libfreetype.so.6"' \
+      'SONAME_LIBFONTCONFIG "libfontconfig.so.1"' \
+      'SONAME_LIBDBUS_1 "libdbus-1.so.3"' \
+      'SONAME_LIBEGL "libEGL.so.1"' \
+      'SONAME_LIBVULKAN "libvulkan.so.1"'; do
+      grep -Fq "#define $macro" include/config.h || {
+        echo "missing expected Wine configure definition: #define $macro" >&2
+        exit 1
+      }
+    done
     runHook postConfigure
   '';
   buildPhase = ''
     runHook preBuild
-    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so
+    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so dlls/win32u/win32u.so
     runHook postBuild
   '';
   installPhase = ''
     mkdir -p "$out/lib"
     cp dlls/ntdll/ntdll.so "$out/lib/ntdll.so"
     cp dlls/winepulse.drv/winepulse.so "$out/lib/winepulse.so"
+    cp dlls/win32u/win32u.so "$out/lib/win32u.so"
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
-    patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so"
+    install -Dm644 "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch" \
+      "$out/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch"
+    patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so" "$out/lib/win32u.so"
     # Nix glibc links -pthread to a compatibility DSO. GE and our glibc
     # resolve the pthread symbols in libc. Keep GE's exact dependency set.
-    LC_ALL=C readelf --version-info --wide "$out/lib/winepulse.so" > winepulse.versions
-    if grep -Fq 'File: libpthread.so.0' winepulse.versions; then
-      echo "WinePulse requires versioned symbols from libpthread.so.0" >&2
-      exit 1
-    fi
-    patchelf --remove-needed libpthread.so.0 "$out/lib/winepulse.so"
+    for lib in winepulse.so win32u.so; do
+      LC_ALL=C readelf --version-info --wide "$out/lib/$lib" > "$lib.versions"
+      if grep -Fq 'File: libpthread.so.0' "$lib.versions"; then
+        echo "$lib requires versioned symbols from libpthread.so.0" >&2
+        exit 1
+      fi
+      patchelf --remove-needed libpthread.so.0 "$out/lib/$lib"
+    done
+    for soname in libfreetype.so.6 libfontconfig.so.1 libdbus-1.so.3 libEGL.so.1 libvulkan.so.1 liblsteamclient_overlay_bridge.so.1; do
+      grep -aFq "$soname" "$out/lib/win32u.so"
+    done
   '';
   dontStrip = true;
 }

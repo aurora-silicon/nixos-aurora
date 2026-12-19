@@ -107,6 +107,10 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertIn('rootPins.aurora-steam-native', recipe)
         self.assertIn('rootPins.fex-emu.extra_sources.Vulkan-Headers', recipe)
         self.assertNotIn(self.pins['aurora-steam-native']['commit'], recipe)
+        ntdll = (ROOT / 'pkgs/proton/ntdll.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json', ntdll)
+        self.assertIn('rootPins.aurora-steam-native', ntdll)
+        self.assertNotIn(self.pins['aurora-steam-native']['commit'], ntdll)
 
     def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
