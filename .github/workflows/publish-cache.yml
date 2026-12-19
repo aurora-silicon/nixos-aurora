@@ -95,7 +95,7 @@ jobs:
           set -euo pipefail
           if [[ -z $BASE_RELEASE ]]; then
             BASE_RELEASE=$("$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '[.[] | select(.tag_name | startswith("cache-"))] | sort_by(.created_at) | last | .tag_name')
+              --jq '[.[] | select((.tag_name | startswith("cache-")) and (.tag_name | contains(".part") | not))] | sort_by(.created_at) | last | .tag_name')
           fi
           [[ $BASE_RELEASE =~ ^cache-[A-Za-z0-9._-]+$ ]]
           echo "tag=$BASE_RELEASE" >> "$GITHUB_OUTPUT"
@@ -387,7 +387,8 @@ jobs:
         with:
           name: dry-run-cache-key
           path: dry-run-key
-      - name: Verify every signature and NAR with Nix, then prepare the release
+      - id: prepare
+        name: Verify every signature and NAR with Nix, then prepare the release
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_RELEASE: ${{ needs.plan.outputs.base-release }}
@@ -418,21 +419,63 @@ jobs:
             cp candidate-cache.json publication/assets/native-input-proof.json
           fi
           (cd publication/assets && sha256sum -- * > ../SHA256SUMS) && mv publication/SHA256SUMS publication/assets/
+          shards=0
+          if [[ -d publication/shards ]]; then
+            for shard in publication/shards/part*; do
+              [[ -d $shard ]] || continue
+              shards=$((shards + 1))
+              (cd "$shard" && sha256sum -- * > ../SHA256SUMS.part) && mv publication/shards/SHA256SUMS.part "$shard/SHA256SUMS"
+            done
+          fi
+          if (( shards > 4 )); then
+            echo "Too many cache release shards ($shards > 4); extend publish-cache.yml attestation steps." >&2
+            exit 1
+          fi
+          for i in 1 2 3 4; do
+            [[ -d publication/shards/part$i ]] && val=true || val=false
+            echo "has_part${i}=${val}" >> "$GITHUB_OUTPUT"
+          done
           {
             echo "### Cache ${RELEASE_TAG}$([[ $DRY_RUN == true ]] && echo ' (dry run)')"
             echo
-            echo "Nix verified every NAR and signature; $(jq '.paths | length' publication/assets/manifest.json) paths, $(find publication/assets -name '*.nar.*' | wc -l) new NARs."
+            echo "Nix verified every NAR and signature; $(jq '.paths | length' publication/assets/manifest.json) paths, $(find publication -name '*.nar.*' | wc -l) new NARs ($((shards + 1)) release(s))."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: needs.plan.outputs.dry-run != 'true'
         with:
           subject-checksums: publication/assets/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.plan.outputs.dry-run != 'true' && steps.prepare.outputs.has_part1 == 'true'
+        with:
+          subject-checksums: publication/shards/part1/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.plan.outputs.dry-run != 'true' && steps.prepare.outputs.has_part2 == 'true'
+        with:
+          subject-checksums: publication/shards/part2/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.plan.outputs.dry-run != 'true' && steps.prepare.outputs.has_part3 == 'true'
+        with:
+          subject-checksums: publication/shards/part3/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.plan.outputs.dry-run != 'true' && steps.prepare.outputs.has_part4 == 'true'
+        with:
+          subject-checksums: publication/shards/part4/SHA256SUMS
       - name: Publish immutable signed cache assets
         if: needs.plan.outputs.dry-run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
         run: |
+          set -euo pipefail
+          # Publish overflow NAR shards before the primary snapshot release so the
+          # primary tag never resolves before all of its NAR transports exist.
+          for i in 1 2 3 4; do
+            shard="publication/shards/part${i}"
+            [[ -d $shard ]] || continue
+            "$GITHUB_WORKSPACE/scripts/gh-retry" release create "${RELEASE_TAG}.part${i}" "$shard"/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --title "Aurora NixOS ${RELEASE_TAG} (NAR shard ${i})" \
+              --notes "Overflow signed NAR shard ${i} for ${RELEASE_TAG} (keeps each GitHub Release under the 1,000-asset and 1,024-attestation-subject limits)."
+          done
           "$GITHUB_WORKSPACE/scripts/gh-retry" release create "$RELEASE_TAG" publication/assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "Aurora NixOS $RELEASE_TAG" \
             --notes 'Current native hardware outputs and signed cache assets, with a GitHub build provenance attestation (SHA256SUMS). Public cache activation separately verifies every signature and NAR over HTTP; physical installation qualification is separate.'
