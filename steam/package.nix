@@ -11,7 +11,7 @@ stdenvNoCC.mkDerivation {
   version = "0-aurora-${builtins.substring 0 7 commit}";
   inherit src;
   nativeBuildInputs = [ desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
-  patches = [ ./aurora-play-nixos.patch ];
+  patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];
   dontWrapGApps = true;
   buildInputs = [ bash python3 gtk4 libadwaita ];
   nativeCheckInputs = [ python3 ];
@@ -83,6 +83,7 @@ stdenvNoCC.mkDerivation {
     done
     python3 ${./test-play.py} bin/aurora-play
     python3 ${./test-installer.py} install-steam-arm64.py
+    python3 ${./test-fex-vk.py} bin/aurora-fex-vk
     runHook postCheck
   '';
   passthru = { inherit commit; };
