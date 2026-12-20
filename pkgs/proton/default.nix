@@ -55,6 +55,8 @@ stdenvNoCC.mkDerivation {
     install -m644 ${./wine-pulse-cap-8ch.patch} "$out/aurora-wine-pulse-cap-8ch.patch"
     install -m644 ${patchedNtdll}/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch \
       "$out/aurora-wine-win32u-vulkan-vr-ext-null-guard.patch"
+    install -m644 ${patchedNtdll}/share/doc/wine-arm64-yield-spin-backoff.patch \
+      "$out/aurora-wine-arm64-yield-spin-backoff.patch"
     install -m644 ${patchedNtdll}/share/licenses/LGPL-2.1 "$out/aurora-wine-LGPL-2.1"
     install -m644 ${fexWine}/share/licenses/FEX-LICENSE "$out/aurora-fex-LICENSE"
     install -m644 ${vkd3dProton}/share/licenses/vkd3d-proton-LICENSE "$out/aurora-vkd3d-proton-LICENSE"
