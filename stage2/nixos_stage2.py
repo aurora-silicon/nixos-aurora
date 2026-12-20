@@ -50,6 +50,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 
 _spec = importlib.util.spec_from_file_location('bootchain', Path(__file__).resolve().with_name('bootchain.py'))
 bootchain = importlib.util.module_from_spec(_spec)
@@ -122,6 +123,17 @@ class NixosUpdate(bootchain.Update):
     def consume_downgrade_flag(self):
         if self.downgrade_flag.is_file():
             self.downgrade_flag.unlink()
+
+    def uevents(self):
+        # The guard normally ends a stuck trial twelve minutes after boot
+        # (modules/installed.nix). Bound the wait even when run without it.
+        # Check every event, including quiet intervals and unrelated traffic.
+        # A service-wide timeout could interrupt publication on the ESP.
+        deadline = monotonic() + 12 * 60
+        for event in super().uevents():
+            if monotonic() >= deadline:
+                raise Refused('timed out waiting for deferred DT probes')
+            yield event
 
     def wait_for_trial_probes(self):
         # A manually armed trial may have no updater guard to end the wait.

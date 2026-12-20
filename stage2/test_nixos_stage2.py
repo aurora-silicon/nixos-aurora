@@ -846,6 +846,54 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(receipt['sha256'], hashlib.sha256(second).hexdigest())
         self.assertEqual(receipt['dtb_offset'], len(b'AURA'))
 
+    def deferred_trial(self):
+        self.install()
+        self.trial_boot()
+        self.sane()
+        pending = self.put('/sys/kernel/debug/devices_deferred', b'0000:01:00.2\twaiting for supplier\n')
+        device = self.root / 'sys/bus/pci/devices/0000:01:00.2'
+        device.mkdir(parents=True)
+        (device / 'of_node').symlink_to(self.root / 'proc/device-tree')
+        return pending, device
+
+    def commit_with_events(self, events):
+        env = dict(self.env, AURORA_STAGE2_ROOT=str(self.root), AURORA_STAGE2_LOCK=str(self.root / 'lock'),
+                   PATH=os.environ.get('PATH', ''))
+        with patch.dict(os.environ, env, clear=True), patch.object(bootchain.Update, 'uevents', events):
+            return nixos_stage2.main(['commit'])
+
+    def test_commit_waits_for_pci_bind_and_publishes_without_restart(self):
+        pending, device = self.deferred_trial()
+
+        def events(update):
+            yield None
+            pending.write_bytes(b'')
+            yield 'quiet', None  # Off the list while reprobed, still unbound.
+            (device / 'driver').mkdir()
+            yield 'bind', device.name
+
+        self.assertEqual(self.commit_with_events(events), 0)
+        self.assertTrue((device / 'driver').exists())
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.marker.exists())
+
+    def test_probe_deadline_keeps_trial_recoverable_even_with_unrelated_events(self):
+        self.deferred_trial()
+
+        def events(update):
+            yield None
+            yield 'change', 'other'
+            self.fail('kept waiting past the guard interval')
+
+        with patch.object(nixos_stage2, 'monotonic', side_effect=[0, 0, 12 * 60]), patch('sys.stderr') as stderr:
+            self.assertEqual(self.commit_with_events(events), 1)
+        self.assertIn('timed out waiting for deferred', ''.join(call.args[0] for call in stderr.write.call_args_list))
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.candidate.read_bytes(), self.payload)
+        self.assertTrue(self.marker.exists())
+        self.assertFalse(self.prev.exists())
+
     def test_main_waits_outside_the_commit_lock(self):
         self.install()
         self.trial_boot()
