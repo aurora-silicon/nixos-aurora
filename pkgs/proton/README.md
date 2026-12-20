@@ -13,6 +13,13 @@ writing FEX predicates, including SME-only/header-only records. Packaging
 compares the complete exported-symbol sets of the original and replacement
 library before replacing it.
 
+`proton/wine-arm64-yield-spin-backoff.patch` from the pinned
+`aurora-steam-native` revision backs off sustained `NtYieldExecution()` calls
+on Linux ARM64. Short bursts and internal wait yields keep their original
+behavior. The build runs the patch's deterministic tests against the
+prepared Wine source and ships the patch as
+`aurora-wine-arm64-yield-spin-backoff.patch`.
+
 `wine-pulse-cap-8ch.patch` offers games the largest complete standard layout
 up to 7.1 on wider endpoints. This avoids distorted audio in Buck Up and Drive!
 on 7.1.4 devices. Stereo, 5.1 and 7.1 endpoints and the host channel map

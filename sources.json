@@ -352,13 +352,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "8b495979316d04e75e8879c54867dd29cb2424b9",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/8b495979316d04e75e8879c54867dd29cb2424b9",
-    "archive_root": "fex-8b495979316d04e75e8879c54867dd29cb2424b9",
-    "sha256": "a7af025f87931bc9c04a4cb5238fcf264d4d52a9f2d884b9172e3671e85f2a72",
+    "commit": "bd0319370547db0f8586ca1057faa6317ad28398",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/bd0319370547db0f8586ca1057faa6317ad28398",
+    "archive_root": "fex-bd0319370547db0f8586ca1057faa6317ad28398",
+    "sha256": "6aa980434af070ddedc2b30162525ef2b28bf366c9772e8ff120b2f9889c717d",
     "version": "2610",
-    "nix_hash": "sha256-p68CX4eTG8nASky1I4/PJk1NUqny2IS5Fy42cehfKnI=",
-    "submodules_commit": "8b495979316d04e75e8879c54867dd29cb2424b9",
+    "nix_hash": "sha256-aqmAQ0rwcN3twrMBYlJe8rKL82bJdy6P8SCy+YiccX0=",
+    "submodules_commit": "bd0319370547db0f8586ca1057faa6317ad28398",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",
@@ -436,11 +436,11 @@
   },
   "aurora-steam-native": {
     "repository": "https://github.com/aurora-silicon/aurora-steam-native",
-    "commit": "3c5f21ff0b86f2665826304b6bd939290e7acfac",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/3c5f21ff0b86f2665826304b6bd939290e7acfac",
-    "archive_root": "aurora-steam-native-3c5f21ff0b86f2665826304b6bd939290e7acfac",
-    "sha256": "538174eceb437ed84ecb2d499254e0de905fcdd53515048193c2ee65c7fb2780",
-    "nix_hash": "sha256-U4F07OtDfthOyy1JklTg3pBfzdU1FQSBk8LuZcf7J4A="
+    "commit": "048670c2edc9e220a12d503079c1d89843ef4973",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/048670c2edc9e220a12d503079c1d89843ef4973",
+    "archive_root": "aurora-steam-native-048670c2edc9e220a12d503079c1d89843ef4973",
+    "sha256": "46be386010e2fcde1ab4f4ae03d1d4d016580749a3a38db7b6d82460d1f33740",
+    "nix_hash": "sha256-Rr44YBDi/N4atPSuA9HU0BZYB0mjo423ttgkYNHzN0A="
   },
   "aurora-touchid-rearm": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",

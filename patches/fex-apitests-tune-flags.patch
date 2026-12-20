@@ -19,11 +19,12 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
 --- a/unittests/APITests/CMakeLists.txt
 +++ b/unittests/APITests/CMakeLists.txt
-@@ -17,20 +17,25 @@
+@@ -20,21 +20,26 @@
    HostFeatures
    HotSMCPageTracker
    InterruptableConditionVariable
 -  LazyAFP
+   LookupCacheL1
    MemoryNotifyLock
    PatchableDataMasks
    RegisterAllocationSpillSlots
@@ -48,7 +49,7 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  
  foreach(API_TEST ${TESTS})
    add_executable(${API_TEST} ${API_TEST}.cpp)
-@@ -45,11 +50,6 @@
+@@ -49,11 +54,6 @@
  catch_discover_tests(DirectSyscallPassthrough
    TEST_SUFFIX ".DirectSyscallPassthrough.APITest")
  
@@ -60,9 +61,9 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  add_executable(VMATracking VMATracking.cpp)
  target_link_libraries(VMATracking PRIVATE ${LIBS} CommonTools LinuxEmulation Catch2::Catch2WithMain)
  catch_discover_tests(VMATracking
-@@ -69,8 +69,10 @@
- target_include_directories(DiskCache PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
+@@ -77,8 +77,10 @@
  target_include_directories(HardwareTSO PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
+ target_include_directories(LookupCacheL1 PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  target_include_directories(PatchableDataMasks PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
 -target_include_directories(RIPAnchorAndCfinv PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
 -target_include_directories(TinyLeafInline PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
@@ -73,7 +74,7 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  target_include_directories(VectorMemPair PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  target_include_directories(WritePriorityMutex PRIVATE "${CMAKE_SOURCE_DIR}/FEXCore/Source/")
  if (ENABLE_VIXL_DISASSEMBLER)
-@@ -94,4 +96,4 @@
+@@ -103,4 +105,4 @@
  foreach(API_TEST ${TESTS})
    add_dependencies(api_tests ${API_TEST})
  endforeach()
