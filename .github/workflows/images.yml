@@ -89,6 +89,8 @@ jobs:
           # same aura, the MacBook Neo's device tree and one U-Boot member.
           nix build --print-build-logs --out-link result-stage2 "$STAGE2_REF"
           python3 scripts/verify-image-closure.py --proof build-import.json ./system ./installer ./aura ./grub ./result-stage2
+          # That Stage 2 carries the U-Boot commit sources.json pins.
+          python3 scripts/check-boot-pins.py --boot-bin result-stage2/boot.bin
           # dbus-broker logs an error for each D-Bus name it reads twice.
           python3 scripts/dbus-service-names.py ./system
           # checks.yml runs the five NixOS VM lifecycle and Steam tests on

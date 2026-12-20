@@ -598,10 +598,27 @@ in {
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
-  uboot-asahi = prev.uboot-asahi.overrideAttrs (_old: {
+  uboot-asahi = prev.uboot-asahi.overrideAttrs (old: {
     src = source "uboot-aurora";
     version = pins.uboot-aurora.version;
     patches = [ ];
+    # The source key fedora-aurora's uboot-aurora puts in U-Boot's version
+    # (.scmversion): the source commit's UTC commit time, then the commit. The
+    # banner then names the source, so scripts/check-boot-pins.py can refuse a
+    # Stage 2 built from another commit, and the build runs at the commit time
+    # (SOURCE_DATE_EPOCH) like Fedora's. GitHub's archive records the commit
+    # and sets every member's time to its commit time.
+    postPatch = (old.postPatch or "") + ''
+      src_epoch=$(${final.buildPackages.python3.interpreter} -c 'import sys, tarfile
+      with tarfile.open(sys.argv[1]) as archive:
+          member = archive.next()
+          if archive.pax_headers.get("comment") != sys.argv[2]:
+              sys.exit("src is not an archive of commit " + sys.argv[2])
+          print(member.mtime)' "$src" ${pins.uboot-aurora.commit})
+      test -n "$src_epoch"
+      printf -- '-aurora-src.%s-g%.12s\n' "$(date -u -d "@$src_epoch" +%Y%m%d%H%M%S)" ${pins.uboot-aurora.commit} > .scmversion
+      export SOURCE_DATE_EPOCH=$src_epoch
+    '';
   });
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";
