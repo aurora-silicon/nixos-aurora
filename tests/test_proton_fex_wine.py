@@ -97,6 +97,21 @@ class FexWineAbiTests(unittest.TestCase):
                 self.verify()
 
 
+class DxvkAbiTests(unittest.TestCase):
+    def test_ordinal_only_exports_and_empty_slots(self):
+        exports = ('Ordinal: 1\n  Name: Function\n  RVA: 0x1200\n'
+                   'Ordinal: 2\n  Name: \n  RVA: 0x0\n'
+                   'Ordinal: 3\n  Name: \n  RVA: 0x1204\n')
+        with patch.object(module, 'output', return_value=exports):
+            self.assertEqual(module.dxvk_exports('d3d9.dll'), {('1', 'Function'), ('3', '')})
+
+    def test_dxvk_rejects_missing_ordinal(self):
+        with patch.object(module, 'pe_machine', return_value='ARM64'), \
+             patch.object(module, 'dxvk_exports', side_effect=[{('1', 'Function'), ('3', '')}, {('1', 'Function')}]):
+            with self.assertRaisesRegex(ValueError, 'PE exports differ'):
+                module.verify_graphics(Path('ge'), Path('built'), Path('wine'), module.DXVK_DLLS)
+
+
 class Vkd3dProtonAbiTests(unittest.TestCase):
     def setUp(self):
         self.orig = Path('ge/vkd3d-proton/aarch64-windows')

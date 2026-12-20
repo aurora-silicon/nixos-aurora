@@ -1,4 +1,5 @@
 {
+  "dxvk_commit": "71ec7b5be6c517db39bcca4d38f38a63f6ddbc56",
   "version": "11-9",
   "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
   "vkd3d_proton_commit": "bfdb811c6d7ccd8c6151f19532654b063a6631f2",
@@ -82,6 +83,31 @@
       "name": "SPIRV-Headers-c8ad050fcb29e42a2f57d9f59e97488f465c436d.tar.gz",
       "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/c8ad050fcb29e42a2f57d9f59e97488f465c436d",
       "hash": "sha256-W284tDDxxoxzlcVwBTQD2hTrTOzH/LQEDnpSSML2OHQ="
+    },
+    "dxvk": {
+      "name": "dxvk-71ec7b5be6c517db39bcca4d38f38a63f6ddbc56.tar.gz",
+      "url": "https://codeload.github.com/doitsujin/dxvk/tar.gz/71ec7b5be6c517db39bcca4d38f38a63f6ddbc56",
+      "hash": "sha256-D9oxqSf7tSZ5wgBR/yC0wtc8IP+oI+I0CKz4HDlOAFk="
+    },
+    "dxvk-vulkan-headers": {
+      "name": "Vulkan-Headers-6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz",
+      "url": "https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+      "hash": "sha256-kET7s1YWDkMgHcIJSstEyKkGcipjo19I/A8FFXnbm7Y="
+    },
+    "dxvk-spirv-headers": {
+      "name": "SPIRV-Headers-04f10f650d514df88b76d25e83db360142c7b174.tar.gz",
+      "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/04f10f650d514df88b76d25e83db360142c7b174",
+      "hash": "sha256-GyIOPuwXFPBFGw42Upeb0oDt8QiT9heDe4jmNZqATe0="
+    },
+    "dxvk-libdisplay-info": {
+      "name": "libdisplay-info-275e6459c7ab1ddd4b125f28d0440716e4888078.tar.gz",
+      "url": "https://codeload.github.com/doitsujin/libdisplay-info/tar.gz/275e6459c7ab1ddd4b125f28d0440716e4888078",
+      "hash": "sha256-yDw+YA+Qo6yYky6SWd5irYrTpl3V77HSq8seTRyPSUo="
+    },
+    "dxvk-dxbc-spirv": {
+      "name": "dxbc-spirv-ecb8308fe03fcad695a6ebdacbef6e7f61e77484.tar.gz",
+      "url": "https://codeload.github.com/doitsujin/dxbc-spirv/tar.gz/ecb8308fe03fcad695a6ebdacbef6e7f61e77484",
+      "hash": "sha256-oKT19tIKvo528VuXYxMVFgsFCTDAoEhlaExuvFHD0gw="
     }
   }
 }

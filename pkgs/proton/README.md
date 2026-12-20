@@ -2,7 +2,7 @@
 
 This package replaces Wine's `ntdll.so`, `winepulse.so`, `win32u.so`, both FEX Wine pairs, and
 `vkd3d-proton`'s `d3d12.dll` and `d3d12core.dll` in GE-Proton11-9's native AArch64
-release.
+release. It also replaces five ARM64X DXVK DLLs.
 The internal Steam compatibility-tool name is `Aurora-Proton11-9`.
 
 `sources.json` pins the release archive, GE source, exact Wine commit, matching
@@ -39,6 +39,15 @@ pinned `aurora-steam-native` revision plus GE's swapchain-drain patch. Packaging
 verifies PE machine headers, exports and imports against GE's DLLs before
 replacing them.
 
+DXVK is built at GE-Proton11-9's commit `71ec7b5be6c5`. After GE's ten
+patches, the build applies `dxvk-event-query-routing.patch` and
+`dxvk-storage-oom.patch` from `aurora-steam-native` in that order. These
+route D3D11 event queries and report storage allocation failures to games.
+The build checks PE machine type, exports including ordinal-only entries,
+and imports before replacing `d3d8.dll`, `d3d9.dll`, `d3d10core.dll`,
+`d3d11.dll` and `dxgi.dll` under `files/lib/wine/dxvk/aarch64-windows`.
+GE's i386 libraries and OpenVR bridge stay unchanged.
+
 The recipes were adapted, with the owner's authorization, from
 `mchalunderscore`'s `flake` repository, `pkgs/ge-proton-arm64/{default.nix,ntdll.nix}`.
 The signal fix retains its author attribution and LGPL-2.1-or-later license.
@@ -46,7 +55,8 @@ The package retains GE's licenses alongside `aurora-wine-LGPL-2.1`,
 `aurora-wine-sve-guard.patch`, `aurora-wine-pulse-cap-8ch.patch`,
 `aurora-wine-win32u-vulkan-vr-ext-null-guard.patch`,
 `aurora-fex-LICENSE`, `aurora-vkd3d-proton-LICENSE`, `aurora-vkd3d-proton-COPYING`,
-`aurora-dxil-spirv-LICENSE.MIT` and `aurora-dxbc-spirv-LICENSE`.
+`aurora-dxil-spirv-LICENSE.MIT` `aurora-dxbc-spirv-LICENSE`, `aurora-DXVK-LICENSE`,
+`aurora-libdisplay-info-LICENSE` and `aurora-dxvk-dxbc-spirv-LICENSE`.
 
 Steam prepares a writable copy under
 `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<package-revision>` before

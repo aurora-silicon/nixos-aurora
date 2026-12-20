@@ -96,6 +96,10 @@ let
   done
   grep -aq 'Running rasterizer ordered views with sample interlock' \
     "${pkgs.aurora-proton}/files/lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll"
+  for dll in d3d8.dll d3d9.dll d3d10core.dll d3d11.dll dxgi.dll; do
+    cmp "${pkgs.aurora-proton.dxvk}/lib/wine/dxvk/aarch64-windows/$dll" \
+      "${pkgs.aurora-proton}/files/lib/wine/dxvk/aarch64-windows/$dll"
+  done
   cmp ${pkgs.aurora-proton.fexWine}/share/licenses/FEX-LICENSE ${pkgs.aurora-proton}/aurora-fex-LICENSE
   cmp ${pkgs.aurora-proton.vkd3dProton}/share/licenses/vkd3d-proton-LICENSE \
     ${pkgs.aurora-proton}/aurora-vkd3d-proton-LICENSE
