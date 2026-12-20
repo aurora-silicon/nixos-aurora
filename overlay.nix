@@ -189,6 +189,18 @@ in {
         ./patches/ksystemstats-apple-silicon.patch
       ];
     });
+    plasma-login-manager = kdePrev.plasma-login-manager.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        (stableFile ./patches/plasma-login-manager/0001-greeter-keep-user-selection.patch)
+      ];
+      postPatch = (old.postPatch or "") + ''
+        QML_IMPORT_PATH=${final.buildPackages.qt6.qtdeclarative}/${final.buildPackages.qt6.qtbase.qtQmlPrefix} \
+          sh ${stableFile ./patches/plasma-login-manager/run-selection.sh} \
+          ${stableFile ./patches/plasma-login-manager/SessionManagementScreen.qml} \
+          ${stableFile ./patches/plasma-login-manager/tst_selection.qml} \
+          ${final.buildPackages.qt6.qtdeclarative}/bin/qmltestrunner
+      '';
+    });
     # NixOS paths: the completion flag in /etc (not the package's etc), and the
     # system profile for the account helper's useradd, usermod and chpasswd.
     plasma-setup = kdePrev.plasma-setup.overrideAttrs (old: {
