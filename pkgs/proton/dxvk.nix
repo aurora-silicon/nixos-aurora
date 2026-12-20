@@ -8,6 +8,7 @@
   meson,
   ninja,
   glslang,
+  python3,
 }:
 let
   rootPins = builtins.fromJSON (builtins.readFile ../../sources.json);
@@ -40,7 +41,7 @@ stdenv.mkDerivation {
   pname = "aurora-proton-dxvk";
   version = "${proton.version}-aurora-${short}";
   src = archive "dxvk";
-  nativeBuildInputs = [ autoPatchelfHook patchelf meson ninja glslang ];
+  nativeBuildInputs = [ autoPatchelfHook patchelf meson ninja glslang python3 ];
   buildInputs = [ stdenv.cc.cc.lib ];
   dontAutoPatchelf = true;
   dontStrip = true;
@@ -79,6 +80,7 @@ stdenv.mkDerivation {
       patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/steam-native/proton/dxvk-$name.patch"
     done
     substituteInPlace version.h.in --replace-fail '@VCS_TAG@' '${short}-aurora'
+    patchShebangs --build .
   '';
 
   configurePhase = ''
