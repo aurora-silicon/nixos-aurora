@@ -86,8 +86,17 @@ chroot "$target" "$system/sw/bin/test" -x "$system/sw/bin/aurora-install-stage2"
 [[ $(blkid -s UUID -o value "${loop}p2") == "$boot_uuid" ]]
 [[ -x $grub/bin/grub-mkimage ]]
 grep -qF 'Aurora: look for this installation only on the disk GRUB started from.' "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "probe --set=aurora_uuid" "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "\"$boot_uuid\"" "$target/boot/efi/EFI/BOOT/grub.cfg"
+# aurora-platform's stub finds Boot either by probing each slot's UUID or, when
+# /boot is its own filesystem (as here), by a marker file named for the Boot
+# UUID (aurora-platform 82d5940, #123), which survives first-boot UUID changes.
+stub_cfg=$target/boot/efi/EFI/BOOT/grub.cfg
+marker=aurora-boot-${boot_uuid,,}
+if grep -qF "probe --set=aurora_uuid" "$stub_cfg"; then
+  grep -qF "\"$boot_uuid\"" "$stub_cfg"
+else
+  grep -qF "/$marker" "$stub_cfg"
+  [[ -f $target/boot/grub/$marker ]] || { echo "the GRUB stub looks for $marker, which Boot does not carry" >&2; exit 1; }
+fi
 grep -aqF '/EFI/BOOT' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 nomatch -aE '\(,gpt[0-9]+\)/grub' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 # Every image ships the basics (locale, terminal, wallpapers, network, lid
