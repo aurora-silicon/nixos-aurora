@@ -1,19 +1,20 @@
 # Aurora's steam-unwrapped: the aurora-steam-native launcher for Valve's
 # native ARM64 Linux client, wrapped by nixpkgs' steam FHS environment.
 # The first start installs Valve's client for the user from Valve's CDN.
-{ lib, stdenvNoCC, bash, python3, aurora-userpages, desktop-file-utils
+{ lib, stdenv, pkg-config, ffmpeg, libva, libgbm, patchelf, bash, python3, aurora-userpages, desktop-file-utils
 , gtk4, libadwaita, wrapGAppsHook4, gobject-introspection, makeWrapper, src, commit }:
 let
   playPython = python3.withPackages (p: [ p.pygobject3 ]);
 in
-stdenvNoCC.mkDerivation {
+stdenv.mkDerivation {
   pname = "steam-unwrapped";
-  version = "0-aurora-${builtins.substring 0 7 commit}";
+  version = "0-aurora-20261220.0618-${builtins.substring 0 7 commit}";
   inherit src;
-  nativeBuildInputs = [ desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
+  nativeBuildInputs = [ pkg-config patchelf desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
   patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];
   dontWrapGApps = true;
-  buildInputs = [ bash python3 gtk4 libadwaita ];
+  buildInputs = [ bash python3 gtk4 libadwaita ffmpeg libva ];
+  checkInputs = [ libgbm ];
   nativeCheckInputs = [ python3 ];
   postPatch = ''
     find . -name __pycache__ -prune -exec rm -rf {} +
@@ -27,7 +28,12 @@ stdenvNoCC.mkDerivation {
     # The test's userpages stand-in is a bash script; the build sandbox has no /bin/bash.
     substituteInPlace tests/test-steam-native4k-launch-env.py --replace-fail '#!/bin/bash' '#!${bash}/bin/bash'
   '';
-  dontBuild = true;
+  buildPhase = ''
+    runHook preBuild
+    make -C remote-play
+    make -C shader-cache
+    runHook postBuild
+  '';
   installPhase = ''
     runHook preInstall
     lib=$out/lib/aurora-steam-native
@@ -37,6 +43,8 @@ stdenvNoCC.mkDerivation {
     install -Dm755 bin/aurora-core-pin $lib/bin/aurora-core-pin
     install -Dm755 bin/aurora-play $lib/bin/aurora-play
     install -Dm755 libexec/steam-native4k-launch-loop.sh $lib/libexec/steam-native4k-launch-loop.sh
+    make -C remote-play install libexecdir="$lib/libexec"
+    make -C shader-cache install libexecdir="$lib/libexec"
     install -Dm755 libexec/aurora-core-pinner $lib/libexec/aurora-core-pinner
     for f in share/applications/steam-native-arm64.desktop share/applications/org.aurorasilicon.Play.desktop \
         share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg; do
@@ -63,9 +71,19 @@ stdenvNoCC.mkDerivation {
   preFixup = ''
     wrapProgram $out/lib/aurora-steam-native/bin/aurora-play "''${gappsWrapperArgs[@]}"
   '';
+  # Steam sets LD_LIBRARY_PATH to its own stripped FFmpeg. After the ELF
+  # fixups, give only the VA backend a DT_RPATH ahead of that directory.
+  postFixup = ''
+    patchelf --force-rpath --set-rpath "${lib.makeLibraryPath [ ffmpeg libva stdenv.cc.libc ]}" \
+      "$out/lib/aurora-steam-native/libexec/remote-play-va.so"
+  '';
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
+    adapter=$out/lib/aurora-steam-native/libexec
+    test -x "$adapter/remote-play.so"
+    test -x "$adapter/steam-shader-cache.so"
+    readelf -d "$adapter/remote-play-va.so" | grep '(RPATH)' | grep -F '${lib.getLib ffmpeg}/lib'
     HOME="$TMPDIR/play-home" $out/bin/aurora-play --help > /dev/null
     $out/bin/aurora-fex-vk --help > /dev/null
     $out/bin/aurora-core-pin --help > /dev/null
@@ -75,6 +93,8 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
+    make -C remote-play check
+    make -C shader-cache check
     desktop-file-validate ${./steam.desktop} share/applications/org.aurorasilicon.Play.desktop
     for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
       tests/test-aurora-play-settings.py tests/test-aurora-fex-vk.py \
