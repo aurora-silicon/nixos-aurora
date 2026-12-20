@@ -301,6 +301,19 @@ in {
           message = "aurora.secureBoot currently requires GRUB (boot.loader.grub.enable = true); systemd-boot is not yet supported with aurora.secureBoot.";
         }
       ];
+      # Hold boot-complete.target (and therefore systemd-bless-boot.service on
+      # counted boots) until systemd-boot-check-no-failures.service confirms no
+      # failed units, matching aurora-platform's boot-complete-readiness drop-in.
+      # NixOS does not include systemd-boot-check-no-failures.service in
+      # upstreamSystemUnits by default, so pull it in explicitly. Without
+      # LoaderBootCountPath, systemd-bless-boot-generator does not pull in
+      # boot-complete.target, so uncounted boots see no extra unit.
+      systemd.additionalUpstreamSystemUnits = [ "systemd-boot-check-no-failures.service" ];
+      systemd.targets.boot-complete = {
+        overrideStrategy = "asDropin";
+        requires = [ "systemd-boot-check-no-failures.service" ];
+        after = [ "systemd-boot-check-no-failures.service" ];
+      };
       # After GRUB and the core image rebuild, so BOOTAA64.EFI is final.
       boot.loader.grub.extraInstallCommands = lib.mkAfter ''
         ${install}/bin/aurora-secboot-install "''${1:-}"

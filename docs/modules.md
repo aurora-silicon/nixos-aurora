@@ -11,6 +11,7 @@ and the [Apple Silicon module reference](https://github.com/nix-community/nixos-
 | Module | Purpose |
 | --- | --- |
 | `aurora.nixosModules.default` | The shared Apple Silicon system: hardware services, desktop selection, graphics, audio, firmware handoff and the internal modules below. Requires the Apple Silicon module and both overlays. |
+| `aurora.nixosModules.hardware` | Decoupled Apple Silicon hardware-only module for hosts with their own `nixpkgs`: pulls Aurora's binary-cached kernel, Mesa/graphics, firmware handoff, `speakerguardd-v2`, and platform tools directly without applying `overlays.default` globally. Do not combine with `default`. |
 | `aurora.nixosModules.installed` | Checked Stage 2 updates on bootloader installation, plus `aurora-update` and `aurora-install-stage2`. Use with `default` on an installer-provisioned Mac; it supplies no disk layout or accounts. `aurora.stage2.*` controls Stage 2 updates. |
 | `aurora.nixosModules.image` | The native installer's Btrfs root/home, ext4 boot and FAT ESP layout, image filesystem identities, mutable accounts and initial `system.stateVersion`. Use for Aurora installer images, alongside the other two modules. |
 
@@ -93,6 +94,46 @@ use the declarative option for that workflow. `aurora.update.inputName` defaults
 to `aurora`. Updates do not run unattended. Stage 2 uses trial-then-commit updates
 when Stage 1 supports them, with CTXR selection and retained-generation DT ABI checks.
 Stage 1 stays unchanged. See [updates and recovery](updates.md#stage-2-on-rebuild).
+
+## Bring your own Nixpkgs (`hardware` module)
+
+If your flake already tracks its own `nixpkgs` and you do not want to overlay
+your entire package set with `aurora.overlays.default` (which would rebuild
+overlaid desktop and core packages against your `nixpkgs`), import
+`aurora.nixosModules.hardware` on its own. Leave `aurora`'s own `nixpkgs` input
+un-overridden (do not set `inputs.aurora.inputs.nixpkgs.follows`) so Aurora's
+kernel, Mesa, firmware, and `speakerguardd-v2` hit Aurora's binary cache:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    aurora.url = "github:aurora-silicon/nixos-aurora/channel-testing";
+  };
+
+  outputs = { nixpkgs, aurora, ... }: {
+    nixosConfigurations.my-mac = nixpkgs.lib.nixosSystem {
+      system = "aarch64-linux";
+      modules = [
+        aurora.nixosModules.hardware
+        ./hardware-configuration.nix
+        ./host.nix
+      ];
+    };
+  };
+}
+```
+
+Because Aurora's Mesa and PipeWire are built against Aurora's `nixpkgs`
+(`nixos-unstable`) and loaded into host applications, track a compatible
+`nixpkgs` channel on the host (`nixos-unstable`, or a release whose glibc is at
+least as new as Aurora's locked `nixpkgs`).
+
+Set `aurora.hardware.edge = true;` to pull the Edge kernel and Mesa stack. Each
+subsystem (`kernel`, `graphics`, `audio`, `firmware`, `platform`, `substituter`)
+can be toggled independently under `aurora.hardware.<name>.enable`, and
+`aurora.hardware.packages.{aura,uboot,kernel,mesa}` exposes Aurora's cached
+bootchain and hardware derivations directly.
 
 ## Kernel source overrides
 
@@ -230,7 +271,7 @@ settings; they do not need separate imports. Full option details are in the
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Apple SoC reboot/kexec watchdog timeouts (2 min), Wake-on-LAN/WLAN policy (`aurora.systemFixes.wakeForNetwork`), malcontent signal drop-ins (`aurora.systemFixes.malcontentSignal`), Plasma `drkonqi` ordering, persistent `NetworkManager-dispatcher` with WoL keep-activated patch, and secondary Btrfs swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
-| `wifi-firmware.nix` | Syncs Broadcom Wi-Fi firmware from the installed macOS system volume to the ESP on boot, restoring a backup automatically if `brcmfmac` fails to come up (`aurora.wifiFirmware.followMacOS`, default on; skipped without Broadcom Wi-Fi). See the [option reference](options.md). |
+| `wifi-firmware.nix` | Stages Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware. Checks driver initialization after the next boot (`aurora.wifiFirmware.followMacOS`, enabled by default). See the [option reference](options.md). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 
 ## Troubleshooting

@@ -16,6 +16,7 @@ let
   cfg = config.aurora.plasmaSetup;
   package = pkgs.kdePackages.plasma-setup;
 in {
+  imports = [ ../trackpad-kde ];
   options.aurora.plasmaSetup.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.aurora.desktop == "kde" && config.aurora.imageLayout != null;

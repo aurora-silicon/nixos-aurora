@@ -147,7 +147,9 @@ class ImageClosuresTests(unittest.TestCase):
     def test_images_build_closures_and_assemble_in_one_hosted_job(self):
         workflow = (module.ROOT / '.github/workflows/images.yml').read_text()
         self.assertNotIn('aurora-gcp-arm64', workflow)
-        self.assertEqual(workflow.count('runs-on: ubuntu-24.04-arm'), 1)
+        # One image job: hosted arm64, or Ubicloud arm64 under AURORA_UBICLOUD_ARM64 (main only).
+        self.assertEqual(workflow.count("'ubicloud-standard-16-arm' || 'ubuntu-24.04-arm' }}"), 1)
+        self.assertEqual(workflow.count('ubuntu-24.04-arm'), 1)
         # No unsigned closure export: it cannot reference the signed paths it omits.
         self.assertNotIn('image_closures.py', workflow)
         self.assertNotIn('  closures:', workflow)
@@ -158,10 +160,17 @@ class ImageClosuresTests(unittest.TestCase):
         steps = [job.index(marker) for marker in (
             'scripts/import-build-cache.py --output build-import.json --image-channel',
             'scripts/verify-image-closure.py --proof build-import.json',
-            'nix flake check --max-jobs 1',
+            'nix flake check --no-build',
             'bash scripts/build-image',
             'subject-path: out/*-filesystems.tar.zst')]
         self.assertEqual(steps, sorted(steps))
+
+    def test_auto_chain_rollout_is_opt_in_and_guards_edge_runs(self):
+        workflow = (module.ROOT / '.github/workflows/auto-chain-rollout.yml').read_text()
+        self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", workflow)
+        self.assertIn('Publish current native Nix cache snapshot', workflow)
+        self.assertIn('Native Aurora NixOS images', workflow)
+        self.assertIn('Attest Edge image proof', workflow)
 
 if __name__ == '__main__':
     unittest.main()

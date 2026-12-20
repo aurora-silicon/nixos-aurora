@@ -8,6 +8,19 @@ image's source commit. Images follow one of three channels — `channel-testing`
 start from those locked inputs and include your machine's `machine.nix` and
 `owner.nix`.
 
+Today only `channel-testing` is published. `channel-stable` and `channel-edge`
+do not exist yet, so a flake that names them cannot be updated. Images from
+the installer's Beta, Nightly and Testing channels follow `channel-testing`;
+the Beta channel picks a tested image, not a separate flake ref.
+
+When a rebuild installs a changed Stage 2 on a running Mac with SEP
+attached, the installer runs the new generation’s identity mirror before
+arming the trial or replacing the boot file. This also covers
+`nixos-rebuild boot`, which does not activate the new services. A failed
+mirror command stops the update. The [mirror’s existing rules](../sep/README.md#os-identity-for-aura-stage-2-aurora-sep-identity-mirror)
+still apply to an undecided driver or ambiguous options. The installer
+does not start the SEP loader or change kernel parameters.
+
 ### Everyday updates and local rebuilds
 
 Update to the latest commit on your configured channel:
@@ -62,8 +75,8 @@ check.
 
 ### Switching channels
 
-To switch between `channel-testing`, `channel-stable`, and `channel-edge` — or
-move an older pinned install onto a channel — change the `inputs.aurora.url`
+Once `channel-stable` or `channel-edge` is published, you can switch to it (or
+move an older pinned install onto a channel): change the `inputs.aurora.url`
 ref in `/etc/nixos/flake.nix`, update the lockfile, and switch:
 
 ```sh
@@ -91,7 +104,9 @@ that predate `aurora-update`, the first `nixos-rebuild switch` installs
 ### Rolling back and recovery
 
 - **Previous NixOS generation**: press `Esc` at boot to select an earlier
-  generation in GRUB, or run `sudo nixos-rebuild switch --rollback`.
+  generation in GRUB, or run `sudo nixos-rebuild switch --rollback`. On some
+  newer laptops the built-in keyboard does not work in U-Boot and GRUB yet
+  (see the release notes); use the rollback command there.
 - **Announced channel downgrade**: run `sudo aurora-update --allow-downgrade`
   (the target commit must still be on `main`).
 - **Stage 2 trial diagnostics**: after a kernel or Stage 2 update, check
@@ -111,6 +126,16 @@ alongside `cache.nixos.org`:
 
 Channel refs advance only after the live cache covers that commit's hardware
 outputs, so installed systems can substitute them without compiling locally.
+Before moving the refs, deployment compares the public channel record,
+public key, cache information and every selected hardware output's narinfo
+with the authenticated snapshot. The R2 mirror uses its own expected hashes
+because its NAR URLs are relative. Installed systems use this mirror even
+if the upload job was skipped, so it must always pass the public check.
+Each check reads a fresh query URL and
+the normal client URL. If stale metadata persists after the bounded retries,
+the workflow stops before recording the release. Check the listed paths
+on Pages and the mirror before retrying. The deployment has no CDN purge
+permission. NAR objects are immutable and should stay cached.
 
 ### Stage 2 on rebuild
 

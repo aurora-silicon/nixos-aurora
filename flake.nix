@@ -1,7 +1,7 @@
 {
   description = "Aurora NixOS for Apple Silicon";
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/1d060086d60cb76a40cf37109f979d88a5bd6396";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     apple-silicon.url = "github:nix-community/nixos-apple-silicon/12cd234285d3037cedfab979aa70b75284a59afc";
     apple-silicon.inputs.nixpkgs.follows = "nixpkgs";
     nuschtos-search = {
@@ -26,7 +26,7 @@
       makeSystem = desktop: nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [ apple-silicon.nixosModules.default self.nixosModules.default self.nixosModules.installed
-          { nixpkgs.overlays = overlays; aurora.desktop = desktop; }
+          { nixpkgs.overlays = overlays; aurora.desktop = desktop; nix.registry.nixpkgs.flake = nixpkgs.lib.mkDefault nixpkgs; }
           ./modules/image.nix ];
       };
       makeEdgeSystem = desktop: (makeSystem desktop).extendModules {
@@ -36,6 +36,13 @@
       overlays.default = import ./overlay.nix;
       nixosModules.image = ./modules/image.nix;
       nixosModules.default = ./modules/aurora.nix;
+      # Decoupled Apple Silicon hardware-only module for hosts that bring their
+      # own nixpkgs: pulls Aurora's binary-cached kernel, Mesa, firmware,
+      # speakerguardd-v2, and platform tools directly without a global overlay.
+      nixosModules.hardware = import ./modules/hardware.nix {
+        auroraPkgs = pkgs;
+        auroraSpeakerPkgs = speakerPkgs;
+      };
       # An installed system: the native installer provisioned Stage 1, which
       # rebuilds never touch; every bootloader install refreshes the ESP
       # Stage 2 as update-m1n1 does on ALARM and Fedora (modules/installed.nix).
@@ -51,9 +58,11 @@
       packages.${system} = {
         inherit (pkgs)
           plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
-          fex steam mesa mutter aurora-bless power-profiles-daemon
+          fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
-          gnome-settings-daemon gnome-control-center fwupd;
+          gnome-settings-daemon gnome-control-center gnome-shell gnome-initial-setup
+          fwupd udisks networkmanager xdg-desktop-portal-gtk lsp-plugins nqptp;
+        gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
@@ -98,6 +107,12 @@
         flatpak-gl = pkgs.aurora-flatpak-gl;
         flatpak-gl-edge = pkgs.auroraEdgePackages.aurora-flatpak-gl;
         kwin = pkgs.kdePackages.kwin;
+        kinfocenter = pkgs.kdePackages.kinfocenter;
+        ksystemstats = pkgs.kdePackages.ksystemstats;
+        plasma-login-manager = pkgs.kdePackages.plasma-login-manager;
+        plasma-setup = pkgs.kdePackages.plasma-setup;
+        plasma-workspace = pkgs.kdePackages.plasma-workspace;
+        discover = pkgs.kdePackages.discover;
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;

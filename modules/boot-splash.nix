@@ -28,12 +28,20 @@ let
   readlink = "${pkgs.coreutils}/bin/readlink";
   earlyKms = pkgs.writeShellScript "aurora-early-kms" ''
     set -u
+    admacs=()
     devices=()
     for dev in /sys/bus/platform/devices/*; do
       [ -r "$dev/modalias" ] || continue
       read -r alias < "$dev/modalias" || continue
       case "$alias" in
-        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*) ;;
+        # Coldplug display ADMACs ahead of appledrm so their runtime-PM links
+        # allow the isochronous DARTs to suspend before dcp_iboot_start() runs
+        # dcp_iboot_wait_audio_dma_idle() on T8152 external DCPs.
+        *Capple,*-display-admac|*Capple,*-display-admacC*|*Capple,*admac|*Capple,*admacC*)
+          admacs+=("$(${readlink} -f "$dev")")
+          continue
+          ;;
+        *Capple,*display-subsystem|*Capple,*display-subsystemC*|*Capple,*dcp|*Capple,*dcpC*|*Capple,*dcpext|*Capple,*dcpextC*|*Capple,*-dcp-iboot|*Capple,*-dcp-ibootC*) ;;
         # appledrm waits for every DCP; an external one binds only after its
         # Type-C/DP PHY, display crossbar, I2C/SPMI PD controller, and for
         # Thunderbolt/USB4 dock displays the ACIO/NHI controllers.
@@ -45,6 +53,7 @@ let
         [ -e "$link/supplier" ] && devices+=("$(${readlink} -f "$link/supplier")")
       done
     done
+    [ ''${#admacs[@]} -gt 0 ] && ${udevadm} trigger --action=add "''${admacs[@]}"
     [ ''${#devices[@]} -gt 0 ] || exit 0
     # Queue them ahead of the coldplug, then the DRM cards that exist
     # already, without waiting: the display processors take a second or
@@ -54,24 +63,10 @@ let
     ${udevadm} trigger --action=add --subsystem-match=spmi --subsystem-match=i2c --subsystem-match=typec --subsystem-match=thunderbolt
     ${udevadm} trigger --action=add --subsystem-match=drm
   '';
-  # Before the pivot: wait, briefly, for appledrm's DRM card and for udev to
-  # initialize it, so Plymouth opens it (DRM master) while the initrd udevd
-  # runs. Pivoting first lets an external display's hotplug make the fbdev
-  # emulation, with no master to defer to, blank the panel before Plymouth
-  # returns. 2 s at most; 1 s if no driver is bound to the display subsystem.
-  kmsHandover = pkgs.writeShellScript "aurora-kms-handover" ''
-    dev=/sys/bus/platform/devices/display-subsystem
-    [ -e "$dev" ] || exit 0
-    for ((tries = 0; tries < 40; tries++)); do
-      for card in "$dev"/drm/card*; do
-        [ -e "$card" ] || continue
-        ${udevadm} wait --timeout=1 "/dev/dri/''${card##*/}" 2>/dev/null
-        exit 0
-      done
-      [ -e "$dev/driver" ] || [ "$tries" -lt 20 ] || exit 0
-      ${pkgs.coreutils}/bin/sleep 0.05
-    done
-  '';
+  # Wait on the card link from systemd's 60-drm.rules before the pivot.
+  # The systemd initrd supplies udevadm, kmod and coreutils in /usr/bin.
+  kmsHandover = pkgs.writeShellScript "aurora-kms-handover"
+    (builtins.readFile ./aurora-early-kms-wait.sh);
 in {
   # Desktop images boot to a splash. The Aurora theme draws the logo aura
   # shows, at the same size and place, with the spinner below it and
@@ -120,9 +115,19 @@ in {
   boot.kernelParams = lib.mkIf config.boot.plymouth.enable [ "plymouth.ignore-serial-consoles" ];
 
   # The external DCPs' Type-C chain comes up with the display: appledrm
-  # registers only once every DCP has bound.
-  boot.initrd.availableKernelModules = [ "appledrm" "mux-apple-display-crossbar"
-    "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x" ];
+  # registers only once every DCP has bound. Each external DCP also needs its
+  # DP PHY: the T8112/T6020/T6050 DPTX PHY (phy-apple-dptx), the T6040 Type-C
+  # PHY or the T6050 DP and combo PHY, as ALARM's early-KMS hook and Fedora's
+  # dracut carry them. A PHY left on the root arrives after the deferred probe
+  # timeout: on the M4 mini the DCP at 286e00000 gave up on its dp-phy at
+  # 12.8 s, still in the initrd, and its display stayed off. Carry apple-admac
+  # too: on T8152 external iBoot DCPs wait in dcp_iboot_wait_audio_dma_idle()
+  # for their connected apple,dpaudio ADMAC and isochronous DART to suspend,
+  # and an unbound ADMAC holds the DART in RPM_ACTIVE and fails takeover with
+  # -EBUSY.
+  boot.initrd.availableKernelModules = [ "apple-admac" "appledrm" "mux-apple-display-crossbar"
+    "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x"
+    "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
   boot.initrd.systemd.services.aurora-early-kms = lib.mkIf config.boot.plymouth.enable {
     description = "Coldplug the Apple display before the other devices";
     unitConfig.DefaultDependencies = false;
@@ -143,7 +148,7 @@ in {
     serviceConfig.ExecStart = kmsHandover;
   };
   boot.initrd.systemd.storePaths = lib.mkIf config.boot.plymouth.enable (
-    [ earlyKms kmsHandover "${pkgs.coreutils}/bin/sleep" ] ++ lib.optionals (config.boot.plymouth.theme == "aurora") [
+    [ earlyKms kmsHandover ] ++ lib.optionals (config.boot.plymouth.theme == "aurora") [
       # The initrd copier does not follow store references inside shell scripts.
       "${pkgs.plymouth-theme-aurora}/libexec/aurora-plymouth"
       "${pkgs.plymouth-theme-aurora}/share/plymouth/themes/aurora"

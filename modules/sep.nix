@@ -201,7 +201,7 @@ in {
       systemd.services.aurora-sep = {
         description = "Aurora SEP trusted keys and biometric services";
         after = [ "local-fs.target" "aurora-vendor-firmware.service" ];
-        wants = [ "aurora-vendor-firmware.service" "aurora-sep-ready.service" "aurora-touchid-setup.service" ];
+        wants = [ "aurora-vendor-firmware.service" "aurora-sep-ready.service" "aurora-touchid-setup.service" "aurora-sep-identity-mirror.service" ];
         unitConfig = {
           RequiresMountsFor = "/var/lib";
           ConditionPathExists = "/dev/disk/by-partlabel/iBootSystemContainer";
@@ -258,6 +258,25 @@ in {
           ExecCondition = "${pkgs.aurora-sep}/libexec/aurora/touchid-setup-needed";
           ExecStart = "${pkgs.aurora-sep}/bin/aurora-touchid-setup --auto";
           TimeoutStartSec = 300;
+        };
+      };
+      # aura Stage 2 answers the enclave's OS identity request before Linux
+      # runs and cannot see kernel parameters. This keeps its copy on the
+      # system ESP (aurora/sep-os-identity) equal to an explicit
+      # apple_sep.os_uuid_hi/lo identity, and removes it when the driver uses
+      # /chosen/apfs-preboot-uuid (see the package README).
+      systemd.services.aurora-sep-identity-mirror = {
+        description = "Keep aura Stage 2's copy of the SEP OS identity in step with the kernel";
+        documentation = [ "file://${pkgs.aurora-sep}/share/doc/aurora-sep/OS-IDENTITY.md" ];
+        after = [ "aurora-sep.service" ];
+        unitConfig.ConditionPathExists = [
+          "|/proc/device-tree/chosen/aurora,efi-system-partition"
+          "|/proc/device-tree/chosen/asahi,efi-system-partition"
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.aurora-sep}/libexec/aurora-sep-identity-mirror";
+          TimeoutStartSec = 90;
         };
       };
       systemd.services.aurora-sep-ready = {

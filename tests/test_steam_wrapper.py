@@ -192,5 +192,46 @@ class SteamWrapperTests(unittest.TestCase):
             self.assertEqual(registered(), ['4242', '4243', '5000'])
 
 
+    def test_steam_package_exposes_and_tests_fex_vk_and_core_pin(self):
+        pkg = (ROOT / 'steam/package.nix').read_text()
+        fhs = (ROOT / 'steam/fhs.nix').read_text()
+        check = (ROOT / 'checks/steam-packaging.nix').read_text()
+        patch = (ROOT / 'steam/aurora-fex-vk-nixos.patch').read_text()
+
+        for snippet in (
+            './aurora-fex-vk-nixos.patch',
+            'install -Dm755 bin/aurora-fex-vk $lib/bin/aurora-fex-vk',
+            'install -Dm755 bin/aurora-core-pin $lib/bin/aurora-core-pin',
+            'install -Dm755 libexec/aurora-core-pinner $lib/libexec/aurora-core-pinner',
+            'ln -s $lib/bin/aurora-fex-vk $out/bin/aurora-fex-vk',
+            'ln -s $lib/bin/aurora-core-pin $out/bin/aurora-core-pin',
+            'tests/test-aurora-core-pinner.py',
+            'tests/test-aurora-fex-vk.py',
+            '${./test-fex-vk.py} bin/aurora-fex-vk',
+        ):
+            self.assertIn(snippet, pkg)
+
+        for snippet in (
+            'ln -s ${steam-unwrapped}/bin/aurora-fex-vk $out/bin/aurora-fex-vk',
+            'ln -s ${steam-unwrapped}/bin/aurora-core-pin $out/bin/aurora-core-pin',
+        ):
+            self.assertIn(snippet, fhs)
+
+        for snippet in (
+            '/run/opengl-driver/share/vulkan/icd.d/aurora_icd.aarch64.json',
+            '/run/opengl-driver/share/vulkan/icd.d/asahi_icd.aarch64.json',
+            'DEFAULT_AURORA_PROVIDER_DIR = "/var/lib/aurora/fex/mesa-rootfs"',
+            'elif normalized.startswith("/nix/store/"):',
+            'ro_paths.append("/nix/store")',
+        ):
+            self.assertIn(snippet, patch)
+
+        for snippet in (
+            'aurora_icd.aarch64.json',
+            '${../steam/test-fex-vk.py}',
+            'steam-run aurora-fex-vk --check',
+        ):
+            self.assertIn(snippet, check)
+
 if __name__ == "__main__":
     unittest.main()

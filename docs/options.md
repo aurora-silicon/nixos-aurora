@@ -1173,9 +1173,10 @@ while retaining the launcher. Kernel-command-line changes need a reboot.
 
 ## `aurora.wifiFirmware.followMacOS`
 
-Keep the ESP's Broadcom Wi-Fi firmware synced with the installed macOS
-system volume at boot (`aurora-wifi-firmware`), with automatic rollback
-if `brcmfmac` fails to initialize. Macs without Broadcom Wi-Fi skip it.
+Update Wi-Fi and Bluetooth firmware from the Apple restore image
+(IPSW) matching the Mac's stub firmware version. The service stages
+changes on the EFI system partition for the next boot and checks
+driver initialization before accepting the update.
 
 **Type:** boolean
 

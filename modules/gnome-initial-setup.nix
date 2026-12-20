@@ -3,9 +3,9 @@
 # its new-user mode instead of the greeter while no account exists; nixpkgs'
 # GDM never does, so this enables it on Aurora images:
 #
-# - GDM looks for gnome-initial-setup.session under its own store path. The
-#   display manager runs a GDM built to look in the system profile instead
-#   (aurora-gdm in overlay.nix).
+# - GDM 51+ searches XDG_DATA_DIRS (g_get_system_data_dirs) for
+#   gnome-initial-setup.session; adding gnome-initial-setup to gdm.extraPackages
+#   puts its share directory on display-manager.service's XDG_DATA_DIRS.
 # - NixOS marks the setup as already run at every boot. The marker is removed
 #   before the display manager starts, only while no person account exists.
 # - Without systemd userdb, GDM runs the setup session as a preallocated
@@ -21,6 +21,7 @@ let
   cfg = config.aurora.gnomeInitialSetup;
   marker = "/run/gdm/gdm.ran-initial-setup";
 in {
+  imports = [ ../trackpad-gnome ];
   options.aurora.gnomeInitialSetup.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.aurora.desktop == "gnome" && config.aurora.imageLayout != null;
@@ -44,7 +45,6 @@ in {
     ];
     services.gnome.gnome-initial-setup.enable = true;
     services.accounts-daemon.enable = true;
-    services.displayManager.generic.execCmd = lib.mkForce "exec ${pkgs.aurora-gdm}/bin/gdm";
     # The setup session's gnome-session file and gnome-shell mode.
     services.displayManager.gdm.extraPackages = [ pkgs.gnome-initial-setup ];
     # GDM names each setup session's user gnome-initial-setup, then

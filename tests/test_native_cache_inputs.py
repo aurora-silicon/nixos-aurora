@@ -275,6 +275,24 @@ class NativeCacheInputsTests(unittest.TestCase):
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
             self.assertFalse(verify(jobs=[managed | delta]))
 
+        ubicloud = job | {
+            'runner_group_name': 'Default', 'runner_group_id': 1,
+            'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2', 'labels': ['ubicloud-standard-30-arm'],
+        }
+        self.assertEqual(verify(jobs=[ubicloud]), {uri: 73})
+        small = {**ubicloud, 'name': 'hardware (kwin)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'kwin', jobs=[small]), {uri: 73})
+        firefox = {**ubicloud, 'name': 'hardware (firefox)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'firefox', jobs=[firefox]), {})
+        for delta in ({'labels': ['ubicloud-standard-16-arm']}, {'labels': ['ubicloud-standard-30-arm', 'self-hosted']},
+                      {'labels': ['namespace-profile-linux-arm64-8x16']}, {'runner_group_id': 2},
+                      {'runner_group_name': 'GitHub Actions'}, {'runner_name': 'nsc-runner-example'},
+                      {'runner_name': 'gr' + 'A1b2c3d4e5f6g7h8i9j0k1l2'}, {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l'},
+                      {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2x'}, {'runner_name': None},
+                      {'conclusion': 'failure'}, {'run_id': 41}):
+            with self.subTest(ubicloud_delta=delta):
+                self.assertFalse(verify(jobs=[ubicloud | delta]))
+
         self.assertEqual(
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
@@ -558,6 +576,12 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertNotIn('aurora-gcp-arm64', workflow)
         hardware, pool = workflow.split('  hardware:\n')[1].split('  pool:\n')
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
+        # Ubicloud is opt-in and uses the label the cache verifier expects per package.
+        self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
+        for package in module.GCP_PACKAGES - {'firefox'}:
+            self.assertIn(module.ubicloud_label(package), pool)
+        for package in module.UBICLOUD_LARGE_PACKAGES:
+            self.assertIn(f'"{package}"', pool)
         self.assertIn("matrix.package != 'firefox'", pool)
         self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
@@ -629,6 +653,101 @@ class NativeCacheInputsTests(unittest.TestCase):
             proof = collector.collect(['1', '2', '3'], candidate, None)
         self.assertEqual(queried_runs, [1])
         self.assertEqual([item['package'] for item in proof['native_inputs']], ['demo'])
+
+    def test_collect_parallel_preserves_order_and_cleans_up_on_error(self):
+        from contextlib import contextmanager
+        import importlib.util
+        import threading
+        from unittest.mock import MagicMock
+
+        spec = importlib.util.spec_from_file_location(
+            'collect_cache_inputs_parallel', Path(__file__).resolve().parents[1] / 'scripts/collect-cache-inputs.py')
+        collector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collector)
+
+        names = ['alpha', 'beta', 'gamma']
+        expected = {
+            name: {'drvPath': f'/nix/store/{"d" * 31}{i}-{name}.drv',
+                   'outputs': [f'/nix/store/{chr(ord("a") + i) * 32}-aurora-{name}']}
+            for i, name in enumerate(names)
+        }
+        metadata = {
+            'id': 10, 'conclusion': 'success', 'event': 'push', 'head_branch': 'main',
+            'head_repository': {'full_name': module.REPOSITORY},
+            'path': module.WORKFLOW, 'head_sha': 'a' * 40, 'status': 'completed',
+            'workflow_id': module.WORKFLOW_ID,
+        }
+        artifacts = [
+            {'id': 20 + i, 'name': f'nix-{name}-closure', 'expired': False,
+             'digest': f'sha256:{i}', 'created_at': '2026-12-19T00:00:00Z'}
+            for i, name in enumerate(reversed(names))
+        ]
+
+        def fake_gh(route, *, paginate=False):
+            if route == f'repos/{module.REPOSITORY}/actions/runs/10':
+                return metadata
+            if route == f'repos/{module.REPOSITORY}/actions/runs/10/artifacts?per_page=100':
+                return {'total_count': len(artifacts), 'artifacts': artifacts}
+            raise AssertionError('Unexpected route: ' + route)
+
+        cleaned = []
+        lock = threading.Lock()
+
+        def make_auth(fail_on=None):
+            def fake_auth(artifact, commit, **kwargs):
+                pkg = artifact['name'].removeprefix('nix-').removesuffix('-closure')
+
+                @contextmanager
+                def manager():
+                    if pkg == fail_on:
+                        raise ValueError('attestation failed for ' + pkg)
+                    source = Path(tempfile.mkdtemp(dir=self.temporary.name))
+                    try:
+                        out_path = expected[pkg]['outputs'][0]
+                        nar = f'{pkg}nar'.ljust(32, '0') + '.nar.zst'
+                        (source / 'cache/nar').mkdir(parents=True)
+                        (source / 'cache/nix-cache-info').write_text('StoreDir: /nix/store\n')
+                        (source / 'cache' / (Path(out_path).name.split('-', 1)[0] + '.narinfo')).write_text(
+                            f'StorePath: {out_path}\nURL: nar/{nar}\nCompression: zstd\n'
+                            f'FileHash: sha256:0\nFileSize: {len(pkg)}\nNarHash: sha256:1\nNarSize: {len(pkg)}\nReferences: \n')
+                        (source / 'cache/nar' / nar).write_bytes(pkg.encode())
+                        (source / 'build.json').write_text(json.dumps([{
+                            'drvPath': expected[pkg]['drvPath'], 'outputs': {'out': out_path},
+                        }]))
+                        yield source
+                    finally:
+                        with lock:
+                            cleaned.append(pkg)
+
+                return manager()
+            return fake_auth
+
+        candidate = Path(self.temporary.name) / 'parallel-candidate'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=fake_gh), \
+             patch.object(collector, 'attests', return_value=False) as mock_attests, \
+             patch.object(collector, 'authenticated_artifact', side_effect=make_auth()), \
+             patch.object(collector, 'gcp_build_invocations', return_value={}), \
+             patch.object(collector.subprocess, 'run', return_value=MagicMock(returncode=0)), \
+             patch.object(collector.subprocess, 'check_output', return_value='a' * 40):
+            proof = collector.collect(['10'], candidate, None, max_workers=3)
+        self.assertEqual([item['package'] for item in proof['native_inputs']], ['alpha', 'beta', 'gamma'])
+        self.assertEqual(sorted(cleaned), ['alpha', 'beta', 'gamma'])
+        mock_attests.assert_called_once_with('a' * 40)
+
+        cleaned.clear()
+        candidate_fail = Path(self.temporary.name) / 'parallel-candidate-fail'
+        with patch.object(collector, 'expected_outputs', return_value=expected), \
+             patch.object(collector, 'gh_json', side_effect=fake_gh), \
+             patch.object(collector, 'attests', return_value=False), \
+             patch.object(collector, 'authenticated_artifact', side_effect=make_auth(fail_on='beta')), \
+             patch.object(collector, 'gcp_build_invocations', return_value={}), \
+             patch.object(collector.subprocess, 'run', return_value=MagicMock(returncode=0)), \
+             patch.object(collector.subprocess, 'check_output', return_value='a' * 40):
+            with self.assertRaisesRegex(ValueError, 'attestation failed for beta'):
+                collector.collect(['10'], candidate_fail, None, max_workers=3)
+        # Artifacts that entered before failure are always cleaned up.
+        self.assertIn('alpha', cleaned)
 
 
 if __name__ == '__main__':

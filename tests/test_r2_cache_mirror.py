@@ -230,6 +230,23 @@ class R2CacheMirrorTests(unittest.TestCase):
                 found = bucket.existing('nar')
         self.assertEqual(found, {'nixos-aurora/cache/nar/a': 10, 'nixos-aurora/cache/nar/b': 20})
 
+    def test_publish_cache_inherits_secrets_for_deploy_cache_r2_mirror(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/publish-cache.yml').read_text()
+        self.assertIn('uses: ./.github/workflows/deploy-cache.yml\n    secrets: inherit\n', workflow)
+
+    def test_plan_normalizes_bare_nix_cache_info_with_priority_50(self):
+        (self.cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        module.plan(self.cache, self.root / 'out-norm')
+        self.assertEqual(
+            (self.root / 'out-norm/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 50\n',
+        )
+
+    def test_plan_rejects_nix_cache_info_without_store_dir(self):
+        (self.cache / 'nix-cache-info').write_text('Priority: 50\n')
+        with self.assertRaisesRegex(ValueError, 'StoreDir: /nix/store'):
+            module.plan(self.cache, self.root / 'out-bad')
+
 
 if __name__ == '__main__':
     unittest.main()

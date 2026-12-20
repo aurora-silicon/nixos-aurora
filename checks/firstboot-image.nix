@@ -60,6 +60,12 @@ let
       && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy;
     "desktop images start graphical.target" = kde.systemd.defaultUnit == "graphical.target"
       && gnome.systemd.defaultUnit == "graphical.target";
+    "the owner's session is shown the disk recovery key with the desktop's own dialog" = let
+      dialogs = c: map (package: package.pname or "") c.systemd.user.services.aurora-recovery-key-show.path;
+    in lib.all (c: lib.elem "multi-user.target" c.systemd.services.aurora-recovery-key.wantedBy
+      && lib.elem "multi-user.target" c.systemd.paths.aurora-recovery-key-done.wantedBy
+      && lib.elem "graphical-session.target" c.systemd.user.paths.aurora-recovery-key-show.wantedBy) [ kde gnome minimal ]
+      && lib.elem "kdialog" (dialogs kde) && lib.elem "zenity" (dialogs gnome);
     "the splash quits only after first-boot setup" = !(lib.elem "plymouth-quit.service" firstboot.after)
       && lib.elem "aurora-firstboot.service" kde.systemd.services.plymouth-quit.after
       && lib.elem "aurora-firstboot.service" gnome.systemd.services.plymouth-quit.after;
@@ -90,6 +96,13 @@ let
       && !(kde.systemd.services ? display-manager);
     "the KDE greeter waits for the disk step" = lib.elem "aurora-firstboot.service" greeter.after
       && greeter.unitConfig.ConditionPathExists == "!/var/lib/aurora/firstboot/pending";
+    "graphical display managers wait for the Apple GPU render node" =
+      lib.elem "aurora-gpu-ready.service" greeter.after
+      && lib.elem "aurora-gpu-ready.service" greeter.wants
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.wants
+      && lib.elem "aurora-gpu-ready.service" kde.systemd.services.plymouth-quit.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.plymouth-quit.after;
     "Plasma Login may log the setup user in automatically: no UID floor" = autologinAuth != [ ]
       && !(lib.any (lib.hasInfix "pam_succeed_if.so") autologinAuth);
     "Plasma Login reads Plasma Setup's autologin from /etc/plasmalogin.conf.d" =
@@ -103,9 +116,10 @@ let
     "GNOME Initial Setup runs on GNOME images only" = gnome.aurora.gnomeInitialSetup.enable
       && gnome.services.gnome.gnome-initial-setup.enable
       && !kde.aurora.gnomeInitialSetup.enable && !minimal.aurora.gnomeInitialSetup.enable;
-    "GDM finds GNOME Initial Setup's session in the system profile" =
-      gnome.services.displayManager.generic.execCmd == "exec ${gnomePkgs.aurora-gdm}/bin/gdm"
-      && patchedWith "gdm-initial-setup-session-path.patch" gnomePkgs.aurora-gdm
+    "GDM finds GNOME Initial Setup's session via XDG_DATA_DIRS" =
+      lib.versionAtLeast gnomePkgs.gdm.version "51"
+      && lib.elem "${builtins.unsafeDiscardStringContext (toString gnomePkgs.gnome-initial-setup)}/share"
+        (lib.splitString ":" (builtins.unsafeDiscardStringContext (gnome.systemd.services.display-manager.environment.XDG_DATA_DIRS or "")))
       && lib.any (package: package.pname or "" == "gnome-initial-setup") gnome.services.displayManager.gdm.extraPackages;
     "GNOME Initial Setup keeps its account and password pages" =
       lib.any (lib.hasInfix "aurora-gnome-initial-setup-vendor.conf") gnomePkgs.gnome-initial-setup.mesonFlags;

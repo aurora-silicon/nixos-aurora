@@ -1,6 +1,6 @@
 { config, lib, pkgs, ... }:
 {
-  imports = [ ./ane.nix ./firmware.nix ./platform.nix ./audio.nix ./system-fixes.nix
+  imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
@@ -37,6 +37,9 @@
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
     # against the binary cache while staying overridable.
     nix.settings.http-connections = lib.mkDefault 8;
+    nix.settings.trusted-users = [ "@wheel" ];
+    nix.channel.enable = lib.mkDefault false;
+    nix.nixPath = lib.mkDefault [ "nixpkgs=${pkgs.path}" ];
     networking.hostName = lib.mkDefault "aurora";
     networking.networkmanager.enable = lib.mkDefault true;
     boot.loader.grub.enable = lib.mkDefault (!config.boot.loader.systemd-boot.enable);
@@ -78,12 +81,15 @@
       "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
-      # The display chain and its PMP, as Fedora and ALARM carry them. On the M4
-      # Pro the T6041 display gate brings the external display processors up
-      # only once apple-pmp binds and gives up 20 s into the boot; with the
-      # chain only on an encrypted root it would wait for the passphrase and
-      # leave every external display off. udev loads them during coldplug.
-      "apple-pmp" "mux-apple-display-crossbar" "appledrm"
+      # The display chain, its PMP and the display audio DMA controller
+      # (apple-admac). On the M4 Pro the T6041 display gate brings the external
+      # display processors up only once apple-pmp binds and gives up 20 s into
+      # the boot; on T8152 iBoot external DCPs wait in
+      # dcp_iboot_wait_audio_dma_idle() for their connected apple,dpaudio ADMAC
+      # and isochronous DART to runtime-suspend, which fails with -EBUSY while
+      # apple-admac remains unbound on an encrypted root. udev loads them during
+      # coldplug.
+      "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm"
     ];
     # Apple silicon Macs have no TPM, and the shared distribution kernel has no
     # TPM drivers (its TPM 2.0 CRB interface would need ACPI). Do not ask the
@@ -173,6 +179,12 @@
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
+    # Desktop images can print, as the stock NixOS graphical installer's
+    # configuration does (services.printing for every desktop choice): without
+    # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
+    # printing service and print dialogs offer only "Print to File". Minimal
+    # images, like the installer's "No desktop" choice, leave it off.
+    services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     # Every image has the OpenSSH server, but nothing starts it: no unit at
     # boot wants sshd or its host key generation, and the firewall keeps
     # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild
@@ -186,11 +198,18 @@
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
     systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
       # splits it into a standalone package. Pull it in automatically once
       # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
       ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
+    # Ship the beta Stage 1 channel pin, deferrable login upgrade offer, and
+    # enable aurora-stub-finish.service (inert via ConditionPathExistsGlob
+    # unless an upgrade staged state).
+    environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+    environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
+    systemd.packages = [ pkgs.aurora-stub-tools ];
+    systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
   };
 }

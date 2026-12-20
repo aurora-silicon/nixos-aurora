@@ -1,0 +1,45 @@
+--- a/kcms/touchpad/CMakeLists.txt
++++ b/kcms/touchpad/CMakeLists.txt
+@@ -19,5 +19,5 @@
+ )
+ 
+-target_sources(kcm_touchpad PRIVATE kcm.cpp touchpadmoduledata.cpp kwinwaylandbackend.cpp kwinwaylandtouchpad.cpp)
++target_sources(kcm_touchpad PRIVATE kcm.cpp forceclick.h touchpadmoduledata.cpp kwinwaylandbackend.cpp kwinwaylandtouchpad.cpp)
+ 
+ target_link_libraries(kcm_touchpad
+--- a/kcms/touchpad/kwinwaylandtouchpad.h
++++ b/kcms/touchpad/kwinwaylandtouchpad.h
+@@ -66,4 +66,5 @@
+     // general
+     Q_PROPERTY(QString name READ name CONSTANT)
++    Q_PROPERTY(QString sysName READ sysName CONSTANT)
+     Q_PROPERTY(bool supportsDisableEvents READ supportsDisableEvents CONSTANT)
+     Q_PROPERTY(bool enabled READ isEnabled WRITE setEnabled NOTIFY enabledChanged)
+--- a/kcms/touchpad/kcm.cpp
++++ b/kcms/touchpad/kcm.cpp
+@@ -6,4 +6,5 @@
+ 
+ #include "kcm.h"
++#include "forceclick.h"
+ 
+ #include "kwinwaylandbackend.h"
+@@ -46,4 +47,5 @@
+ {
+     const auto uri = "org.kde.plasma.private.kcm_touchpad";
++    qmlRegisterType<ForceClick>(uri, 1, 0, "ForceClick");
+     qmlRegisterUncreatableType<KWinWaylandTouchpad>(uri, 1, 0, "InputDevice", QString());
+     qmlRegisterUncreatableType<Message>(uri, 1, 0, "message", QString());
+--- a/kcms/touchpad/ui/main.qml
++++ b/kcms/touchpad/ui/main.qml
+@@ -461,4 +461,11 @@
+ 
+ 
++        ForceTouch {
++            onShortcutsRequested: KCMUtils.KCMLauncher.openSystemSettings("kcm_keys")
++            controller: Touchpad.ForceClick {
++                device: root.device?.sysName ?? ""
++            }
++        }
++
+         // Right-click/middle-click section
+         Kirigami.FormGroup {

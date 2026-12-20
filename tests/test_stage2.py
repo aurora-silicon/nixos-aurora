@@ -7,9 +7,11 @@ code path, including the aurora-stage2 helper it hands the write to
 (stage2/nixos_stage2.py; its trial transactions are tested in
 stage2/test_nixos_stage2.py).
 """
+import datetime
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -117,6 +120,13 @@ class PrepareStage2Tests(unittest.TestCase):
         aura.write_bytes(b'AURA-STAGE2-BINARY')
         manifest = prepare_stage2.prepare(combined, aura, output)
         return manifest, output
+
+    def test_board_manifest_accepts_k_boards_and_skips_other_prefixes(self):
+        manifest, output = self.prepare(stage2(boards=('j700', 'k114c', 'x114c')))
+        self.assertEqual(set(manifest['boards']), {'j700ap', 'k114cap'})
+        payload = (output / 'boot-k114c.bin').read_bytes()
+        self.assertEqual(check_stage2.check(payload, b'AURA-STAGE2-BINARY')['boards'], ['apple,k114c'])
+        self.assertFalse((output / 'boot-x114c.bin').exists())
 
     def test_board_payloads_preserve_options_and_pass_the_same_validator(self):
         options = b'chosen.bootargs=quiet\ndisplay=auto\nmitigations=off\n'
@@ -857,15 +867,88 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
     def test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned(self):
         pins = json.loads((ROOT / 'sources.json').read_text())['aura']
         stage1 = pins['extra_sources']['aura-stage1']
-        self.assertEqual(stage1['commit'], '4dbe902be7f3acf7f17b06449001354798955908')
-        if pins.get('release_tag') == 'v1.0.0b21':
+        expected_stage1 = {
+            'commit': '11f47bfdc777da4dbbc44524ffe83883099c4c5e',
+            'source_url': 'https://codeload.github.com/aurora-silicon/aura/tar.gz/11f47bfdc777da4dbbc44524ffe83883099c4c5e',
+            'archive_root': 'aura-11f47bfdc777da4dbbc44524ffe83883099c4c5e',
+            'sha256': 'a7323b6165518732707129550a40f2cdba53d3353c8f23012221581b7ec5c5ae',
+            'nix_hash': 'sha256-pzI7YWVRhzJwcSlVCkDyzbpT0zU8jyMBIiFYG37Fxa4=',
+        }
+        self.assertEqual(stage1, expected_stage1)
+        stage1_release = pins['extra_sources']['aura-stage1-release']
+        self.assertEqual(stage1_release['commit'], expected_stage1['commit'])
+        self.assertEqual(stage1_release['release_tag'], 'v1.0.0b23')
+        self.assertRegex(pins['commit'], r'^[0-9a-f]{40}$')
+        self.assertEqual(pins['archive_root'], f"aura-{pins['commit']}")
+        self.assertEqual(pins['source_url'], f"https://codeload.github.com/aurora-silicon/aura/tar.gz/{pins['commit']}")
+        if pins.get('release_tag') == 'v1.0.0b23':
             self.assertEqual(stage1, {key: pins[key] for key in stage1})
+        overlay = (ROOT / 'overlay.nix').read_text()
+        self.assertIn('src = source "aura";', overlay)
+        self.assertIn('stage1Pin = pins.aura.extra_sources.aura-stage1;', overlay)
         recipe = (ROOT / 'pkgs/aura.nix').read_text()
         self.assertIn('buildFlags = [ "ESP_STAGE2=1" ];', recipe)
         self.assertIn('tar -xzf ${stage1Src} -C "$NIX_BUILD_TOP/stage1-src"', recipe)
         self.assertIn('stage1="$NIX_BUILD_TOP/stage1-src/${stage1Pin.archive_root}"', recipe)
         for tool in ('fill_stage1_config.py', 'secboot_sign.py', 'macho_boot_object.py', 'recovery/enroll-stage1.sh'):
             self.assertIn(f'"$stage1/tools/{tool}"', recipe)
+
+    def test_track_sources_advancing_aura_keeps_stage1_pinned_and_passes_stage2_check(self):
+        track_sources = load('track_sources_stage2', ROOT / 'scripts/track-sources.py')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'pkgs').mkdir()
+            (root / 'locks').mkdir()
+            for rel in ('sources.json', 'overlay.nix', 'pkgs/aura.nix', 'locks/aura.Cargo.lock'):
+                shutil.copyfile(ROOT / rel, root / rel)
+            pins = track_sources.tl.load_pins(root)
+            old_stage1 = dict(pins['aura']['extra_sources']['aura-stage1'])
+            new_commit = 'cfc015bc' + '0' * 32
+            new_sha = 'b' * 64
+            info = {
+                'source_url': f'https://codeload.github.com/aurora-silicon/aura/tar.gz/{new_commit}',
+                'archive_root': f'aura-{new_commit}',
+                'sha256': new_sha,
+                'nix_hash': track_sources.lib.sri_from_hex(new_sha),
+            }
+            item = {
+                'key': 'aura',
+                'old': pins['aura']['commit'],
+                'new': new_commit,
+                'previous_version': pins['aura'].get('version'),
+            }
+            archive = root / 'aura.tar.gz'
+            lock_bytes = (root / 'locks/aura.Cargo.lock').read_bytes()
+            with tarfile.open(archive, 'w:gz') as tar:
+                entry = tarfile.TarInfo(f'aura-{new_commit}/rust/Cargo.lock')
+                entry.size = len(lock_bytes)
+                tar.addfile(entry, io.BytesIO(lock_bytes))
+            item['archive_path'] = str(archive)
+
+            track_sources.tl.update_pin(pins, 'aura', item, info, nix=True)
+            track_sources.tl.write_pins(root, pins)
+            track_sources.update_recipe(root, item, datetime.date(2026, 12, 20))
+
+            updated = json.loads((root / 'sources.json').read_text())['aura']
+            self.assertEqual(updated['commit'], new_commit)
+            self.assertNotIn('release_tag', updated)
+            self.assertEqual(updated['extra_sources']['aura-stage1'], old_stage1)
+
+            with patch.object(sys.modules[__name__], 'ROOT', root):
+                self.test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned()
+
+                stale_tag = json.loads((root / 'sources.json').read_text())
+                stale_tag['aura']['release_tag'] = 'v1.0.0b23'
+                (root / 'sources.json').write_text(json.dumps(stale_tag, indent=2) + '\n')
+                with self.assertRaises(AssertionError):
+                    self.test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned()
+
+                drifted = json.loads((root / 'sources.json').read_text())
+                drifted['aura'].pop('release_tag', None)
+                drifted['aura']['extra_sources']['aura-stage1']['commit'] = new_commit
+                (root / 'sources.json').write_text(json.dumps(drifted, indent=2) + '\n')
+                with self.assertRaises(AssertionError):
+                    self.test_aura_builds_esp_stage2_from_main_pin_and_keeps_stage1_and_tools_pinned()
 
 
 class BuildCtxrStage2Tests(unittest.TestCase):
@@ -903,6 +986,17 @@ class BuildCtxrStage2Tests(unittest.TestCase):
         image = (self.output / 'boot-ctxr-j700.bin').read_bytes()
         self.assertEqual(check_stage2.check(image, self.AURA, ['j700'])['boards'], ['apple,j700'])
         self.assertEqual((self.output / 'boot-ctxr-j700.bin.sha256').read_text().strip(), hashlib.sha256(image).hexdigest())
+
+    def test_k_boards_get_individual_macho_files_and_digests(self):
+        boards = ('k114c', 'k114s', 'k116c', 'k116s')
+        result = self.run_build(boards={board: 't6050' for board in boards})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for board in boards:
+            with self.subTest(board=board):
+                image = self.output / f'boot-ctxr-{board}.bin'
+                data = image.read_bytes()
+                self.assertEqual(check_stage2.check(data, self.AURA)['boards'], [f'apple,{board}'])
+                self.assertEqual(image.with_suffix('.bin.sha256').read_text().strip(), hashlib.sha256(data).hexdigest())
 
     def test_a_missing_macho_board_does_not_stop_a_rebuild(self):
         result = self.run_build(boards={'j274': 't8103', 'j713': 't8132'})

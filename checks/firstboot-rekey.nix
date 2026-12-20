@@ -4,6 +4,15 @@
 let
   greeter = self.nixosConfigurations.aurora-kde.config.security.pam.services;
   rule = value: builtins.removeAttrs value [ "name" ];
+  probe = imageProbe.config.systemd;
+  # Stands in for the desktop's dialog (kdialog on KDE, zenity on GNOME). It
+  # records each time the owner is shown the key and answers "Later" unless
+  # the test wrote "confirm" ("I wrote it down").
+  dialog = pkgs.writeShellScriptBin "zenity" ''
+    printf '%s\n' "$*" >> /tmp/recovery-key-dialog.args
+    cat >> /tmp/recovery-key-dialog.text
+    [ "$(cat /tmp/recovery-key-answer 2>/dev/null)" = confirm ]
+  '';
 in pkgs.testers.runNixOSTest {
   name = "aurora-firstboot-rekey";
   requiredFeatures.kvm = false;
@@ -41,6 +50,18 @@ in pkgs.testers.runNixOSTest {
           while [ ! -e /run/allow-rekey-fixture ]; do sleep 0.1; done
         '';
       };
+    };
+    # The production recovery-key units, as the image declares them. Only the
+    # session unit's PATH differs: it finds the stand-in dialog.
+    systemd.services.aurora-recovery-key = { inherit (probe.services.aurora-recovery-key) wantedBy unitConfig serviceConfig; };
+    systemd.paths.aurora-recovery-key-done = { inherit (probe.paths.aurora-recovery-key-done) wantedBy unitConfig pathConfig; };
+    systemd.services.aurora-recovery-key-done = { inherit (probe.services.aurora-recovery-key-done) unitConfig serviceConfig; };
+    systemd.user.paths.aurora-recovery-key-show = {
+      inherit (probe.user.paths.aurora-recovery-key-show) wantedBy unitConfig pathConfig;
+    };
+    systemd.user.services.aurora-recovery-key-show = {
+      inherit (probe.user.services.aurora-recovery-key-show) unitConfig serviceConfig;
+      path = [ dialog ];
     };
   };
   testScript = builtins.readFile ./firstboot-rekey.py;

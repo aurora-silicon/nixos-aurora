@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check WinePulse and both FEX Wine pairs against the unmodified GE Wine tree."""
+"""Check WinePulse, FEX Wine pairs and vkd3d-proton DLLs against the unmodified GE Wine tree."""
 import argparse
 import os
 from pathlib import Path
@@ -79,14 +79,61 @@ def verify_elf(original, replacement):
         raise ValueError(f"{replacement}: runtime paths differ: {paths} -> {new_paths}")
 
 
-def verify(original, replacement, winepulse):
+def pe_machine(path):
+    match = re.search(r"Machine: (\S+)", output("llvm-readobj", "--file-headers", path))
+    if not match:
+        raise ValueError(f"{path}: missing PE machine header")
+    return match.group(1)
+
+
+def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
+    for name in ("d3d12", "d3d12core"):
+        orig_dll = original_dir / f"{name}.dll"
+        new_dll = replacement_dir / f"{name}.dll"
+        if pe_machine(orig_dll) != pe_machine(new_dll):
+            raise ValueError(f"{new_dll}: PE machine differs from GE")
+        previous = {symbol for _, symbol in pe_exports(orig_dll)}
+        current = {symbol for _, symbol in pe_exports(new_dll)}
+        if current != previous:
+            raise ValueError(
+                f"{new_dll}: PE exports differ from GE: "
+                f"missing={sorted(previous - current)}, additional={sorted(current - previous)}"
+            )
+        resolved = 0
+        for provider_name, symbols in pe_imports(new_dll).items():
+            candidates = [replacement_dir / provider_name, wine_windows_dir / provider_name]
+            # Wine resolves API sets through its schema, not files: CRT sets to
+            # ucrtbase, core sets to kernelbase.
+            if provider_name.startswith("api-ms-win-crt-"):
+                candidates.append(wine_windows_dir / "ucrtbase.dll")
+            elif provider_name.startswith("api-ms-win-core-"):
+                candidates.append(wine_windows_dir / "kernelbase.dll")
+            provider_path = next((c for c in candidates if c.is_file()), None)
+            if provider_path is None:
+                raise ValueError(f"{new_dll}: unexpected import provider {provider_name}")
+            provided = {symbol for _, symbol in pe_exports(provider_path)}
+            missing = symbols - provided
+            if missing:
+                raise ValueError(f"{new_dll}: unresolved imports from {provider_name}: {sorted(missing)}")
+            resolved += len(symbols)
+        if resolved <= 0:
+            raise ValueError(f"{new_dll}: resolved zero PE imports")
+        print(f"Verified {name}.dll against GE ({len(current)} exports, {resolved} resolved imports)")
+
+
+def verify(original, replacement, winepulse, vkd3d=None, win32u=None):
     verify_elf(original / "aarch64-unix/winepulse.so", winepulse)
+    if win32u is not None:
+        verify_elf(original / "aarch64-unix/win32u.so", win32u)
+        print("Verified win32u.so against GE")
     for name in ("libarm64ecfex", "libwow64fex"):
         dll = Path("aarch64-windows") / f"{name}.dll"
         so = Path("aarch64-unix") / f"{name}.so"
         verify_pe(original / dll, replacement / dll)
         verify_elf(original / so, replacement / so)
         print(f"Verified {name} DLL and Unix library against GE")
+    if vkd3d is not None:
+        verify_vkd3d(original / "vkd3d-proton/aarch64-windows", vkd3d, original / "aarch64-windows")
 
 
 if __name__ == "__main__":
@@ -94,5 +141,7 @@ if __name__ == "__main__":
     parser.add_argument("original", type=Path)
     parser.add_argument("replacement", type=Path)
     parser.add_argument("winepulse", type=Path)
+    parser.add_argument("--vkd3d", type=Path, default=None)
+    parser.add_argument("--win32u", type=Path, default=None)
     args = parser.parse_args()
-    verify(args.original, args.replacement, args.winepulse)
+    verify(args.original, args.replacement, args.winepulse, vkd3d=args.vkd3d, win32u=args.win32u)

@@ -22,6 +22,13 @@ let
     after = [ "aurora-firstboot.service" ];
     unitConfig.ConditionPathExists = "!/var/lib/aurora/firstboot/pending";
   };
+  # The shared recovery-key system units' sandbox.
+  recoveryKeySandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    ProtectHome = true;
+    ProtectSystem = "strict";
+  };
 in {
   options.aurora.firstboot.passwordHooks = lib.mkOption {
     type = lib.types.bool;
@@ -234,6 +241,63 @@ in {
         ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-firstboot --rekey";
         StandardOutput = "journal";
         StandardError = "journal";
+      };
+    };
+    # The shared recovery-key units. Sealing the disk to the owner's password
+    # also makes a recovery key with a keyslot of its own; aurora-firstboot
+    # starts these units then, and enables them on other distributions but
+    # not on NixOS, so they are declared and enabled here. Their conditions
+    # keep them idle where no key was made or once it was shown.
+    systemd.services.aurora-recovery-key = {
+      description = "Hand the disk recovery key to its owner's session once";
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.ConditionPathExists = [ "/var/lib/aurora/firstboot/recovery-key" "!/var/lib/aurora/firstboot/recovery-key-shown" ];
+      serviceConfig = recoveryKeySandbox // {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-recovery-key --publish";
+        ReadWritePaths = [ "/run" ];
+      };
+    };
+    systemd.paths.aurora-recovery-key-done = {
+      description = "Watch for the owner's confirmation of the disk recovery key";
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.ConditionPathExists = "/var/lib/aurora/firstboot/recovery-key";
+      pathConfig.PathExists = "/run/aurora-recovery-key/acknowledged";
+    };
+    systemd.services.aurora-recovery-key-done = {
+      description = "Delete the stored copies of the disk recovery key once it was shown";
+      serviceConfig = recoveryKeySandbox // {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-recovery-key --acknowledged";
+        ReadWritePaths = [ "/run" "/var/lib/aurora/firstboot" ];
+      };
+    };
+    # Every graphical session watches for the owner-only copy; only the
+    # owner's can read it. The dialog is the desktop's own (kdialog on KDE,
+    # zenity on GNOME), which the program finds on PATH; notify-send points
+    # any other session to the console fallback.
+    systemd.user.paths.aurora-recovery-key-show = {
+      description = "Show the disk recovery key in the owner's session once it is handed over";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      pathConfig = {
+        PathExists = "/run/aurora-recovery-key/key";
+        Unit = "aurora-recovery-key-show.service";
+      };
+    };
+    systemd.user.services.aurora-recovery-key-show = {
+      description = "Show the disk recovery key once";
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      path = lib.optional config.services.desktopManager.plasma6.enable pkgs.kdePackages.kdialog
+        ++ lib.optional config.services.desktopManager.gnome.enable pkgs.zenity
+        ++ lib.optional (config.aurora.desktop != "minimal") pkgs.libnotify;
+      serviceConfig = {
+        Type = "oneshot";
+        # Stays active for the rest of the session, so the key is offered
+        # once per session and the path unit does not start it again.
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-recovery-key --show";
       };
     };
     # The shared plymouth-quit.service drop-in: the splash stays up until

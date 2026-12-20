@@ -49,7 +49,7 @@ class ImageParityTests(unittest.TestCase):
             self.write('/nix/store/flatpakGL/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64/' + branch, 'ostree-commit')
         for variant in ('v2-t0', 'v3-t0', 'v3-t1', 'v3-t2', 'v4-t0', 'v5-t0', 'v5-t1', 'v5-t2'):
             self.write(f'/nix/store/avdFirmware/lib/firmware/apple/avd-fw-{variant}.bin', b'firmware')
-        self.write(self.system + '/initrd', cpio('lib/modules/kernel/snd-seq.ko.zst') + cpio('TRAILER!!!', b''))
+        self.write_initrd(module.INITRD_MODULES)
         self.save_metadata()
 
     def write(self, path, data):
@@ -57,6 +57,10 @@ class ImageParityTests(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data if isinstance(data, bytes) else data.encode())
         return p
+
+    def write_initrd(self, modules):
+        self.write(self.system + '/initrd', b''.join(cpio(f'lib/modules/7.3.0/kernel/{name}.ko.zst') for name in modules)
+                   + cpio('TRAILER!!!', b''))
 
     def save_metadata(self):
         self.write(self.system + '/etc/aurora/parity.json', json.dumps(self.metadata))
@@ -115,6 +119,32 @@ class ImageParityTests(unittest.TestCase):
         self.write(self.system + '/initrd', cpio('lib/modules/kernel/snd-pcm.ko') + cpio('TRAILER!!!', b''))
         with self.assertRaisesRegex(ValueError, 'does not carry snd-seq'):
             self.check()
+
+    def test_every_external_display_phy_must_be_in_the_actual_initrd(self):
+        # The M4 mini's external DCP gave up on its DPTX PHY at the deferred
+        # probe timeout while that PHY was only on the root.
+        for phy in ('phy-apple-dptx', 'atc-t6050-dp', 'phy-apple-t6040-usb2'):
+            with self.subTest(phy=phy):
+                self.write_initrd(name for name in module.INITRD_MODULES if name != phy)
+                with self.assertRaisesRegex(ValueError, f'does not carry {phy}$'):
+                    self.check()
+
+    def test_the_display_chain_must_be_in_the_actual_initrd(self):
+        self.write_initrd(name for name in module.INITRD_MODULES if name not in ('appledrm', 'apple-pmp'))
+        with self.assertRaisesRegex(ValueError, 'does not carry apple-pmp, appledrm$'):
+            self.check()
+
+    def test_display_audio_dma_must_be_in_the_actual_initrd(self):
+        self.write_initrd(name for name in module.INITRD_MODULES if name != 'apple-admac')
+        with self.assertRaisesRegex(ValueError, 'does not carry apple-admac$'):
+            self.check()
+        splash = (ROOT / 'modules/boot-splash.nix').read_text()
+        self.assertIn('*-display-admac', splash)
+        self.assertIn('*-dcp-iboot', splash)
+
+    def test_initrd_module_files_may_spell_dashes_as_underscores(self):
+        self.write_initrd(name.replace('-', '_') for name in module.INITRD_MODULES)
+        self.check()
 
     def test_a_ucm_stamp_cannot_replace_the_actual_lid_jack_profile(self):
         self.write('/nix/store/ucm/share/alsa/ucm2/conf.d/aop_audio/3chan/HiFi.conf', '# old profiles\n')

@@ -2,9 +2,12 @@
 let
   inherit (nixpkgs) lib;
   graphicsFixture = pkgs.runCommandCC "steam-configured-graphics-fixture" {} ''
-    mkdir -p "$out/lib"
+    mkdir -p "$out/lib" "$out/share/vulkan/icd.d"
     printf '%s\n' 'int aurora_graphics_fixture(void) { return 42; }' > driver.c
     $CC -shared -fPIC -Wl,-soname,libaurora_fixture.so driver.c -o "$out/lib/libaurora_fixture.so"
+    $CC -shared -fPIC -Wl,-soname,libvulkan_aurora.so driver.c -o "$out/lib/libvulkan_aurora.so"
+    printf '{"file_format_version":"1.0.1","ICD":{"api_version":"1.4.370","library_arch":"64","library_path":"%s/lib/libvulkan_aurora.so"}}\n' "$out" \
+      > "$out/share/vulkan/icd.d/aurora_icd.aarch64.json"
   '';
   system = self.nixosConfigurations.aurora-minimal.extendModules {
     modules = [ ({ lib, ... }: {
@@ -67,8 +70,14 @@ let
   mkdir -p "$HOME" "$XDG_DATA_HOME"
   test -x ${steam}/bin/steam
   test -x ${steam}/bin/aurora-play
+  test -x ${steam}/bin/aurora-fex-vk
+  test -x ${steam}/bin/aurora-core-pin
+  test -x ${pkgs.steam-unwrapped}/lib/aurora-steam-native/libexec/aurora-core-pinner
   grep -qx 'Exec=aurora-play' ${steam}/share/applications/org.aurorasilicon.Play.desktop
   ${steam}/bin/aurora-play --help > /dev/null
+  ${steam}/bin/aurora-fex-vk --help > /dev/null
+  ${steam}/bin/aurora-core-pin --help > /dev/null
+  AURORA_CORE_PIN=0 ${steam}/bin/aurora-core-pin --check > /dev/null
   test ! -e "$XDG_DATA_HOME/aurora-proton"
   test -x ${pkgs.aurora-proton}/proton
   test -f ${pkgs.aurora-proton}/files/bin/wine
@@ -81,13 +90,28 @@ let
       cmp "${pkgs.aurora-proton.fexWine}/lib/wine/$path" "${pkgs.aurora-proton}/files/lib/wine/$path"
     done
   done
+  for dll in d3d12.dll d3d12core.dll; do
+    cmp "${pkgs.aurora-proton.vkd3dProton}/lib/wine/vkd3d-proton/aarch64-windows/$dll" \
+      "${pkgs.aurora-proton}/files/lib/wine/vkd3d-proton/aarch64-windows/$dll"
+  done
+  grep -aq 'Running rasterizer ordered views with sample interlock' \
+    "${pkgs.aurora-proton}/files/lib/wine/vkd3d-proton/aarch64-windows/d3d12core.dll"
   cmp ${pkgs.aurora-proton.fexWine}/share/licenses/FEX-LICENSE ${pkgs.aurora-proton}/aurora-fex-LICENSE
+  cmp ${pkgs.aurora-proton.vkd3dProton}/share/licenses/vkd3d-proton-LICENSE \
+    ${pkgs.aurora-proton}/aurora-vkd3d-proton-LICENSE
   test -s ${pkgs.aurora-proton}/aurora-wine-LGPL-2.1
   grep -q 'Aurora-Proton${pkgs.aurora-proton.version}' ${pkgs.aurora-proton}/compatibilitytool.vdf
   ${pkgs.python3}/bin/python3 ${../steam/test-play.py} \
     ${pkgs.steam-unwrapped}/lib/aurora-steam-native/bin/.aurora-play-wrapped ${pkgs.aurora-proton}
   ${pkgs.python3}/bin/python3 ${../steam/test-installer.py} \
     ${pkgs.steam-unwrapped}/lib/aurora-steam-native/install-steam-arm64.py
+  ${pkgs.python3}/bin/python3 ${../steam/test-fex-vk.py} \
+    ${steam}/bin/aurora-fex-vk
+  fhs_check="$(${steam.run}/bin/steam-run aurora-fex-vk --check)"
+  printf '%s\n' "$fhs_check" | grep -qFx 'host_icd: /usr/share/vulkan/icd.d/aurora_icd.aarch64.json'
+  printf '%s\n' "$fhs_check" | grep -qFx 'slr_lib: ${graphicsFixture}/lib/libvulkan_aurora.so'
+  host_check="$(AURORA_FEX_VK_HOST_ICD=${graphicsFixture}/share/vulkan/icd.d/aurora_icd.aarch64.json ${steam}/bin/aurora-fex-vk --check)"
+  printf '%s\n' "$host_check" | grep -qFx 'slr_lib: ${graphicsFixture}/lib/libvulkan_aurora.so'
   python3 ${./steam-runtime.py} ${runtimeConfig}
   ${pkgs.python3}/bin/python3 - ${steam.fhsenv} <<'PY'
 import json, pathlib, struct, sys

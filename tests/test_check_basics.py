@@ -341,6 +341,30 @@ class CheckBasicsTests(unittest.TestCase):
                                'search --no-floppy --fs-uuid --set=esp --hint="${aurora_disk}," 0bad-c0de\n')
         self.assert_grub_passes('search --no-floppy --fs-uuid --set=esp --hint="${aurora_disk}," 1E08-14ED\n')
 
+    # aurora-platform 82d5940/#123: with /boot on its own filesystem the EFI stub
+    # finds Boot by a marker file (which survives first-boot UUID changes) and
+    # exports it; /boot/grub/grub.cfg then uses "$aurora_boot".
+    MARKER_STUB = '# Aurora: look for this installation only on the disk GRUB started from.\n# $root starts on that disk; the EFI partition is where GRUB was loaded from\n# ($cmdpath upstream, $fw_path in Fedora\'s GRUB).\nregexp --set=1:aurora_esp \'^\\(([^)]+)\\)\' "$cmdpath"\nif [ -z "$aurora_esp" ]; then regexp --set=1:aurora_esp \'^\\(([^)]+)\\)\' "$fw_path"; fi\nregexp --set=1:aurora_disk \'^([^,]+),\' "$root"\nif [ -z "$aurora_disk" ]; then regexp --set=1:aurora_disk \'^([^,]+),\' "$aurora_esp"; fi\nset aurora_boot=\nset aurora_marker=/grub/aurora-boot-2025cecd-807c-5835-9ad4-e547cfdeb279\nset aurora_env="($aurora_esp)/aurora/grub-2025cecd-807c-5835-9ad4-e547cfdeb279.env"\nif [ -n "$aurora_esp" ]; then\n  if test -f "$aurora_env"; then\n    set aurora_install_boot=\n    load_env --file="$aurora_env" aurora_install_boot\n    if regexp \'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$\' "$aurora_install_boot"; then\n      set aurora_marker=/grub/aurora-boot-$aurora_install_boot\n    else\n      set aurora_disk=\n    fi\n  fi\nfi\nif [ -n "$aurora_disk" ]; then\n  for aurora_number in 1 2 3 4; do\n    if test -f "($aurora_disk,gpt$aurora_number)$aurora_marker"; then\n      if [ -n "$aurora_boot" ]; then\n        echo "Multiple Boot partitions have the same Aurora marker."\n        set aurora_boot=\n        break\n      fi\n      set aurora_boot="$aurora_disk,gpt$aurora_number"\n    fi\n  done\nfi\nif [ -n "$aurora_boot" ]; then\n  set root="$aurora_boot"\n  export aurora_boot\n  set prefix=($root)/grub\n  export prefix\n  configfile ($root)/grub/grub.cfg\nelse\n  echo "Aurora cannot find its boot filesystem (2025cecd-807c-5835-9ad4-e547cfdeb279) on the disk it started from."\n  echo "Other disks are not searched. Reinstall Aurora or repair its boot partition."\nfi\n'
+
+    def marker_boot(self, marker=True):
+        esp, boot = self.base / 'esp', self.base / 'boot'
+        write(esp / 'EFI/BOOT/BOOTAA64.EFI', grub_core('normal', 'regexp', 'test', 'loadenv', 'configfile'))
+        write(esp / 'EFI/BOOT/grub.cfg', self.MARKER_STUB)
+        write(boot / 'grub/grub.cfg', 'menuentry "NixOS" {\n  set drive1="$aurora_boot"\n'
+              '  linux ($drive1)//kernels/a-Image init=/nix/store/b/init\n  initrd ($drive1)//kernels/c-initrd\n}\n')
+        write(boot / 'kernels/a-Image')
+        write(boot / 'kernels/c-initrd')
+        if marker:
+            write(boot / 'grub/aurora-boot-2025cecd-807c-5835-9ad4-e547cfdeb279')
+        return ['--esp', str(esp), '--boot-dir', str(boot), '--boot-uuid', BOOT]
+
+    def test_grub_marker_stub_resolves_boot_through_its_marker(self):
+        result = self.check('--profile', 'minimal', *self.marker_boot(), '--efi-uuid', '1E08-14ED')
+        self.assertNotIn('boot: FAIL', result.stdout)
+        self.fresh()
+        result = self.check('--profile', 'minimal', *self.marker_boot(marker=False), '--efi-uuid', '1E08-14ED')
+        self.assertIn('configfile: cannot resolve ($root)/grub/grub.cfg', result.stdout)
+
     def test_grub_environment_block_must_exist_unless_tested(self):
         self.assert_grub_passes('if [ -s $prefix/grubenv ]; then\n  load_env\nfi\n')
         savedefault = 'function savedefault {\n  saved_entry="${chosen}"\n  save_env saved_entry\n}\n'

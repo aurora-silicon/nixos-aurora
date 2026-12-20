@@ -70,7 +70,9 @@ def previous_commit(state, repository, tag):
         return entry['commit']
     releases = lib.gh_api(f'repos/{repository}/releases?per_page=100')
     current = next(r for r in releases if r['tag_name'] == tag)
-    older = sorted((r for r in releases if TAG.fullmatch(r['tag_name']) and r['created_at'] < current['created_at']),
+    older = sorted((r for r in releases
+                    if TAG.fullmatch(r['tag_name']) and '.part' not in r['tag_name']
+                    and r['created_at'] < current['created_at']),
                    key=lambda r: r['created_at'])
     return older[-1]['target_commitish'] if older else None
 
@@ -128,9 +130,13 @@ def authenticate_release(repository, tag, site, work):
     """Authenticate an immutable release without changing channel state."""
     release, provenance = release_metadata(repository, tag, site, work)
     commit = release['target_commitish']
-    require_coverage(expected_outputs(commit), store_paths(Path(site) / 'cache'))
+    expected = expected_outputs(commit)
+    require_coverage(expected, store_paths(Path(site) / 'cache'))
     subprocess.run([sys.executable, str(ROOT / 'scripts/verify-published-cache.py'), '--cache-dir',
                     str(Path(site) / 'cache'), '--public-key', str(ROOT / 'keys/cache.pub')], check=True)
+    # Only the selected hardware outputs, not every historical dependency.
+    names = {Path(path).name[:32] + '.narinfo' for item in expected.values() for path in item['outputs']}
+    (Path(work) / 'hardware-narinfo.txt').write_text(''.join(n + '\n' for n in sorted(names)))
     return release, provenance
 
 
