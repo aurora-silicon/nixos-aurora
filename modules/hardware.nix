@@ -37,6 +37,16 @@ let
     text = builtins.readFile ./99-aurora-mthp-2m.conf;
   };
   udevadm = "${config.systemd.package}/bin/udevadm";
+  gpuReady = pkgs.writeShellScript "aurora-gpu-ready" (''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.kmod config.systemd.package ]}
+  '' + lib.removePrefix "#!/bin/bash\n" (builtins.readFile ./aurora-gpu-ready.sh));
+  plasmaLogin = config.services.displayManager.plasma-login-manager.enable or false;
+  dmEnabled = config.services.displayManager.enable or false;
+  greetdEnabled = config.services.greetd.enable or false;
+  gpuReadyGate = {
+    wants = [ "aurora-gpu-ready.service" ];
+    after = [ "aurora-gpu-ready.service" ];
+  };
 in
 {
   options.aurora.hardware = {
@@ -230,6 +240,28 @@ in
           text = builtins.readFile ./62-aurora-gpu-render-only.rules;
         })
       ];
+      systemd.services.aurora-gpu-ready = {
+        description = "Wait for Apple GPU render node";
+        unitConfig.DefaultDependencies = false;
+        after = [ "systemd-udevd.service" "local-fs.target" "aurora-vendor-firmware.service" ];
+        before = [ "display-manager.service" "plasmalogin.service" "greetd.service" "plymouth-quit.service" "shutdown.target" ];
+        conflicts = [ "shutdown.target" ];
+        wantedBy = [ "graphical.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${gpuReady}";
+          StandardInput = "null";
+          StandardOutput = "journal";
+          StandardError = "journal";
+        };
+      };
+      systemd.services.plasmalogin = lib.mkIf plasmaLogin gpuReadyGate;
+      systemd.services.display-manager = lib.mkIf (dmEnabled && !plasmaLogin) gpuReadyGate;
+      systemd.services.greetd = lib.mkIf greetdEnabled gpuReadyGate;
+      systemd.services.plymouth-quit = lib.mkIf (config.boot.plymouth.enable or false) {
+        after = [ "aurora-gpu-ready.service" ];
+      };
     })
 
     (lib.mkIf cfg.audio.enable {
