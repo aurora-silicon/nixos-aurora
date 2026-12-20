@@ -280,7 +280,11 @@ in {
   # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored
   # built-in panel as the primary display. The same patch is in fedora-aurora's
   # and alarm-aurora's gnome-shell packages.
-  gnome-shell = prev.gnome-shell.overrideAttrs (old: {
+  # The screencast service gets pipewiresrc from Shell's recording inputs.
+  # Use the patched plugin here without replacing libpipewire globally.
+  gnome-shell = (prev.gnome-shell.override {
+    pipewire = final.aurora-pipewire;
+  }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
     ];
@@ -537,6 +541,7 @@ in {
       ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
       ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
+      ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
     ];
     doCheck = true;
   });
