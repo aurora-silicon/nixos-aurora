@@ -18,6 +18,16 @@ REPOSITORY = 'aurora-silicon/nixos-aurora'
 WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
+# Ubicloud (AURORA_UBICLOUD_ARM64): single-use repository-level runners in the Default
+# group, named by their Ubicloud id; checks.yml pool picks the label per package.
+UBICLOUD_LARGE_PACKAGES = frozenset({'kernel', 'kernel-edge', 'mesa', 'mesa-edge'})
+UBICLOUD_RUNNER_NAME = re.compile(r'gr[0-9a-z]{24}')
+
+
+def ubicloud_label(package):
+    return 'ubicloud-standard-30-arm' if package in UBICLOUD_LARGE_PACKAGES else 'ubicloud-standard-16-arm'
+
+
 # Preserve the package allowlist shared by the planner and receipt verifier.
 # Keep plasma-workspace and udisks on sandboxed hosted runners: Namespace
 # runners auto-disable Nix sandboxing, which leaks Ubuntu's /etc/os-release into
@@ -225,7 +235,11 @@ def gcp_build_invocations(metadata, package, *, repository=REPOSITORY, jobs=None
              or (package != 'firefox'
                  and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
                  and job.get('labels') == ['namespace-profile-linux-arm64-8x16']
-                 and (job.get('runner_name') or '').startswith('nsc-runner-')))
+                 and (job.get('runner_name') or '').startswith('nsc-runner-'))
+             or (package != 'firefox'
+                 and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                 and job.get('labels') == [ubicloud_label(package)]
+                 and UBICLOUD_RUNNER_NAME.fullmatch(job.get('runner_name') or '') is not None))
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
         and type(job.get('id')) is int and job['id'] > 0
     }
