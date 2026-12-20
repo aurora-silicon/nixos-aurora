@@ -525,12 +525,12 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "de421065cb69ba666317bbc92561da4b453a636e",
+    "commit": "0f75fbea9d035a34605fb130460a51488ebbfe4a",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/de421065cb69ba666317bbc92561da4b453a636e",
-    "archive_root": "aurora-installer-de421065cb69ba666317bbc92561da4b453a636e",
-    "sha256": "df9940c6f968790a99a2b72f1ff3656f94729e2d5999b4834234b7404c8bb2a0",
-    "nix_hash": "sha256-35lAxvloeQqZorcvH/Nlb5Ryni1ZmbSDQjS3QEyLsqA="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/0f75fbea9d035a34605fb130460a51488ebbfe4a",
+    "archive_root": "aurora-installer-0f75fbea9d035a34605fb130460a51488ebbfe4a",
+    "sha256": "49b6932f24b3eb7993532b7485458bc4dbbda103c16145cbf5b4b381fe52cadb",
+    "nix_hash": "sha256-SbaTLySz63mTUyt0hUWLxNu9oQPBYUXL9bSzgf5Syts="
   },
   "apfs": {
     "repository": "https://github.com/aurora-silicon/apfs",
