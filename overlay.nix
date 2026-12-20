@@ -476,8 +476,11 @@ in {
   # Drive.Size for NVMe controllers that leave TNVMCAP at zero, such as the
   # Apple silicon SSDs, from their namespaces (udisks f032f09cc760 for 2.11.x),
   # so GNOME's About page and desktop tools show the internal disk's capacity.
+  # udisks 2.12.0 has f032f09cc760 itself and the backport no longer applies,
+  # so a nixpkgs bump past 2.11 drops it instead of failing the build.
   udisks = prev.udisks.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/udisks-nvme-namespace-size.patch) ];
+    patches = (old.patches or [ ]) ++ final.lib.optional (final.lib.versionOlder old.version "2.12.0")
+      (stableFile ./patches/udisks-nvme-namespace-size.patch);
   });
   # PipeWire with the patches fedora-aurora and alarm-aurora carry, for the
   # daemon (modules/audio.nix sets it as services.pipewire.package). It is a
