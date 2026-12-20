@@ -17,6 +17,8 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   removed-options = import ./removed-options.nix { inherit pkgs nixpkgs makeSystem; };
   diag-opt-in = import ./diag-opt-in.nix { inherit pkgs nixpkgs makeSystem; };
   gamemode-defaults = import ./gamemode-defaults.nix { inherit pkgs nixpkgs makeSystem; };
+  # Exercise the daemon selected by the system module, including its Meson tests.
+  upower = imageProbe.config.services.upower.package;
   power-defaults = import ./power-defaults.nix { inherit pkgs nixpkgs makeSystem; };
   power-modes = import ./power-modes.nix { inherit pkgs nixpkgs makeSystem; };
   cec = import ./cec.nix { inherit pkgs nixpkgs makeSystem; };
