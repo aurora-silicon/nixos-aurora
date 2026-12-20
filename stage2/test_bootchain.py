@@ -2855,6 +2855,84 @@ class SepIdentityMirrorGuardTests(unittest.TestCase):
                 self.apply()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
+    def live_cmdline(self, extra=''):
+        self.put(
+            '/proc/cmdline',
+            f'root=UUID=abc {extra}apple_sep.os_uuid_hi=0x{self.HI:016x} '
+            f'apple_sep.os_uuid_lo=0x{self.LO:016x}\n'.encode(),
+        )
+
+    def test_live_pin_without_sep_diag_refuses_to_arm(self):
+        # Older kernel or SEP driver not loaded: no *.sep/diag/os_identity, but
+        # the running cmdline pins an explicit identity and no mirror exists.
+        self.trial_setup()
+        self.live_cmdline()
+        marker_ran = self.root / 'ran'
+        self.write_helper(f'from pathlib import Path\nPath({str(marker_ran)!r}).write_text("ran")\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity') as ctx:
+                self.apply()
+        self.assertIn('Do not re-enrol Touch ID', str(ctx.exception))
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.assertNotIn('99aabbcc', str(ctx.exception))
+        self.assertFalse(marker_ran.exists())
+        self.assertFalse(self.mirror_path().exists())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_live_pin_without_sep_diag_refuses_even_with_a_mirror(self):
+        # A mirror on the ESP cannot be checked against a driver that is not
+        # there to report the identity; refuse rather than trust it.
+        self.trial_setup()
+        self.live_cmdline()
+        self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_live_pin_without_sep_diag_direct_write_legacy_stage1_refuses(self):
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.live_cmdline()
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_no_sep_diag_without_live_pin_arms(self):
+        for cmdline in (
+            None,
+            b'root=UUID=abc quiet\n',
+            b'root=UUID=abc apple_sep.os_uuid_hi=0 apple_sep.os_uuid_lo=0\n',
+        ):
+            self.tearDown()
+            self.setUp()
+            self.trial_setup()
+            if cmdline is not None:
+                self.put('/proc/cmdline', cmdline)
+            with self.mock_modprobe(b''):
+                self.apply()
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_live_malformed_pin_without_sep_diag_refuses(self):
+        self.trial_setup()
+        self.put('/proc/cmdline', b'root=UUID=abc apple_sep.os_uuid_hi=notanumber\n')
+        with self.mock_modprobe(b''):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertFalse(self.marker.exists())
+
+    def test_offline_image_assembly_env_skips_live_pin_check(self):
+        self.trial_setup()
+        self.live_cmdline()
+        self.env['AURORA_DEVICE_TREE_ESP'] = '/run/aurora-image-esp-partuuid'
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
     def test_offline_image_assembly_env_skips_host_sep_guard(self):
         self.trial_setup()
         self.sep_diag('explicit')
