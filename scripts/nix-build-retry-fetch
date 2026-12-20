@@ -1,0 +1,22 @@
+#!/bin/bash
+# nix-build-retry-fetch NIX-BUILD-ARGS...: run `nix build NIX-BUILD-ARGS...`, and run it again (up to
+# NIX_FETCH_ATTEMPTS times, default 3, after NIX_FETCH_DELAY seconds, default 30, doubling) only when the log names a
+# known transient fetch failure of a fixed-output dependency. Nix does not cache a failed build, so the next attempt
+# fetches again. Every other failure returns at once with nix's own exit code.
+# Transient: docs/check-pnpm-store.py rejecting a pnpm store that silently omitted optional locked packages after
+# download failures ("pnpm omitted N locked package(s)"); the documentation site's pnpm dependencies hit it.
+set -u
+attempts=${NIX_FETCH_ATTEMPTS:-3}; delay=${NIX_FETCH_DELAY:-30}
+log=$(mktemp); trap 'rm -f "$log"' EXIT
+transient='pnpm omitted [0-9]+ locked package'
+for ((i = 1; i <= attempts; i++)); do
+  nix build "$@" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+  if ((rc == 0)); then
+    exit 0
+  fi
+  if ! grep -qE "$transient" "$log" || ((i == attempts)); then
+    exit "$rc"
+  fi
+  echo "::warning title=Transient fetch failure::nix build attempt $i/$attempts failed on a transient dependency fetch ($(grep -m1 -oE "$transient[^.]*" "$log")); retrying in ${delay}s"
+  sleep "$delay"; delay=$((delay * 2))
+done

@@ -37,6 +37,9 @@ let
       "nixosModules.hardware must not add global nixpkgs overlays";
     assert lib.assertMsg (baseHost.config.boot.kernelPackages.kernel.drvPath == pkgs.linux-asahi.kernel.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing kernel directly";
+    assert lib.assertMsg (lib.all (host:
+      lib.hasPrefix "${host.config.system.modulesTree}/" host.config.system.build.auroraKernelImage.moduleCertificates
+    ) [ baseHost edgeHost ]) "Hardware-only hosts must rebuild the kernel with their module certificates";
     assert lib.assertMsg (baseHost.config.hardware.graphics.package.drvPath == pkgs.mesa.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing Mesa directly";
     assert lib.assertMsg (baseHost.config.aurora.hardware.packages.aura.drvPath == pkgs.m1n1.drvPath)

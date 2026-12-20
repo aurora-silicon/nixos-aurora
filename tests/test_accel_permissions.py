@@ -1,4 +1,4 @@
-"""The Neural Engine node's permissions on every install, not only with the ANE tools."""
+"""Device permissions for the active session on Aurora installs."""
 import fnmatch
 from pathlib import Path
 import re
@@ -50,6 +50,24 @@ def apply(files, device):
 
 def rule_files(directory):
     return {p.name: p.read_text() for p in directory.iterdir() if p.name.endswith('.rules')}
+
+
+class DisplayPermissionTests(unittest.TestCase):
+    def test_only_display_i2c_buses_get_uaccess_before_seat_late(self):
+        # The builtin only sees tags set before 73-seat-late.rules.
+        files = {name: text for name, text in rule_files(MODULES).items() if name < SEAT_LATE}
+        node = {'SUBSYSTEM': 'i2c-dev', 'KERNEL': 'i2c-3',
+                'SUBSYSTEMS': 'platform', 'DRIVERS': 'apple-drm'}
+        self.assertIn('uaccess', apply(files, node)['TAG'])
+        for other in ({'DRIVERS': 'i2c-apple'}, {'SUBSYSTEMS': 'pci'}, {'SUBSYSTEM': 'i2c'}):
+            with self.subTest(other=other):
+                self.assertNotIn('uaccess', apply(files, node | other)['TAG'])
+
+    def test_install_ddc_rule_before_the_local_rules(self):
+        module = (MODULES / 'system-fixes.nix').read_text()
+        self.assertIn('destination = "/lib/udev/rules.d/66-aurora-ddc-i2c.rules";', module)
+        self.assertIn('text = builtins.readFile ./66-aurora-ddc-i2c.rules;', module)
+        self.assertNotIn('SUBSYSTEM=="i2c-dev"', module)
 
 
 class AccelPermissionTests(unittest.TestCase):

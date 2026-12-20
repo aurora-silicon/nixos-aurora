@@ -83,6 +83,7 @@ NEEDS = {
     'kwin': [],  # nixpkgs' pinned release, with the local patch
     'kinfocenter': [],  # nixpkgs' pinned release, with the local patch
     'ksystemstats': [],  # nixpkgs' pinned release, with the local patch
+    'plasma-login-manager': [],  # nixpkgs' pinned release, with the local patch
     'plasma-setup': [],  # nixpkgs' pinned release, with the local patches
     'plasma-workspace': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'discover': [],  # nixpkgs' pinned release, rebuilt against Aurora fwupd

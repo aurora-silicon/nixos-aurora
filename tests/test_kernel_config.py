@@ -125,7 +125,9 @@ class SharedDistributionConfig(unittest.TestCase):
             with self.subTest(name=name):
                 base = config_values(ROOT / name)
                 changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
-                self.assertEqual(changed - pending, {"CONFIG_LOCALVERSION"})
+                signing = {"CONFIG_MODULE_SIG_KEY", "CONFIG_CRYPTO_ECDSA",
+                           "CONFIG_SYSTEM_EXTRA_CERTIFICATE", "CONFIG_SYSTEM_EXTRA_CERTIFICATE_SIZE"}
+                self.assertEqual(changed - pending - signing, {"CONFIG_LOCALVERSION"})
                 self.assertEqual(nixos["CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"], "y")
 
 

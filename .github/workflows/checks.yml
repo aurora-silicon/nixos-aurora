@@ -171,7 +171,9 @@ jobs:
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Build option browser
-        run: nix build --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
+        # pnpm can drop optional locked packages after download failures; the store check rejects that and the
+        # helper fetches again (only for that failure).
+        run: bash scripts/nix-build-retry-fetch --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
       - name: Upload option browser preview
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
