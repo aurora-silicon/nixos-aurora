@@ -32,6 +32,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   sep-kernel-transition = import ./sep-kernel-transition.nix { inherit pkgs imageProbe; };
   stage2 = imageProbe.config.system.build.auroraStage2;
   stage2-tools = imageProbe.config.system.build.auroraStage2Tools;
+  systemd-boot-kernel = import ./systemd-boot-kernel.nix { inherit pkgs imageProbe; };
   stage2-trial = import ./stage2-trial.nix { inherit pkgs nixpkgs self imageProbe; };
   userpages = import ./userpages.nix { inherit pkgs nixpkgs self; };
   plymouth-initrd = import ./plymouth-initrd.nix { inherit pkgs makeSystem; };
