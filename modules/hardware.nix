@@ -49,6 +49,7 @@ let
   };
 in
 {
+  imports = [ ./kernel-image.nix ];
   options.aurora.hardware = {
     edge = lib.mkOption {
       type = lib.types.bool;
