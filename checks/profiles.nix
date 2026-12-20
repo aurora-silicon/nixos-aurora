@@ -22,6 +22,9 @@ assert lib.assertMsg (lib.all (profile:
 assert lib.assertMsg (lib.all (profile:
   profile.config.services.fwupd.enable == (profile.config.aurora.desktop != "minimal"))
   (builtins.attrValues self.nixosConfigurations)) "Only desktop images should enable fwupd by default";
+assert lib.assertMsg (lib.all (profile:
+  profile.config.services.printing.enable == (profile.config.aurora.desktop != "minimal"))
+  (builtins.attrValues self.nixosConfigurations)) "Desktop images, and only they, should enable CUPS printing by default";
 pkgs.runCommand "aurora-profile-evaluation" {
   profiles = builtins.toJSON (lib.mapAttrs (_: value: {
     kernel = value.config.boot.kernelPackages.kernel.version;
