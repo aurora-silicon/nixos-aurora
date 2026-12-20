@@ -2,9 +2,14 @@
 # The Stage 2 trial updater: fedora-aurora's bootchain.py, unchanged, and the
 # NixOS adapter around it (modules/installed.nix runs it). The install check
 # runs both suites against the installed copies, with dtc.
+# The SEP identity guard runs aurora-sep-identity-mirror (AURORA_SEP_MIRROR
+# below), which aurora-sep has from 1.22 on: refuse an older one at evaluation
+# instead of building an updater that can only refuse to arm Stage 2.
+assert lib.assertMsg (lib.versionAtLeast aurora-sep.version "1.22")
+  "aurora-stage2 needs aurora-sep 1.22 or later (aurora-sep-identity-mirror); found ${aurora-sep.version}";
 stdenvNoCC.mkDerivation {
   pname = "aurora-stage2";
-  version = "20261205";
+  version = "20261221";
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
