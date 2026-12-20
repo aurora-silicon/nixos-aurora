@@ -4,7 +4,12 @@ name: Auto-chain NixOS images and payloads
 #    three desktop image builds (minimal, kde, gnome) in parallel.
 # 2) After each non-Edge images.yml build succeeds on main, dispatch its signed
 #    installer payload publication.
+# 3) Nightly channel: a daily schedule dispatches the testing image builds
+#    without the opt-in variable, for desktops with no payload since the newest
+#    cache-testing snapshot; those bot-dispatched image runs chain to (2).
 on:
+  schedule:
+    - cron: '30 15 * * *'
   workflow_run:
     workflows:
       - Publish current native Nix cache snapshot
@@ -45,9 +50,44 @@ jobs:
           done
           echo "Dispatched images.yml (minimal, kde, gnome) for publish-cache.yml run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"
 
+  nightly-images:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch today's testing images for desktops without a current payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt,isDraft)
+          snapshot=$(jq -r '
+            [.[] | select(.isDraft | not) | select(.tagName | test("^cache-testing-[0-9]{8}\\.[0-9]+$"))]
+            | max_by(.publishedAt) // empty | "\(.publishedAt) \(.tagName)"' <<< "$releases")
+          if [[ -z $snapshot ]]; then
+            echo "Nightly: no published cache-testing snapshot." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          read -r since tag <<< "$snapshot"
+          dispatched=()
+          for desktop in minimal kde gnome; do
+            current=$(jq -r --arg p "nixos-$desktop" --arg since "$since" '
+              [.[] | select(.isDraft | not) | select(.tagName | test("^payload-" + $p + "-[0-9]+"))
+               | select(.publishedAt >= $since)] | length' <<< "$releases")
+            if (( current == 0 )); then
+              gh workflow run images.yml --repo "$GITHUB_REPOSITORY" --ref main \
+                -f desktop="$desktop" -f channel=testing
+              dispatched+=("$desktop")
+            fi
+          done
+          echo "Nightly: $tag; dispatched ${dispatched[*]:-nothing (every desktop has a payload since it)}." >> "$GITHUB_STEP_SUMMARY"
+
   dispatch-payload:
     if: >-
-      vars.AUTO_BUILD_IMAGES == 'true' &&
+      (vars.AUTO_BUILD_IMAGES == 'true' ||
+       github.event.workflow_run.triggering_actor.login == 'github-actions[bot]') &&
       github.event.workflow_run.name == 'Native Aurora NixOS images' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main'
