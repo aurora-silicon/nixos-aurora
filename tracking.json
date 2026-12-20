@@ -14,7 +14,7 @@
     },
     "mesa-aurora": {
       "repository": "aurora-silicon/mesa",
-      "branch": "rtb-1",
+      "branch": "aurora-wip",
       "merge": "manual"
     },
     "fex-emu": {
