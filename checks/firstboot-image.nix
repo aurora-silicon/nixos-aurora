@@ -22,6 +22,26 @@ let
   kdeSshAtBoot = kdeWith { aurora.openssh.startAtBoot = true; };
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
+    "factory fstab and initrd use the same per-install devices" = lib.all (profile: let
+      c = profile.config;
+      initrd = c.boot.initrd.systemd;
+    in c.fileSystems."/".device == "/dev/disk/aurora/root"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/aurora/boot"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/aurora/efi"
+      && lib.hasInfix "/boot/aurora/install-ids.applied" c.boot.loader.grub.extraInstallCommands
+      && lib.hasInfix "JobRunningTimeoutSec=infinity" initrd.units."dev-disk-aurora-root.device".text
+      && lib.hasSuffix " --factory-efi ${c.aurora.imageLayout.efiUUID}"
+        initrd.services.aurora-initrd-root.serviceConfig.ExecStart)
+      (lib.attrValues self.nixosConfigurations);
+    "a rebuilt generation mounts the installed UUIDs directly" = let
+      c = imageProbe.config;
+      layout = c.aurora.imageLayout;
+    in c.fileSystems."/".device == "/dev/disk/by-uuid/${layout.rootUUID}"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/by-uuid/${layout.bootUUID}"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/by-uuid/${layout.efiUUID}"
+      && lib.hasSuffix "/aurora-initrd-root" c.boot.initrd.systemd.services.aurora-initrd-root.serviceConfig.ExecStart;
     "every factory image includes installed-system update commands" = lib.all (profile:
       lib.all (name: lib.any (package: package.name or "" == name) profile.config.environment.systemPackages)
         [ "aurora-update" "aurora-install-stage2" ]

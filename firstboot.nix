@@ -1,8 +1,8 @@
-{ stdenvNoCC, lib, fetchurl, makeWrapper, bash, cryptsetup, btrfs-progs, util-linux,
+{ stdenvNoCC, lib, fetchurl, makeWrapper, bash, cryptsetup, btrfs-progs, e2fsprogs, findutils, util-linux,
   coreutils, systemd, gawk, gnugrep, gnused, python3, shadow, sudo, kbd, glibc, procps }:
 let
   pin = (builtins.fromJSON (builtins.readFile ./sources.json)).aurora-firstboot;
-  rootTools = [ bash cryptsetup btrfs-progs util-linux coreutils systemd gawk gnugrep gnused ];
+  rootTools = [ bash cryptsetup btrfs-progs e2fsprogs findutils util-linux coreutils systemd gawk gnugrep gnused ];
 in stdenvNoCC.mkDerivation {
   pname = "aurora-firstboot";
   inherit (pin) version;
@@ -14,6 +14,8 @@ in stdenvNoCC.mkDerivation {
     make install-common PREFIX=$out
     substituteInPlace $out/lib/aurora/aurora-initrd-root \
       --replace-fail /usr/lib/aurora/vendor/omarchy-mac-encrypt $out/lib/aurora/vendor/omarchy-mac-encrypt
+    mv $out/lib/aurora/aurora-initrd-root $out/lib/aurora/aurora-initrd-root.sh
+    install -m755 ${./scripts/aurora-nixos-root} $out/lib/aurora/aurora-initrd-root
     # The PAM hook runs the first-boot program from the store.
     substituteInPlace $out/lib/aurora/aurora-password-hook \
       --replace-fail /usr/lib/aurora/aurora-firstboot $out/lib/aurora/aurora-firstboot

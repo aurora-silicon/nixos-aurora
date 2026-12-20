@@ -84,12 +84,12 @@ chroot "$target" "$system/sw/bin/test" -x "$system/sw/bin/aurora-install-stage2"
 # The source image has /boot on GPT partition 2. The macOS installer places
 # it in a different slot. The bootloader install (aurora-harden-grub, from
 # boot.loader.grub.extraInstallCommands) built a core image whose EFI stub
-# finds the ext4 volume by its UUID on the startup disk only.
+# finds the UUID-named Boot marker on the startup disk only.
 [[ $(blkid -s UUID -o value "${loop}p2") == "$boot_uuid" ]]
 [[ -x $grub/bin/grub-mkimage ]]
 grep -qF 'Aurora: look for this installation only on the disk GRUB started from.' "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "probe --set=aurora_uuid" "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "\"$boot_uuid\"" "$target/boot/efi/EFI/BOOT/grub.cfg"
+grep -qF "/grub/aurora-boot-$boot_uuid" "$target/boot/efi/EFI/BOOT/grub.cfg"
+[[ -f $target/boot/grub/aurora-boot-$boot_uuid ]]
 grep -aqF '/EFI/BOOT' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 nomatch -aE '\(,gpt[0-9]+\)/grub' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 # Every image ships the basics (locale, terminal, wallpapers, network, lid
@@ -210,6 +210,8 @@ if [[ $channel == edge ]]; then
 else
   nix path-info --recursive --json "$system" > "$out/closure.json"
 fi
+# Never offer the installer a conversion that this image cannot finish.
+LC_ALL=C tune2fs -l "${loop}p2" | grep -E '^Filesystem features:.*[[:space:]]metadata_csum_seed([[:space:]]|$)' >/dev/null
 sync
 umount -R "$target"
 dd if="${loop}p2" of="$out/boot.img" bs=4M conv=sparse status=none
@@ -223,7 +225,7 @@ for name in ('boot.img','root.img'):
  with p.open('rb') as stream:h=hashlib.file_digest(stream,'sha256').hexdigest()
  images[name]={'bytes':p.stat().st_size,'sha256':h}
 (out/'image.json').write_text(json.dumps({'schema':1,'installation_profile':sys.argv[2],
-'layout_kind':'nixos-btrfs-v1','root_uuid':sys.argv[3],'boot_uuid':sys.argv[4],'efi_uuid':sys.argv[5],
+'layout_kind':'nixos-btrfs-v1','install_ids':1,'root_uuid':sys.argv[3],'boot_uuid':sys.argv[4],'efi_uuid':sys.argv[5],
 'efi_volume_id':sys.argv[5].replace('-',''),'efi_bytes':536870912,'root_subvolume':'root','home_subvolume':'home','images':images},indent=2)+'\n')
 PY
 tar --sparse -C "$out" -cf - . | zstd -T4 -3 -o "$root/out/$profile-filesystems.tar.zst"

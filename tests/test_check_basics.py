@@ -409,6 +409,31 @@ class CheckBasicsTests(unittest.TestCase):
                                 '  source $prefix/custom.cfg\nfi\n')
         self.assert_grub_fails('source: /grub/custom.cfg', 'source $prefix/custom.cfg\n')
 
+    def test_marker_stub_checks_the_exported_boot_filesystem(self):
+        args = self.boot()
+        marker = f'grub/aurora-boot-{BOOT}'
+        write(self.base / 'esp/EFI/BOOT/grub.cfg', PREAMBLE + f"""
+regexp --set=1:aurora_disk '^([^,]+),' "$root"
+set aurora_boot=
+for aurora_number in 1 2 3; do
+  if test -f "($aurora_disk,gpt$aurora_number)/{marker}"; then
+    set aurora_boot="$aurora_disk,gpt$aurora_number"
+  fi
+done
+if [ -n "$aurora_boot" ]; then
+  set root="$aurora_boot"
+  export aurora_boot
+  configfile ($root)/grub/grub.cfg
+fi
+""")
+        write(self.base / 'boot/grub/grub.cfg', 'set root="$aurora_boot"\nlinux /vmlinuz\n')
+        self.assertIn('missing Boot marker', self.check('--profile', 'minimal', *args).stdout)
+        write(self.base / 'boot' / marker)
+        self.assertIn('/vmlinuz is not on the boot filesystem', self.check('--profile', 'minimal', *args).stdout)
+        write(self.base / 'boot/vmlinuz')
+        result = self.check('--profile', 'minimal', *args)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_stub_must_name_the_boot_uuid(self):
         self.assert_fails('minimal', lambda root: write(self.base / 'esp/EFI/BOOT/grub.cfg', PREAMBLE),
                           'by UUID on the startup disk')
