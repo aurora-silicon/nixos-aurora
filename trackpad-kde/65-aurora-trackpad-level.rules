@@ -1,0 +1,4 @@
+# A late actuator bind can complete a pad that was not ready on first add.
+ACTION=="add|bind", SUBSYSTEM=="hid", DRIVER=="magicmouse|hid-apple-mtp-haptic", TEST=="../of_node/actuator", \
+  ATTR{[module/hid_magicmouse]parameters/haptic_press}=="Y", \
+  TEST=="/var/lib/aurora-trackpad", RUN+="@helper@ --restore"
