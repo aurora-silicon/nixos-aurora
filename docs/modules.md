@@ -159,6 +159,13 @@ compatibility or replace a matching kernel configuration.
 ## First boot and everyday services
 
 The image first-boot services run only when `aurora.imageLayout` is set.
+When the installer supplies `aurora/install-ids` on the EFI partition, the
+initrd assigns this copy its own Boot and Root UUIDs before encryption and
+updates GRUB and `machine.nix`. The factory generation uses temporary udev
+links under `/dev/disk/aurora` for Root, Boot and EFI, so it can boot again
+offline. The next rebuild uses the installed UUIDs directly. Leave the EFI
+handoff file in place so the factory generation can still boot after a rollback.
+
 KDE uses Plasma Setup and GNOME uses GNOME Initial Setup to create the owner;
 minimal uses the text wizard. `aurora.firstboot=text` selects text setup when
 recovering a machine that has no owner. On encrypted image installations, the

@@ -58,8 +58,9 @@ class ImageParityTests(unittest.TestCase):
         p.write_bytes(data if isinstance(data, bytes) else data.encode())
         return p
 
-    def write_initrd(self, modules):
+    def write_initrd(self, modules, tools=module.INSTALL_ID_TOOLS):
         self.write(self.system + '/initrd', b''.join(cpio(f'lib/modules/7.3.0/kernel/{name}.ko.zst') for name in modules)
+                   + b''.join(cpio(f'nix/store/package/bin/{tool}') for tool in tools)
                    + cpio('TRAILER!!!', b''))
 
     def save_metadata(self):
@@ -114,6 +115,13 @@ class ImageParityTests(unittest.TestCase):
         (self.root / 'nix/store/flatpakGL/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64/26.08').unlink()
         with self.assertRaisesRegex(ValueError, '26.08 is missing'):
             self.check()
+
+    def test_per_install_id_tools_must_be_in_the_actual_initrd(self):
+        for missing in ('aurora-initrd-root', 'aurora-initrd-root.sh', 'tune2fs', 'e2fsck', 'btrfstune', 'find', 'rm'):
+            with self.subTest(missing=missing):
+                self.write_initrd(module.INITRD_MODULES, [t for t in module.INSTALL_ID_TOOLS if t != missing])
+                with self.assertRaisesRegex(ValueError, f'does not carry {missing}$'):
+                    self.check()
 
     def test_the_sequencer_must_be_in_the_actual_initrd(self):
         self.write(self.system + '/initrd', cpio('lib/modules/kernel/snd-pcm.ko') + cpio('TRAILER!!!', b''))

@@ -718,7 +718,7 @@ def grub_variables(root, prefix):
     return variables
 
 
-def grub_references(text, name, files, variables, bls_entries=None, depth=0):
+def grub_references(text, name, files, variables, bls_entries=None, depth=0, marker_boot=False):
     """Problems with what one configuration names: modules, fonts, files, UUIDs."""
     problems = []
 
@@ -903,6 +903,10 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
                     decided = grub_condition(condition, variables)
                     frame[0], frame[1] = decided is not False, decided is True
                 test = grub_test(condition) or []
+                # On the successful branch of the startup-disk scan, the
+                # marker identifies Boot even though its GPT slot is unknown.
+                if marker_boot and test == ['-n', '$aurora_boot'] and frame[0]:
+                    variables['aurora_boot'] = 'boot'
                 frame[2] = {path for flag, path in zip(test, test[1:]) if flag in GRUB_PROBES}
             elif head == 'fi':
                 if not frames or frames[-1][3] is None:
@@ -943,10 +947,21 @@ def grub_configuration_problems(files, stubs, grub_dir, main, bls_entries=None):
     """The ESP stubs [(name, text, their directory)] and the configurations
     they hand over to, then /boot's grub.cfg as GRUB reads it from /boot."""
     problems = []
+    boot = grub_variables('boot', grub_dir)
     for name, text, directory in stubs:
-        problems += grub_references(text, name, files, grub_variables('esp', directory), bls_entries)
-    problems += grub_references(main, grub_file_name(('boot', f'{grub_dir}/grub.cfg')), files,
-                                grub_variables('boot', grub_dir), bls_entries)
+        marker_boot = False
+        for uuid in files.filesystems['boot'][0]:
+            marker = f'{grub_dir}/aurora-boot-{uuid}'
+            if f'test -f "($aurora_disk,gpt$aurora_number){marker}"' in text:
+                if not files.exists(('boot', marker)):
+                    problems.append(f'{name}: missing Boot marker {marker}')
+                elif 'set aurora_boot="$aurora_disk,gpt$aurora_number"' in text:
+                    marker_boot = True
+                    if 'export aurora_boot' in text:
+                        boot['aurora_boot'] = 'boot'
+        problems += grub_references(text, name, files, grub_variables('esp', directory), bls_entries,
+                                    marker_boot=marker_boot)
+    problems += grub_references(main, grub_file_name(('boot', f'{grub_dir}/grub.cfg')), files, boot, bls_entries)
     return list(dict.fromkeys(problems))
 
 
