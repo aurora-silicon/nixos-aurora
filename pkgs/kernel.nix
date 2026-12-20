@@ -201,6 +201,12 @@ in lib.makeOverridable buildKernel {
     "CFLAGS_KERNEL=-I${lib.getLib llvmPackages.clang-unwrapped}/lib/clang/${lib.versions.major llvmPackages.clang-unwrapped.version}/include"
   ];
   extraMeta.branch = lib.versions.majorMinor pin.version;
-  features.rust = true;
+  # nixpkgs' generic kernel builder sets efiBootStub; this builder does not.
+  # NixOS's systemd-boot module refuses kernels without it, so declare it
+  # from the config (passthru only: the kernel's output does not change).
+  features = {
+    rust = true;
+    efiBootStub = (baseConfig.CONFIG_EFI_STUB or "n") == "y";
+  };
   inherit kernelPatches;
 }
