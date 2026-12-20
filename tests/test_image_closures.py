@@ -147,7 +147,9 @@ class ImageClosuresTests(unittest.TestCase):
     def test_images_build_closures_and_assemble_in_one_hosted_job(self):
         workflow = (module.ROOT / '.github/workflows/images.yml').read_text()
         self.assertNotIn('aurora-gcp-arm64', workflow)
-        self.assertEqual(workflow.count('runs-on: ubuntu-24.04-arm'), 1)
+        # One image job: hosted arm64, or Ubicloud arm64 under AURORA_UBICLOUD_ARM64 (main only).
+        self.assertEqual(workflow.count("'ubicloud-standard-16-arm' || 'ubuntu-24.04-arm' }}"), 1)
+        self.assertEqual(workflow.count('ubuntu-24.04-arm'), 1)
         # No unsigned closure export: it cannot reference the signed paths it omits.
         self.assertNotIn('image_closures.py', workflow)
         self.assertNotIn('  closures:', workflow)
