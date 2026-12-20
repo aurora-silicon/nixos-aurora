@@ -9,7 +9,7 @@ in {
     kernelCommit = config.boot.kernelPackages.kernel.auroraSourceCommit or null;
     audioCommit = pins.aurora-audio.commit;
     ucmCommit = pins.alsa-ucm-conf-aurora.commit;
-    kernel = toString config.boot.kernelPackages.kernel;
+    kernel = toString (config.system.build.auroraKernelImage or config.boot.kernelPackages.kernel);
     mesa = toString pkgs.mesa;
     alsaUtils = if config.aurora.audio.skipLockedControls then toString pkgs.alsa-utils else null;
     audio = toString pkgs.asahi-audio;

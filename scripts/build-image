@@ -201,7 +201,7 @@ if [[ $channel == edge ]]; then
   # profile outputs evaluated from the same checkout that builds the image.
   expected=$(nix eval --json "$root#nixosConfigurations.aurora-$desktop-edge" --apply '
     s: { system = s.config.system.build.toplevel.outPath;
-         kernel = s.pkgs.auroraEdgePackages.linux-asahi.kernel.outPath;
+         kernel = s.config.system.build.auroraKernelImage.outPath;
          mesa = s.pkgs.auroraEdgePackages.mesa.outPath; }')
   python3 "$root/scripts/edge-image-proof.py" --root "$target" --system "$system" \
     --profile "$profile" --snapshot "$revision" --expected "$expected" \

@@ -47,6 +47,7 @@ let
         # Installed generations check Aura compatibility and record the DT ABI.
         auroraCtxrExecmem = kernelCtxrExecmem;
         auroraDtbAbi = kernelDtbAbi;
+        auroraModuleCertificates = true;
         # The oldest aurora-avd-firmware this kernel's device trees work with
         # (modules/platform.nix checks it). The T8122 (M3) tree maps the CM3
         # SRAM at +0x90000 (linux#2586), which only the 64 KiB v4 image of
@@ -113,65 +114,22 @@ let
         cp ${apfsEngine}/lib/libapfs_kmod.a "$TMPDIR/apfs-kmod/"
         make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" -j"$NIX_BUILD_CORES" modules
       '';
-      # Kbuild signs the modules with the key this build puts in the kernel, as on
-      # ALARM and Fedora. nixpkgs' kmodigest signatures need CRYPTO_ECDSA and their
-      # certificates in the image, which this configuration doesn't have.
-      makeFlags = lib.filter (flag: !lib.hasPrefix "cmd_sign=" flag) old.makeFlags;
-      # INSTALL_MOD_STRIP strips each module before it's signed; stripping it again
-      # would drop the signature.
+      # Keep commonMakeFlags' kmodigest rule for both builds. Kbuild strips
+      # before signing. A second strip during fixup truncates the PKCS#7 trailer.
       stripExclude = old.stripExclude ++ [ "*.ko" ];
-      # nixpkgs folds each module's kmodigest certificate into modules.cer, so give
-      # it empty ones. The signatures are checked here, before nixpkgs' make clean
-      # removes the build's certificate (and its key) from the build tree.
       postInstall = ''
         if [[ -v modules ]]; then
           moddir="$modules/lib/modules/${old.passthru.modDirVersion}"
-          # Installed with the kernel's modules, so it is signed with this build's
-          # key and checked below with them. 'modprobe apfs' works on a stock install.
           make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" INSTALL_MOD_PATH="$modules" \
             INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
-          test -f "$moddir/extra/apfs.ko"
+          test -s "$moddir/extra/apfs.ko"
+          test -s "$moddir/extra/apfs.ko.cer"
+          # External modules_install leaves modules.order unchanged. Include
+          # APFS in nixpkgs' ordered modules.cer and depmod's in-tree count.
+          echo extra/apfs.ko >> "$moddir/modules.order"
           if [[ -r "$buildRoot/System.map" ]]; then
             depmod -ae -F "$buildRoot/System.map" -b "$modules" "${old.passthru.modDirVersion}"
             grep -qE '(^|/)extra/apfs\.ko:' "$moddir/modules.dep"
-          fi
-          (cd -- "$moddir" && sed 's/$/.cer/' modules.order | xargs -r -d'\n' touch --)
-          if [[ -n $(find "$moddir" -name '*.ko' -print -quit) ]] &&
-              grep -qx 'CONFIG_MODULE_SIG=y' "$buildRoot/.config"; then
-            # Every module's signature verifies against the certificate built into
-            # this kernel. sign-file appends a PKCS#7 blob, its 12-byte
-            # module_signature (sig_len big-endian in the last 4) and a 28-byte marker.
-            # modinfo can't read the signer: nixpkgs' kmod has no OpenSSL.
-            cert="$buildRoot/certs/signing_key.x509"
-            if [[ ! -f $cert ]]; then
-              echo "no module signing certificate at $cert" >&2
-              exit 1
-            fi
-            openssl=${lib.getBin openssl}/bin/openssl
-            "$openssl" x509 -inform DER -in "$cert" -out "$TMPDIR/aurora-module-cert.pem"
-            serial=$("$openssl" x509 -inform DER -in "$cert" -noout -serial | cut -d= -f2)
-            signed=0 bad=0
-            while IFS= read -r -d "" ko; do
-              if [[ "$(tail -c 28 "$ko")" == "~Module signature appended~" ]]; then
-                size=$(stat -c %s "$ko")
-                siglen=$(tail -c 32 "$ko" | head -c 4 | od -An -tu4 --endian=big | tr -d ' ')
-                tail -c $((siglen + 40)) "$ko" | head -c "$siglen" > "$TMPDIR/aurora-module-sig"
-                head -c $((size - siglen - 40)) "$ko" > "$TMPDIR/aurora-module-body"
-                if "$openssl" cms -verify -binary -inform DER -in "$TMPDIR/aurora-module-sig" \
-                    -content "$TMPDIR/aurora-module-body" -certfile "$TMPDIR/aurora-module-cert.pem" \
-                    -nointern -noverify -out /dev/null 2>/dev/null; then
-                  signed=$((signed + 1))
-                  continue
-                fi
-              fi
-              echo "module not signed by the built-in certificate: $ko" >&2
-              bad=$((bad + 1))
-            done < <(find "$moddir" -name '*.ko' -print0)
-            rm -f -- "$TMPDIR"/aurora-module-{cert.pem,sig,body}
-            echo "modules signed by the built-in certificate (serial $serial): $signed, other: $bad"
-            if (( bad > 0 )); then
-              exit 1
-            fi
           fi
         fi
       '' + (old.postInstall or "") + ''
