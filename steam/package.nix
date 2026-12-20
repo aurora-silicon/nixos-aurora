@@ -8,7 +8,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "steam-unwrapped";
-  version = "0-aurora-20261220.0409-${builtins.substring 0 7 commit}";
+  version = "0-aurora-20261220.0618-${builtins.substring 0 7 commit}";
   inherit src;
   nativeBuildInputs = [ pkg-config patchelf desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
   patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];
@@ -31,6 +31,7 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     make -C remote-play
+    make -C shader-cache
     runHook postBuild
   '';
   installPhase = ''
@@ -43,6 +44,7 @@ stdenv.mkDerivation {
     install -Dm755 bin/aurora-play $lib/bin/aurora-play
     install -Dm755 libexec/steam-native4k-launch-loop.sh $lib/libexec/steam-native4k-launch-loop.sh
     make -C remote-play install libexecdir="$lib/libexec"
+    make -C shader-cache install libexecdir="$lib/libexec"
     install -Dm755 libexec/aurora-core-pinner $lib/libexec/aurora-core-pinner
     for f in share/applications/steam-native-arm64.desktop share/applications/org.aurorasilicon.Play.desktop \
         share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg; do
@@ -80,6 +82,7 @@ stdenv.mkDerivation {
     runHook preInstallCheck
     adapter=$out/lib/aurora-steam-native/libexec
     test -x "$adapter/remote-play.so"
+    test -x "$adapter/steam-shader-cache.so"
     readelf -d "$adapter/remote-play-va.so" | grep '(RPATH)' | grep -F '${lib.getLib ffmpeg}/lib'
     HOME="$TMPDIR/play-home" $out/bin/aurora-play --help > /dev/null
     $out/bin/aurora-fex-vk --help > /dev/null
@@ -91,6 +94,7 @@ stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     make -C remote-play check
+    make -C shader-cache check
     desktop-file-validate ${./steam.desktop} share/applications/org.aurorasilicon.Play.desktop
     for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
       tests/test-aurora-play-settings.py tests/test-aurora-fex-vk.py \
