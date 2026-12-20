@@ -7,7 +7,7 @@ NixOS modules and pinned hardware packages for Apple Silicon Macs.
 1. Install with the [Aurora Installer](https://github.com/aurora-silicon/aurora-installer) (writes `/etc/nixos/flake.nix`, `machine.nix` and `owner.nix`).
 2. Edit `/etc/nixos/owner.nix` for your packages and settings; keep `machine.nix` as generated.
 3. Apply local changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora` (use `test` to try without modifying GRUB or Stage 2).
-4. Update from your configured channel with `sudo aurora-update`.
+4. Update from your configured channel with `sudo aurora-update` (today `channel-testing`, the only published channel ref; see [Updates](updates.md#installed-systems)).
 5. Roll back by choosing a previous generation in GRUB (press `Esc` at boot) or running `sudo nixos-rebuild switch --rollback`.
 
 ## Core documentation
