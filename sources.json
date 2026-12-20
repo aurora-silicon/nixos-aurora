@@ -294,21 +294,21 @@
   },
   "camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "d531eb1cf9d00002bfe57154368dd8f61e719bdd",
+    "commit": "3e8792dd1c8042f0e2c314a45330b892f3b6f052",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/d531eb1cf9d00002bfe57154368dd8f61e719bdd",
-    "archive_root": "camera-denoise-d531eb1cf9d00002bfe57154368dd8f61e719bdd",
-    "sha256": "b9ddb35d2620641ec15fe1cbadb2e92c268ed35fc2468059b965ccc155658eb4",
-    "nix_hash": "sha256-ud2zXSYgZB7BX+HLrbLpLCaO01/CRoBZuWXMwVVljrQ="
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/3e8792dd1c8042f0e2c314a45330b892f3b6f052",
+    "archive_root": "camera-denoise-3e8792dd1c8042f0e2c314a45330b892f3b6f052",
+    "sha256": "2d9ccc32c0e0407462bb962914ccd2b29983596ba87ce9ffdcd40cfa42bfb9e6",
+    "nix_hash": "sha256-LZzMMsDgQHRiu5YpFMzSspmDWWuofOn/3NQM+kK/ueY="
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
-    "commit": "7e61ca4a472458c62ce28c306b73ae7058df4d2b",
+    "commit": "919b003d1c7856a61cc6fa13328b236759f92013",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/7e61ca4a472458c62ce28c306b73ae7058df4d2b",
-    "archive_root": "kbd-light-7e61ca4a472458c62ce28c306b73ae7058df4d2b",
-    "sha256": "56e9ac1af2269e638bcae8e791b03581e6bc46559e7f132dffa28f151e6aa099",
-    "nix_hash": "sha256-VumsGvImnmOLyujnkbA1gea8RlWefxMt/6KPFR5qoJk="
+    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/919b003d1c7856a61cc6fa13328b236759f92013",
+    "archive_root": "kbd-light-919b003d1c7856a61cc6fa13328b236759f92013",
+    "sha256": "ab3d746f1f34b737d7cda59347f2a139625ad29ff6ef39bf71ffbaecb66c1aea",
+    "nix_hash": "sha256-qz10bx80tzfXzaWTR/KhOWJa0p/27zm/cf+67LZsGuo="
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",
