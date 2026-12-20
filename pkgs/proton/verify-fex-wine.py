@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check WinePulse, FEX Wine pairs and vkd3d-proton DLLs against the unmodified GE Wine tree."""
+"""Check WinePulse, FEX Wine pairs and graphics DLLs against the unmodified GE Wine tree."""
 import argparse
 import os
 from pathlib import Path
@@ -86,14 +86,34 @@ def pe_machine(path):
     return match.group(1)
 
 
+DXVK_DLLS = ("d3d8", "d3d9", "d3d10core", "d3d11", "dxgi")
+
+
+def dxvk_exports(path):
+    # D3D9 includes ordinal-only exports and thousands of unused slots.
+    rows = re.findall(r"Ordinal: (\d+)\s+Name:[ \t]*(\S*)[ \t]*\n\s*RVA: (0x[\da-fA-F]+)",
+                      output("llvm-readobj", "--coff-exports", path))
+    exports = {(ordinal, name) for ordinal, name, rva in rows if int(rva, 16)}
+    if not exports:
+        raise ValueError(f"no PE exports in {path}")
+    return exports
+
+
 def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
-    for name in ("d3d12", "d3d12core"):
+    verify_graphics(original_dir, replacement_dir, wine_windows_dir, ("d3d12", "d3d12core"))
+
+
+def verify_graphics(original_dir, replacement_dir, wine_windows_dir, dlls):
+    for name in dlls:
         orig_dll = original_dir / f"{name}.dll"
         new_dll = replacement_dir / f"{name}.dll"
         if pe_machine(orig_dll) != pe_machine(new_dll):
             raise ValueError(f"{new_dll}: PE machine differs from GE")
-        previous = {symbol for _, symbol in pe_exports(orig_dll)}
-        current = {symbol for _, symbol in pe_exports(new_dll)}
+        if dlls == DXVK_DLLS:
+            previous, current = dxvk_exports(orig_dll), dxvk_exports(new_dll)
+        else:
+            previous = {symbol for _, symbol in pe_exports(orig_dll)}
+            current = {symbol for _, symbol in pe_exports(new_dll)}
         if current != previous:
             raise ValueError(
                 f"{new_dll}: PE exports differ from GE: "
@@ -121,7 +141,7 @@ def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
         print(f"Verified {name}.dll against GE ({len(current)} exports, {resolved} resolved imports)")
 
 
-def verify(original, replacement, winepulse, vkd3d=None, win32u=None):
+def verify(original, replacement, winepulse, vkd3d=None, win32u=None, dxvk=None):
     verify_elf(original / "aarch64-unix/winepulse.so", winepulse)
     if win32u is not None:
         verify_elf(original / "aarch64-unix/win32u.so", win32u)
@@ -132,6 +152,8 @@ def verify(original, replacement, winepulse, vkd3d=None, win32u=None):
         verify_pe(original / dll, replacement / dll)
         verify_elf(original / so, replacement / so)
         print(f"Verified {name} DLL and Unix library against GE")
+    if dxvk is not None:
+        verify_graphics(original / "dxvk/aarch64-windows", dxvk, original / "aarch64-windows", DXVK_DLLS)
     if vkd3d is not None:
         verify_vkd3d(original / "vkd3d-proton/aarch64-windows", vkd3d, original / "aarch64-windows")
 
@@ -141,7 +163,8 @@ if __name__ == "__main__":
     parser.add_argument("original", type=Path)
     parser.add_argument("replacement", type=Path)
     parser.add_argument("winepulse", type=Path)
+    parser.add_argument("--dxvk", type=Path)
     parser.add_argument("--vkd3d", type=Path, default=None)
     parser.add_argument("--win32u", type=Path, default=None)
     args = parser.parse_args()
-    verify(args.original, args.replacement, args.winepulse, vkd3d=args.vkd3d, win32u=args.win32u)
+    verify(args.original, args.replacement, args.winepulse, vkd3d=args.vkd3d, win32u=args.win32u, dxvk=args.dxvk)
