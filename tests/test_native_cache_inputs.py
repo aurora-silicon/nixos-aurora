@@ -275,6 +275,24 @@ class NativeCacheInputsTests(unittest.TestCase):
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
             self.assertFalse(verify(jobs=[managed | delta]))
 
+        ubicloud = job | {
+            'runner_group_name': 'Default', 'runner_group_id': 1,
+            'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2', 'labels': ['ubicloud-standard-30-arm'],
+        }
+        self.assertEqual(verify(jobs=[ubicloud]), {uri: 73})
+        small = {**ubicloud, 'name': 'hardware (kwin)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'kwin', jobs=[small]), {uri: 73})
+        firefox = {**ubicloud, 'name': 'hardware (firefox)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'firefox', jobs=[firefox]), {})
+        for delta in ({'labels': ['ubicloud-standard-16-arm']}, {'labels': ['ubicloud-standard-30-arm', 'self-hosted']},
+                      {'labels': ['namespace-profile-linux-arm64-8x16']}, {'runner_group_id': 2},
+                      {'runner_group_name': 'GitHub Actions'}, {'runner_name': 'nsc-runner-example'},
+                      {'runner_name': 'gr' + 'A1b2c3d4e5f6g7h8i9j0k1l2'}, {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l'},
+                      {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2x'}, {'runner_name': None},
+                      {'conclusion': 'failure'}, {'run_id': 41}):
+            with self.subTest(ubicloud_delta=delta):
+                self.assertFalse(verify(jobs=[ubicloud | delta]))
+
         self.assertEqual(
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
@@ -558,6 +576,12 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertNotIn('aurora-gcp-arm64', workflow)
         hardware, pool = workflow.split('  hardware:\n')[1].split('  pool:\n')
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
+        # Ubicloud is opt-in and uses the label the cache verifier expects per package.
+        self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
+        for package in module.GCP_PACKAGES - {'firefox'}:
+            self.assertIn(module.ubicloud_label(package), pool)
+        for package in module.UBICLOUD_LARGE_PACKAGES:
+            self.assertIn(f'"{package}"', pool)
         self.assertIn("matrix.package != 'firefox'", pool)
         self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
