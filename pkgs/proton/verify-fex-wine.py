@@ -121,8 +121,11 @@ def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
         print(f"Verified {name}.dll against GE ({len(current)} exports, {resolved} resolved imports)")
 
 
-def verify(original, replacement, winepulse, vkd3d=None):
+def verify(original, replacement, winepulse, vkd3d=None, win32u=None):
     verify_elf(original / "aarch64-unix/winepulse.so", winepulse)
+    if win32u is not None:
+        verify_elf(original / "aarch64-unix/win32u.so", win32u)
+        print("Verified win32u.so against GE")
     for name in ("libarm64ecfex", "libwow64fex"):
         dll = Path("aarch64-windows") / f"{name}.dll"
         so = Path("aarch64-unix") / f"{name}.so"
@@ -139,5 +142,6 @@ if __name__ == "__main__":
     parser.add_argument("replacement", type=Path)
     parser.add_argument("winepulse", type=Path)
     parser.add_argument("--vkd3d", type=Path, default=None)
+    parser.add_argument("--win32u", type=Path, default=None)
     args = parser.parse_args()
-    verify(args.original, args.replacement, args.winepulse, vkd3d=args.vkd3d)
+    verify(args.original, args.replacement, args.winepulse, vkd3d=args.vkd3d, win32u=args.win32u)

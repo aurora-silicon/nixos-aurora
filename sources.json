@@ -436,11 +436,11 @@
   },
   "aurora-steam-native": {
     "repository": "https://github.com/aurora-silicon/aurora-steam-native",
-    "commit": "e5b26cafd889a5eb194009a03f7cdcff3719dfcc",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/e5b26cafd889a5eb194009a03f7cdcff3719dfcc",
-    "archive_root": "aurora-steam-native-e5b26cafd889a5eb194009a03f7cdcff3719dfcc",
-    "sha256": "17ab3a56b4e986b12b962ec00e747a29a4810aa0fd9563a1647fd52443732c16",
-    "nix_hash": "sha256-F6s6VrTphrErli7ADnR6KaSBCqD9lWOhZH/VJENzLBY="
+    "commit": "88e471cfc831c27dc06ca9f73c0de86962de9392",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/88e471cfc831c27dc06ca9f73c0de86962de9392",
+    "archive_root": "aurora-steam-native-88e471cfc831c27dc06ca9f73c0de86962de9392",
+    "sha256": "8e3a2fbf52516ce564e11e4d392a293e2f35d5d2f76113633da737a26051aee3",
+    "nix_hash": "sha256-jjovv1JRbOVk4R5NOSopPi811dL3YRNjPac3omBRruM="
   },
   "aurora-touchid-rearm": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
