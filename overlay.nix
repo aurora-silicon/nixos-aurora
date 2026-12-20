@@ -174,9 +174,12 @@ in {
     # default where a light sensor with a colour channel is present), fed by
     # iio-sensor-proxy's ColorTemperature. The same
     # patch is in fedora-aurora's and alarm-aurora's kwin packages.
+    # Snap fractional viewports without losing an edge or painting a neighbour over it.
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
+        ./patches/kwin-output-viewport.patch
+        ./patches/kwin-output-boundary.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {

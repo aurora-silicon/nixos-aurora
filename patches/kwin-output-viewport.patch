@@ -1,0 +1,128 @@
+Subject: [PATCH] compositor: snap output position independently of its extent
+
+At scale 1.5 and logical X=477 a 2408-pixel output starts at 715.5.
+The far edge computes as 3123.4999999999995. Rounding both edges
+leaves 2407 pixels. Moving one logical pixel restores the width.
+
+Preserve the snapped origin and size the viewport from the oriented
+output pixels. Use the same scale conversion as calculateRenderOffset
+for mirrors. Keep general rectangle rounding unchanged.
+
+Exercise the same helper in TestRectF, including the device-pixel
+round trip used when assigning the plane rectangle.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+diff --git a/autotests/test_rectf.cpp b/autotests/test_rectf.cpp
+index f617af6..90f729a 100644
+--- a/autotests/test_rectf.cpp
++++ b/autotests/test_rectf.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <QTest>
+ 
++#include "core/outputviewport.h"
+ #include "core/rect.h"
+ 
+ using namespace KWin;
+@@ -126,6 +127,8 @@ private Q_SLOTS:
+     void normalized();
+     void span_data();
+     void span();
++    void outputViewport_data();
++    void outputViewport();
+     void rounded_data();
+     void rounded();
+     void roundedIn_data();
+@@ -1397,6 +1400,39 @@ void TestRectF::span()
+     QTEST(RectF::span(point2, point1), "rect");
+ }
+ 
++void TestRectF::outputViewport_data()
++{
++    QTest::addColumn<QPointF>("position");
++    QTest::addColumn<QSize>("pixels");
++    QTest::addColumn<qreal>("logicalScale");
++    QTest::addColumn<qreal>("backendScale");
++    QTest::addColumn<Rect>("expected");
++
++    const QSize panel(2408, 1506);
++    QTest::addRow("aligned") << QPointF(0, 1440) << panel << 1.5 << 1.5 << Rect(0, 2160, 2408, 1506);
++    QTest::addRow("x477") << QPointF(477, 1440) << panel << 1.5 << 1.5 << Rect(716, 2160, 2408, 1506);
++    QTest::addRow("x478") << QPointF(478, 1440) << panel << 1.5 << 1.5 << Rect(717, 2160, 2408, 1506);
++    QTest::addRow("x955") << QPointF(955, 1440) << panel << 1.5 << 1.5 << Rect(1433, 2160, 2408, 1506);
++    QTest::addRow("negative-x") << QPointF(-477, 1440) << panel << 1.5 << 1.5 << Rect(-716, 2160, 2408, 1506);
++    QTest::addRow("negative-y") << QPointF(0, -477) << panel << 1.5 << 1.5 << Rect(0, -716, 2408, 1506);
++    QTest::addRow("portrait") << QPointF(0, 477) << panel.transposed() << 1.5 << 1.5 << Rect(0, 716, 1506, 2408);
++    QTest::addRow("145-x477") << QPointF(477, 1440) << panel << 1.45 << 1.45 << Rect(692, 2088, 2408, 1506);
++    QTest::addRow("145-x478") << QPointF(478, 1440) << panel << 1.45 << 1.45 << Rect(693, 2088, 2408, 1506);
++    QTest::addRow("mirror") << QPointF(477, 1440) << panel << 1.5 << 1.25 << Rect(596, 1800, 2007, 1255);
++}
++
++void TestRectF::outputViewport()
++{
++    QFETCH(QPointF, position);
++    QFETCH(QSize, pixels);
++    QFETCH(qreal, logicalScale);
++    QFETCH(qreal, backendScale);
++    QFETCH(Rect, expected);
++
++    const RectF viewport = KWin::outputViewport(position, pixels, logicalScale, backendScale);
++    QCOMPARE(viewport.scaled(backendScale).rounded(), expected);
++}
++
+ void TestRectF::rounded_data()
+ {
+     QTest::addColumn<RectF>("rect");
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 28151db..25d96f2 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -18,6 +18,7 @@
+ #include "core/graphicsbufferview.h"
+ #include "core/outputbackend.h"
+ #include "core/outputlayer.h"
++#include "core/outputviewport.h"
+ #include "core/renderbackend.h"
+ #include "core/renderdevice.h"
+ #include "core/renderloop.h"
+@@ -1137,9 +1138,8 @@ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput
+         sceneView->setScale(backendOutput->scale());
+         sceneView->setRenderOffset(backendOutput->deviceOffset());
+         const auto updateViewport = [view = sceneView.get(), logicalOutput, backendOutput]() {
+-            // this matches how the renderer snaps elements to the pixel grid
+-            const Rect scaled = logicalOutput->geometryF().scaled(backendOutput->scale()).rounded();
+-            view->setViewport(scaled.scaled(1.0 / backendOutput->scale()));
++            view->setViewport(outputViewport(logicalOutput->geometryF().topLeft(), logicalOutput->pixelSize(),
++                                             logicalOutput->scale(), backendOutput->scale()));
+         };
+         updateViewport();
+         connect(logicalOutput, &LogicalOutput::geometryChanged, sceneView.get(), updateViewport);
+diff --git a/src/core/outputviewport.h b/src/core/outputviewport.h
+new file mode 100644
+index 0000000..b29a183
+--- /dev/null
++++ b/src/core/outputviewport.h
+@@ -0,0 +1,22 @@
++/*
++    SPDX-License-Identifier: GPL-2.0-only
++*/
++
++#pragma once
++
++#include "core/rect.h"
++
++namespace KWin
++{
++
++inline RectF outputViewport(const QPointF &position, const QSize &pixelSize, qreal logicalScale, qreal backendScale)
++{
++    // Snap the origin once. Rounding the far edge separately can change
++    // the width or height by one pixel at a half-pixel origin.
++    const QPoint origin = (position * backendScale).toPoint();
++    // A mirror can have a different scale from its logical output.
++    const QSize extent = (QSizeF(pixelSize) / logicalScale * backendScale).toSize();
++    return Rect(origin, extent).scaled(1.0 / backendScale);
++}
++
++} // namespace KWin
