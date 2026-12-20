@@ -1,12 +1,12 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "eaa4888ea110be7d054c0d8c04de44b90971fc0d",
+    "commit": "c0afbd055f3304270121f2f5192846516b6bf591",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/eaa4888ea110be7d054c0d8c04de44b90971fc0d",
-    "archive_root": "linux-eaa4888ea110be7d054c0d8c04de44b90971fc0d",
-    "sha256": "ed68174a79b93cbd464c6dedbf283dbf6b5a507c018777cf9f1f828de86fea3f",
-    "nix_hash": "sha256-7WgXSnm5PL1GTG3tvyg9v2taUHwBh3fPnx+Cjehv6j8="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/c0afbd055f3304270121f2f5192846516b6bf591",
+    "archive_root": "linux-c0afbd055f3304270121f2f5192846516b6bf591",
+    "sha256": "3d3b9d3f21de190e7cd1f02382bec6c286c60f9473715b9b1ec34f4f04080372",
+    "nix_hash": "sha256-PTudPyHeGQ580fAjgr7GwobGD5RzcVubHsNPTwQIA3I="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
@@ -71,12 +71,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "bf3dbbe67b2d6cdf0fe826aace5b565f412405c0",
+    "commit": "8cbfbe740bd51b0c701d642e65992db5ff98e9f0",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/bf3dbbe67b2d6cdf0fe826aace5b565f412405c0",
-    "archive_root": "mesa-bf3dbbe67b2d6cdf0fe826aace5b565f412405c0",
-    "sha256": "c0a543933ef96b98899604b3f2925f996ec824ea7e06f7fe6a9d2f42deae949d",
-    "nix_hash": "sha256-wKVDkz75a5iJlgSz8pJfmW7IJOp+Bvf+ap0vQt6ulJ0=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/8cbfbe740bd51b0c701d642e65992db5ff98e9f0",
+    "archive_root": "mesa-8cbfbe740bd51b0c701d642e65992db5ff98e9f0",
+    "sha256": "ce6917b42391e9e1c6481482f587503b40c45c8964bace6f4e4b78b20f999137",
+    "nix_hash": "sha256-zmkXtCOR6eHGSBSC9YdQO0DEXIlkus5vTkt4sg+ZkTc=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
