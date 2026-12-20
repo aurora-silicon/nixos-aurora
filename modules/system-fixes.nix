@@ -124,15 +124,19 @@ in {
     {
       # Same policy script and udev triggers as fedora-aurora's aurora-platform.
       environment.etc."aurora/wake-for-network".text = config.aurora.systemFixes.wakeForNetwork + "\n";
+      # extraRules lands in 99-local.rules, after the seat ACLs are applied.
+      services.udev.packages = [
+        (pkgs.writeTextFile {
+          name = "aurora-ddc-i2c-rules";
+          destination = "/lib/udev/rules.d/66-aurora-ddc-i2c.rules";
+          text = builtins.readFile ./66-aurora-ddc-i2c.rules;
+        })
+      ];
       services.udev.extraRules = ''
         SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="net", ACTION=="add", ENV{DEVTYPE}!="wlan", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="ieee80211", ACTION=="add", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", RUN+="/bin/sh -c 'test -w \"$$1\" && echo enabled > \"$$1\" || true' -- /sys%p/../power/wakeup"
-        # Grant active-session uaccess on Apple DCP external display DDC I2C buses
-        # (upstream 60-ddcutil-i2c.rules only matches PCI 0x03* adapters); keep
-        # internal i2c-apple SMBus buses restricted to root.
-        SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", SUBSYSTEMS=="platform", DRIVERS=="apple-drm", TAG+="uaccess"
       '';
     }
     {
