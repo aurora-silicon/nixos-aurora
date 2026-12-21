@@ -578,8 +578,9 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
         # Ubicloud is opt-in and uses the label the cache verifier expects per package.
         self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
-        # Only the kernel and Mesa go there; the rest build on Namespace.
-        self.assertNotIn('ubicloud-standard-16-arm', workflow)
+        # The kernel, Mesa and the KDE set go there; the rest build on Namespace.
+        self.assertEqual(workflow.count("matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm'"), 1)
+        self.assertEqual(workflow.count('ubicloud-standard-16-arm'), 1)
         for package in module.UBICLOUD_LARGE_PACKAGES:
             self.assertIn(module.ubicloud_label(package), pool)
             self.assertIn(f'"{package}"', pool)
