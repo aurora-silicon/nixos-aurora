@@ -150,6 +150,20 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 self.assertEqual(calls, ['dockchannel-hid', 'aop'])
                 self.assertIn(b'required firmware is missing: mediatek/mt7932/bt-b1.bin', stderr)
 
+    def test_neo_boot_service_loads_aop_without_the_als_calibration(self):
+        # The installer leaves the calibration out when the Mac's record has a
+        # zero gain. The initramfs waits for it; the boot service does not.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin', *MT7932_FIRMWARE)
+            calls, stderr = self.admit(root, NEO)
+            self.assertNotIn('aop', calls)
+            self.assertIn(b'AOP probe deferred', stderr)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
+            self.assertEqual(calls.count('aop'), 1, stderr)
+            self.assertIn(b'the light sensor stays off', stderr)
+
     def test_neo_admits_aop_and_radio_once_their_firmware_is_in_place(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

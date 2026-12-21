@@ -33,15 +33,23 @@ dt_nodes() {
 }
 
 # An AOP ambient light sensor whose node names a calibration file reads it
-# while aop probes, and aop does not probe again. Hold aop back until the
-# file is in place.
+# while aop probes, and aop does not probe again. Hold aop back in the
+# initramfs until the file is in place. The boot service, the pass that also
+# admits Bluetooth, runs once all firmware is installed: a file missing then
+# is not coming (the installer leaves it out when this Mac's record has a zero
+# gain). Load aop without it. Only the light sensor stays off, while the
+# sound card and the microphones, which also need aop, come up.
 aop_ready=true
 for node in $(dt_nodes apple,aop-als); do
   [ -r "$node/firmware-name" ] || continue
   calibration=$(tr -d '\000' < "$node/firmware-name")
   if ! has_firmware "$calibration"; then
-    echo "Aurora: ALS calibration $calibration missing; AOP probe deferred" >&2
-    aop_ready=false
+    if [ "${AURORA_ADMIT_BLUETOOTH:-0}" = 1 ]; then
+      echo "Aurora: ALS calibration $calibration missing; the light sensor stays off" >&2
+    else
+      echo "Aurora: ALS calibration $calibration missing; AOP probe deferred" >&2
+      aop_ready=false
+    fi
   fi
 done
 
