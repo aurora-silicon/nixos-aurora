@@ -1,4 +1,30 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
+let
+  sshCfg = config.services.openssh;
+  fwCfg = config.networking.firewall;
+  sshPortsArgs = lib.concatMapStringsSep " " toString sshCfg.ports;
+  dynamicSshFirewall = sshCfg.enable
+    && !sshCfg.startWhenNeeded
+    && !config.aurora.openssh.startAtBoot
+    && fwCfg.enable
+    && !sshCfg.openFirewall
+    && sshCfg.ports != [ ]
+    # Respect an explicit services.openssh.openFirewall = false; only manage
+    # firewall rules dynamically when openFirewall stays at mkDefault or below.
+    && options.services.openssh.openFirewall.highestPrio >= (lib.mkDefault false).priority;
+  fwUnit =
+    if fwCfg.backend == "nftables" then "nftables.service"
+    else if fwCfg.backend == "firewalld" then "firewalld.service"
+    else "firewall.service";
+  sshdFirewallBackendPkg =
+    if fwCfg.backend == "firewalld" then [ config.services.firewalld.package ]
+    else [ fwCfg.package ];
+  sshdFirewall = pkgs.writeShellScriptBin "aurora-sshd-firewall"
+    (builtins.replaceStrings
+      [ ''export PATH="''${AURORA_SSHD_FIREWALL_PATH:-/usr/sbin:/usr/bin}"'' ]
+      [ "export PATH=${lib.escapeShellArg (lib.makeBinPath ([ pkgs.systemd ] ++ sshdFirewallBackendPkg))}" ]
+      (builtins.readFile ./aurora-sshd-firewall.sh));
+in
 {
   imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
@@ -19,9 +45,11 @@
     type = lib.types.bool;
     default = false;
     description = ''
-      Start the OpenSSH server and generate its host keys at boot. When false,
-      manual or socket activation remains available. This does not open port
-      22; configure `services.openssh.openFirewall` separately.
+      Start the OpenSSH server and generate its host keys at boot, and open
+      its configured firewall ports by default. When false, manual or socket
+      activation remains available and the firewall opens the SSH ports only
+      while `sshd.service` is running unless `services.openssh.openFirewall`
+      is set explicitly.
     '';
   };
   config = {
@@ -185,19 +213,38 @@
     # printing service and print dialogs offer only "Print to File". Minimal
     # images, like the installer's "No desktop" choice, leave it off.
     services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
-    # Every image has the OpenSSH server, but nothing starts it: no unit at
-    # boot wants sshd or its host key generation, and the firewall keeps
-    # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild
-    # and makes the host keys on first use. Remote clients also need the
-    # port: `sudo nixos-firewall-tool open tcp 22` until the next firewall
-    # reload, or services.openssh.openFirewall. aurora.openssh.startAtBoot
-    # starts it at every boot.
+    # Every image has the OpenSSH server, but nothing starts it at boot: no
+    # unit at boot wants sshd or its host key generation, and port 22 stays
+    # closed while sshd is off. Starting sshd (`sudo systemctl start sshd` or
+    # GNOME Settings) generates host keys on first use and opens its ports in
+    # the active firewall via aurora-sshd-firewall.service, closing them again
+    # when sshd stops (unless services.openssh.openFirewall is explicitly
+    # configured). aurora.openssh.startAtBoot starts sshd at every boot and
+    # opens the firewall ports declaratively by default.
     services.openssh.enable = lib.mkDefault true;
-    services.openssh.openFirewall = lib.mkDefault false;
-    systemd.services.sshd = lib.mkIf (config.services.openssh.enable && !config.services.openssh.startWhenNeeded
+    services.openssh.openFirewall = lib.mkDefault (config.aurora.openssh.startAtBoot || sshCfg.startWhenNeeded);
+    systemd.services.sshd = lib.mkIf (sshCfg.enable && !sshCfg.startWhenNeeded
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
+    systemd.services.sshd-keygen = lib.mkIf (sshCfg.enable && sshCfg.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
+    systemd.services.aurora-sshd-firewall = lib.mkIf dynamicSshFirewall {
+      description = "Open firewall ports while OpenSSH server is running";
+      bindsTo = [ "sshd.service" ];
+      partOf = [ fwUnit ];
+      after = [ "sshd.service" fwUnit ];
+      wantedBy = [ "sshd.service" ];
+      unitConfig.ReloadPropagatedFrom = fwUnit;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecReload = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecStop = "-${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} close ${sshPortsArgs}";
+      };
+    };
+    networking.firewall.extraCommands = lib.mkIf (dynamicSshFirewall && fwCfg.backend == "iptables") ''
+      ${sshdFirewall}/bin/aurora-sshd-firewall --backend iptables sync ${sshPortsArgs}
+    '';
     environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
