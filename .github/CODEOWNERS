@@ -3,3 +3,7 @@
 
 # Workflows, signing keys and release configuration (and this file) need Core or an Owner.
 /.github/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/keys/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/gh-retry @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/r2-cache-mirror.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/sign-cache-metadata.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
