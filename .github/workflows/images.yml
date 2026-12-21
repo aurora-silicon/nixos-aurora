@@ -19,7 +19,7 @@ defaults:
 jobs:
   plan:
     runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_UBICLOUD_IMAGES == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           'ubicloud-standard-2' || 'ubuntu-24.04' }}
     outputs:
       system_ref: ${{ steps.gate.outputs.system_ref }}
@@ -43,11 +43,11 @@ jobs:
     # closure exported with --no-recursive cannot reference the signed
     # store paths it leaves out, so the closures/import hop never completed.
     needs: plan
-    # AURORA_UBICLOUD_ARM64=on: build on Ubicloud (main, not Edge: the Edge payload pin predates
+    # AURORA_UBICLOUD_IMAGES=on: build on Ubicloud (main, not Edge: the Edge payload pin predates
     # aurora-distributions#125, which
     # accepts the attestation only from this run's own Ubicloud image job.
     runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_UBICLOUD_IMAGES == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           github.ref == 'refs/heads/main' && inputs.channel != 'edge' &&
           'ubicloud-standard-16-arm' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 300
