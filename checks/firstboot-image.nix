@@ -129,6 +129,10 @@ let
     "Plasma Login is the display-manager.service alias and the only KDE greeter unit" =
       lib.elem "display-manager.service" greeter.aliases && lib.elem "graphical.target" greeter.wantedBy
       && !(kde.systemd.services ? display-manager);
+    "Plasma starts on the picture below the notch, after the boot splash quits" =
+      lib.any (lib.hasSuffix "plymouth quit") greeter.serviceConfig.ExecStartPre
+      && lib.hasInfix "aurora-plasma-notch" (lib.last greeter.serviceConfig.ExecStartPre)
+      && !(gnome.systemd.services ? plasmalogin);
     "the KDE greeter waits for the disk step" = lib.elem "aurora-firstboot.service" greeter.after
       && greeter.unitConfig.ConditionPathExists == "!/var/lib/aurora/firstboot/pending";
     "graphical display managers wait for the Apple GPU render node" =
