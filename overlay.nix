@@ -58,7 +58,7 @@ let
   kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
     final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
-      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
+      inherit (final) lib callPackage path writeText writeShellScriptBin ccache openssl binutils aurora-bindgen;
       apfsEngine = final.aurora-apfs-engine;
       inherit configDir kernelCtxrExecmem;
       src = source sourceName // { rev = pins.${sourceName}.commit; };
