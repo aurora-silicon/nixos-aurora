@@ -651,7 +651,7 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora25";
+    version = "${pins.aurora-audio.version}-aurora26";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
@@ -690,6 +690,7 @@ in {
       test -s "$out/share/wireplumber/scripts/device/asahi-headphone-law.lua"
       test -s "$out/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
       test -s "$out/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+      test -s "$out/share/wireplumber/scripts/default-nodes/aurora-raw-speakers.lua"
       test -s "$out/share/wireplumber/scripts/node/aurora-speaker-default.lua"
       grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
       test -s "$out/share/asahi-audio/j714/headphones.json"
