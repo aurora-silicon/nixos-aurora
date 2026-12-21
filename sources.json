@@ -248,12 +248,12 @@
   },
   "libva-v4l2-request-avd": {
     "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
-    "commit": "961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
+    "commit": "50a08c741eb22a7cc155b65d0c06b017fa70e506",
     "version": "1.3.r11",
-    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
-    "archive_root": "libva-v4l2_request-961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
-    "sha256": "dc3ac255e02cb3d618708550f787571559d558e212c4fa3855bae9f088c3195d",
-    "nix_hash": "sha256-3DrCVeAss9YYcIVQ94dXFVnVWOISxPo4Vbrp8IjDGV0="
+    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/50a08c741eb22a7cc155b65d0c06b017fa70e506",
+    "archive_root": "libva-v4l2_request-50a08c741eb22a7cc155b65d0c06b017fa70e506",
+    "sha256": "e401c3716c5068dfc616ec54580fd1186829e38ab27d851db22df093070d9378",
+    "nix_hash": "sha256-5AHDcWxQaN/GFuxUWA/RGGgp44qyfYUdsi3wkwcNk3g="
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
