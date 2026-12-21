@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Run "nix flake check --no-build", then build the named checks.
+
+  scripts/flake-check NAME...
+
+"nix build .#checks.<system>.NAME" would evaluate every named check a second
+time, about four minutes in CI. "nix flake check" prints the derivation of each
+check, so build those derivations. A name it did not print is an error.
+"""
+import re
+import subprocess
+import sys
+
+CHECKING = re.compile(r"checking derivation '?checks\.([\w-]+)\.([\w.-]+?)'?\.\.\.")
+EVALUATED = re.compile(r"derivation evaluated to '?(/nix/store/[\w.+?=-]+\.drv)'?")
+
+
+def derivations(lines, system):
+    """{check: .drv path} from the log of nix flake check."""
+    found = {}
+    name = None
+    for line in lines:
+        if match := CHECKING.search(line):
+            name = match[2] if match[1] == system else None
+        elif match := EVALUATED.search(line):
+            if name:
+                found[name] = match[1]
+            name = None
+    return found
+
+
+def main(names, system='aarch64-linux'):
+    if not names:
+        raise SystemExit(__doc__)
+    process = subprocess.Popen(['nix', 'flake', 'check', '--no-build'],
+                               stderr=subprocess.PIPE, text=True)
+    log = []
+    for line in process.stderr:
+        sys.stderr.write(line)
+        log.append(line)
+    if process.wait():
+        return process.returncode
+    found = derivations(log, system)
+    missing = sorted(set(names) - set(found))
+    if missing:
+        raise SystemExit(f'flake-check: nix flake check named no derivation for {" ".join(missing)}')
+    return subprocess.call(['nix', 'build', '--no-link', *(f'{found[name]}^*' for name in names)])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
