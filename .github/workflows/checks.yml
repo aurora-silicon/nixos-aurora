@@ -32,7 +32,12 @@ jobs:
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
+    # vm-plan.py lists the VM tests that already passed.
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      vm: ${{ steps.vm.outputs.vm }}
       packages: ${{ steps.plan.outputs.packages }}
       pool: ${{ steps.plan.outputs.pool }}
     steps:
@@ -49,6 +54,11 @@ jobs:
       - id: plan
         name: Select changed derivations from committed Git flakes
         run: python3 scripts/ci-plan.py >> "$GITHUB_OUTPUT"
+      - id: vm
+        name: Select VM tests whose derivation has not passed yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
 
   evaluate:
     runs-on: >-
@@ -130,22 +140,6 @@ jobs:
                  else throw "apple_sep write options: ${builtins.toJSON found}"'
           done
           nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
-  steam-packaging:
-    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
-            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
-      - name: Exercise installed Steam and Proton launchers in a NixOS VM
-        run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
   documentation:
     runs-on: >-
       ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
@@ -182,25 +176,53 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-  lifecycle:
+  vm:
+    name: ${{ matrix.vm.check == 'steam-packaging' && 'steam-packaging' || format('lifecycle ({0})', matrix.vm.check) }}
+    needs: plan
+    if: needs.plan.outputs.vm != '[]'
     # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        check: [aurora-stub-tools, fex-overlay-upgrade, firstboot-rekey, sep-lifecycle]
+        vm: ${{ fromJSON(needs.plan.outputs.vm) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
-      - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
+      - name: Run the NixOS VM test
+        env:
+          CHECK: ${{ matrix.vm.check }}
+        run: |
+          limits=()
+          if [[ $CHECK == steam-packaging ]]; then limits=(--max-jobs 2 --cores 4); fi
+          nix build --no-link --print-build-logs "${limits[@]}" ".#checks.aarch64-linux.$CHECK"
+      # The entry's name is the proof (scripts/vm-plan.py). Record it only for
+      # the derivation this job built.
+      - id: proof
+        env:
+          CHECK: ${{ matrix.vm.check }}
+          DRV: ${{ matrix.vm.drv }}
+        run: |
+          built=$(nix eval --raw ".#checks.aarch64-linux.$CHECK.drvPath")
+          if [[ $built == "$DRV" ]]; then
+            printf '%s\n' "$DRV" > vm-check-ok
+            echo 'record=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$CHECK built $built, the plan named $DRV; not recording the pass"
+          fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.proof.outputs.record == 'true'
+        with:
+          path: vm-check-ok
+          key: ${{ matrix.vm.key }}
   hardware:
     needs: plan
     if: needs.plan.outputs.packages != '[]'
