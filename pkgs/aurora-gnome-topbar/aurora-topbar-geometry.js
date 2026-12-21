@@ -533,12 +533,19 @@ export function readPanelGeometry(Gio, connector, {drmPath = '/sys/class/drm'} =
  * Project native top-bar safe-area corner insets from panel_geometry into
  * logical stage pixels.
  *
- * Uses kernel safe_area_top_insets directly when exported (linux#6141),
- * falling back to corner_radius + scanout_offset_y math on linux#6121 kernels,
- * and returning {left: 0, right: 0} when the ABI is absent, the display is in
+ * GNOME draws each top-bar button as a pill with round ends, centred in a bar
+ * of @barHeight stage pixels with the same margin at the top and at the side.
+ * Centring the pill's end cap under the centre of the display corner keeps that
+ * margin all the way round the arc, so the bar moves in by the corner radius
+ * less half the bar height, not by the whole radius. Without a usable
+ * @barHeight the whole radius is used.
+ *
+ * safe_area_top_insets stands in for the radius when corner_radius is absent.
+ * Returns {left: 0, right: 0} when the ABI is absent, the display is in
  * notch-hidden mode, rotated, or running a non-matching aspect ratio.
  */
-export function projectTopBarInsets(panelGeometry, monitorWidth, monitorHeight, transform = 0) {
+export function projectTopBarInsets(panelGeometry, monitorWidth, monitorHeight,
+    transform = 0, barHeight = 0) {
     const zero = {left: 0, right: 0};
     if (!panelGeometry || !monitorWidth || !monitorHeight || transform !== 0)
         return zero;
@@ -569,23 +576,22 @@ export function projectTopBarInsets(panelGeometry, monitorWidth, monitorHeight, 
         Math.abs(monitorHeight - fullHeight) > 2)
         return zero;
 
+    const halfBar = Number.isFinite(barHeight) && barHeight > 0
+        ? barHeight / (2 * scale)
+        : 0;
+    const scanoutY = hidden ? Math.max(scanoutOffsetY, notchRows) : scanoutOffsetY;
+    const pillInset = (radius, y) =>
+        cornerXInset(Math.ceil(radius - halfBar - 1e-6), y);
+
     let nativeLeft = 0;
     let nativeRight = 0;
-    if (hidden) {
-        const effectiveScanoutY = Math.max(scanoutOffsetY, notchRows);
-        if (safeAreaTopInsets && scanoutOffsetY >= notchRows) {
-            nativeLeft = safeAreaTopInsets.left;
-            nativeRight = safeAreaTopInsets.right;
-        } else if (cornerRadius) {
-            nativeLeft = cornerXInset(cornerRadius.topLeft, effectiveScanoutY);
-            nativeRight = cornerXInset(cornerRadius.topRight, effectiveScanoutY);
-        }
-    } else if (safeAreaTopInsets) {
-        nativeLeft = safeAreaTopInsets.left;
-        nativeRight = safeAreaTopInsets.right;
-    } else if (cornerRadius) {
-        nativeLeft = cornerXInset(cornerRadius.topLeft, scanoutOffsetY);
-        nativeRight = cornerXInset(cornerRadius.topRight, scanoutOffsetY);
+    if (cornerRadius) {
+        nativeLeft = pillInset(cornerRadius.topLeft, scanoutY);
+        nativeRight = pillInset(cornerRadius.topRight, scanoutY);
+    } else if (safeAreaTopInsets && (!hidden || scanoutOffsetY >= notchRows)) {
+        // Already measured at the first visible row.
+        nativeLeft = pillInset(safeAreaTopInsets.left, 0);
+        nativeRight = pillInset(safeAreaTopInsets.right, 0);
     }
 
     const maxInset = Math.floor(monitorWidth / 4);
