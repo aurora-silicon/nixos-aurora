@@ -1,0 +1,171 @@
+From 804bb6360f24c2cf8a6ad881ca7ac360c2ccb057 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Mon, 21 Dec 2026 11:31:51 +1100
+Subject: [PATCH] module-raop: back off from a receiver that refuses this
+ sender
+
+raop-discover reloads a sink that unloaded itself after at most 60 s.
+For a receiver that answers 403 Forbidden, or that wants a password we
+do not have, that only repeats the refusal: the device came and went in
+the volume applet about once a minute for as long as it was announced.
+
+Let raop-sink record the refusal in its module properties and have
+raop-discover wait 10 minutes before it tries such a receiver again.
+Other failures keep the 2 to 60 s back-off.
+
+Close the sink at once when a password is missing, naming the receiver,
+instead of leaving it to the 10 s setup timeout. That timeout now only
+suggests checking the firewall when SETUP itself went unanswered; before
+SETUP it printed the ports as 0/0. Say in the 403 warning that the
+receiver may only accept AirPlay 2 pairing, which HomePods that admit
+everyone (acl=0) answer the same way.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-discover.c | 22 +++++++++++----
+ src/modules/module-raop-sink.c     | 45 ++++++++++++++++++++++++------
+ 2 files changed, 53 insertions(+), 14 deletions(-)
+
+diff --git a/src/modules/module-raop-discover.c b/src/modules/module-raop-discover.c
+index 2a067ce..4aa295e 100644
+--- a/src/modules/module-raop-discover.c
++++ b/src/modules/module-raop-discover.c
+@@ -127,6 +127,10 @@ static const struct spa_dict_item module_props[] = {
+ #define RETRY_MAX_SEC	60
+ /* a sink that stayed loaded this long counts as working again */
+ #define RETRY_RESET_SEC	120
++/* A receiver that refused this sender (AirPlay access setting, password)
++ * only accepts it after a change there; try again this rarely, instead of
++ * reconnecting and being refused every RETRY_MAX_SEC. */
++#define RETRY_REFUSED_SEC	600
+ 
+ struct impl {
+ 	struct pw_context *context;
+@@ -324,11 +328,14 @@ static uint64_t now_sec(void)
+ 	return ts.tv_sec;
+ }
+ 
+-static void schedule_retry(struct tunnel *t);
++static void schedule_retry(struct tunnel *t, bool refused);
+ 
+ static void submodule_destroy(void *data)
+ {
+ 	struct tunnel *t = data;
++	const struct pw_properties *props = pw_impl_module_get_properties(t->module);
++	bool refused = props != NULL && pw_properties_get(props, "raop.refused") != NULL;
++
+ 	spa_hook_remove(&t->module_listener);
+ 	t->module = NULL;
+ 
+@@ -337,7 +344,7 @@ static void submodule_destroy(void *data)
+ 	 * itself again, which can take hours, or PipeWire restarted. */
+ 	if (now_sec() - t->loaded_at >= RETRY_RESET_SEC)
+ 		t->retries = 0;
+-	schedule_retry(t);
++	schedule_retry(t, refused);
+ }
+ 
+ static const struct pw_impl_module_events submodule_events = {
+@@ -372,10 +379,10 @@ static void on_retry(void *data, uint64_t expirations)
+ 		return;
+ 	pw_log_info("reloading sink for '%s'", t->info.name);
+ 	if (load_tunnel(t) < 0)
+-		schedule_retry(t);
++		schedule_retry(t, false);
+ }
+ 
+-static void schedule_retry(struct tunnel *t)
++static void schedule_retry(struct tunnel *t, bool refused)
+ {
+ 	struct pw_loop *loop = pw_context_get_main_loop(t->impl->context);
+ 	struct timespec value = { 0, 0 };
+@@ -387,8 +394,11 @@ static void schedule_retry(struct tunnel *t)
+ 		pw_log_error("can't create retry timer: %m");
+ 		return;
+ 	}
+-	value.tv_sec = SPA_MIN((uint64_t)RETRY_MIN_SEC << SPA_MIN(t->retries, 5u),
+-			(uint64_t)RETRY_MAX_SEC);
++	if (refused)
++		value.tv_sec = RETRY_REFUSED_SEC;
++	else
++		value.tv_sec = SPA_MIN((uint64_t)RETRY_MIN_SEC << SPA_MIN(t->retries, 5u),
++				(uint64_t)RETRY_MAX_SEC);
+ 	t->retries++;
+ 	pw_log_info("sink for '%s' unloaded, reloading in %ds",
+ 			t->info.name, (int)value.tv_sec);
+diff --git a/src/modules/module-raop-sink.c b/src/modules/module-raop-sink.c
+index 95e5a38..d5ac528 100644
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -864,14 +864,31 @@ static uint32_t msec_to_samples(struct impl *impl, uint32_t msec)
+ 	return (uint64_t) msec * impl->rate / 1000;
+ }
+ 
++/* The receiver turned this sender away (access setting, password). Only a
++ * change on the receiver or in our configuration helps, so tell
++ * raop-discover not to reload the sink at its fast retry pace. */
++static void mark_refused(struct impl *impl, int status)
++{
++	char value[16];
++	struct spa_dict_item items[1];
++
++	snprintf(value, sizeof(value), "%d", status);
++	items[0] = SPA_DICT_ITEM_INIT("raop.refused", value);
++	pw_impl_module_update_properties(impl->module, &SPA_DICT_INIT_ARRAY(items));
++}
++
+ static void rtsp_refused(struct impl *impl, const char *request, int status)
+ {
+ 	const char *ip = pw_properties_get(impl->props, "raop.ip");
+ 
++	if (status == 401 || status == 403)
++		mark_refused(impl, status);
++
+ 	/* Without this the sink just disappears and the client sees nothing. */
+ 	if (status == 403)
+-		pw_log_warn("%s refused %s (403 Forbidden): the receiver does not "
+-				"accept this sender, check its AirPlay access setting",
++		pw_log_warn("%s refused %s (403 Forbidden): its AirPlay access "
++				"setting excludes this sender, or it only accepts "
++				"AirPlay 2 pairing, which is not supported",
+ 				ip ? ip : "receiver", request);
+ 	else
+ 		pw_log_warn("%s answered %s with status %d, closing the sink",
+@@ -1399,7 +1416,14 @@ static int rtsp_do_options_auth(struct impl *impl, const struct spa_dict *header
+ 		return -EINVAL;
+ 
+ 	if (impl->password == NULL) {
+-		pw_log_warn("authentication required but no raop.password property was given");
++		const char *ip = pw_properties_get(impl->props, "raop.ip");
++
++		/* Without a password this never gets further; close the sink
++		 * instead of leaving it to the session setup timeout. */
++		pw_log_warn("%s requires a password: set raop.password for it, "
++				"closing the sink", ip ? ip : "receiver");
++		mark_refused(impl, 401);
++		pw_impl_module_schedule_destroy(impl->module);
+ 		return -ENOTSUP;
+ 	}
+ 
+@@ -1568,11 +1592,16 @@ static void on_setup_timeout(void *data)
+ 		return;
+ 	/* A receiver that cannot reach our timing port never answers SETUP
+ 	 * and keeps the connection open, so without this the sink hangs. */
+-	pw_log_warn("%s did not answer %s within %d s, closing the sink; "
+-			"if it was SETUP, check that the receiver can reach UDP ports "
+-			"%u/%u here (firewall)", ip ? ip : "receiver",
+-			impl->last_request ? impl->last_request : "the session setup",
+-			SETUP_TIMEOUT_SEC, impl->control_port, impl->timing_port);
++	if (spa_streq(impl->last_request, "SETUP"))
++		pw_log_warn("%s did not answer SETUP within %d s, closing the sink; "
++				"check that the receiver can reach UDP ports %u/%u here "
++				"(firewall)", ip ? ip : "receiver", SETUP_TIMEOUT_SEC,
++				impl->control_port, impl->timing_port);
++	else
++		pw_log_warn("%s did not answer %s within %d s, closing the sink",
++				ip ? ip : "receiver",
++				impl->last_request ? impl->last_request : "the connection",
++				SETUP_TIMEOUT_SEC);
+ 	pw_impl_module_schedule_destroy(impl->module);
+ }
+ 
