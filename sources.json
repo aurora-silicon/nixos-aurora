@@ -224,21 +224,21 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "661f308941e2331d4dc404cbcc8896e8e7a638fe",
+    "commit": "3ef4cd0df1703c17966f24f92a19431f85c492e9",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/661f308941e2331d4dc404cbcc8896e8e7a638fe",
-    "archive_root": "aurora-platform-661f308941e2331d4dc404cbcc8896e8e7a638fe",
-    "sha256": "947743a8c0a004c96a9bbcb656adac29bb4e5b8dee5c418b771f99a7b3591dd6",
-    "nix_hash": "sha256-lHdDqMCgBMlqm7y2Vq2sKbtOW43uXEGLdx+Zp7NZHdY="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/3ef4cd0df1703c17966f24f92a19431f85c492e9",
+    "archive_root": "aurora-platform-3ef4cd0df1703c17966f24f92a19431f85c492e9",
+    "sha256": "e2bbbcc308991b922ee8e2f022c1be03e7b745a1a2557156cbcdedeab3c7bbff",
+    "nix_hash": "sha256-4ru8wwiZG5Iu6OLwIsG+A+e3RaGiVXFWy83t6rPHu/8="
   },
   "aurora-secboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "661f308941e2331d4dc404cbcc8896e8e7a638fe",
+    "commit": "3ef4cd0df1703c17966f24f92a19431f85c492e9",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/661f308941e2331d4dc404cbcc8896e8e7a638fe",
-    "archive_root": "aurora-platform-661f308941e2331d4dc404cbcc8896e8e7a638fe",
-    "sha256": "947743a8c0a004c96a9bbcb656adac29bb4e5b8dee5c418b771f99a7b3591dd6",
-    "nix_hash": "sha256-lHdDqMCgBMlqm7y2Vq2sKbtOW43uXEGLdx+Zp7NZHdY="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/3ef4cd0df1703c17966f24f92a19431f85c492e9",
+    "archive_root": "aurora-platform-3ef4cd0df1703c17966f24f92a19431f85c492e9",
+    "sha256": "e2bbbcc308991b922ee8e2f022c1be03e7b745a1a2557156cbcdedeab3c7bbff",
+    "nix_hash": "sha256-4ru8wwiZG5Iu6OLwIsG+A+e3RaGiVXFWy83t6rPHu/8="
   },
   "aurora-cec": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",

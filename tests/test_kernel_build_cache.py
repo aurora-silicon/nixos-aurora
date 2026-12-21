@@ -16,7 +16,8 @@ class KernelBuildCacheTests(unittest.TestCase):
         self.assertIn('echo "Build parallelism: $cores cores (nproc=$(nproc))"', hardware)
         self.assertIn('nix build --max-jobs 1 --cores "$cores"', hardware)
 
-        self.assertIn('sudo mkdir -p /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache', hardware)
+        # A directory the runner does not own makes tar fail on restore.
+        self.assertIn('sudo install -d -m 1777 -o "$(id -u)" -g "$(id -g)" /var/cache/aurora-ccache', hardware)
         self.assertIn('sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache', hardware)
 
         expected_key = (
@@ -50,6 +51,10 @@ class KernelBuildCacheTests(unittest.TestCase):
 
         kernel_nix = (ROOT / 'pkgs/kernel.nix').read_text()
         self.assertIn('writeShellScriptBin, ccache,', kernel_nix)
+        # A store path in the compiler arguments changes every cache key.
+        self.assertIn('set -- "\'\'${@//"$AURORA_KERNEL_SOURCE"/"$AURORA_KERNEL_SOURCE_LINK"}"', kernel_nix)
+        self.assertNotIn('export CCACHE_BASEDIR', kernel_nix)
+        self.assertIn('ln -s -- "$PWD" "$AURORA_KERNEL_SOURCE_LINK"', kernel_nix)
         self.assertIn('auroraKernelCc = writeShellScriptBin "aurora-kernel-cc"', kernel_nix)
         self.assertIn('if [ -d /var/cache/aurora-ccache ] && [ -w /var/cache/aurora-ccache ]; then', kernel_nix)
         for setting in (
@@ -59,7 +64,6 @@ class KernelBuildCacheTests(unittest.TestCase):
             'export CCACHE_COMPRESSIONLEVEL=6',
             'export CCACHE_COMPILERCHECK=content',
             'export CCACHE_NOHASHDIR=true',
-            'export CCACHE_BASEDIR="\'\'${NIX_BUILD_TOP:-/build}"',
             'export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed',
             'export CCACHE_UMASK=000',
             'exec ${ccache}/bin/ccache ${llvmPackages.clang-unwrapped}/bin/clang "$@"',

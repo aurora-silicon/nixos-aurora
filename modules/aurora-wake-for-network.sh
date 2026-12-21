@@ -1,9 +1,12 @@
 #!/bin/bash
 # Wake for network access, as macOS laptops default to it: on while on the
 # power adapter, off on battery. Arms magic-packet wake on every wired
-# interface that supports it (Wake-on: g) and WoWLAN on every Wi-Fi phy
-# (preferring magic-packet, falling back to any for drivers such as Apple
-# Centauri N1 that advertise wake-on-anything); disarms them on battery.
+# interface that supports it (Wake-on: g) and on every Wi-Fi phy whose driver
+# advertises magic-packet WoWLAN; disarms them on battery. Drivers that only
+# advertise wake-on-anything (e.g. Apple Centauri N1 until magic-packet
+# filtering exists) are never armed with `any`, because wake-on-any wakes
+# sleep on ordinary network traffic; any stale `any` trigger left from an
+# earlier package version is disarmed.
 #
 # Run by udev when the adapter state changes and when a network device
 # appears. /etc/aurora/wake-for-network overrides the policy with one word:
@@ -72,13 +75,8 @@ for p in /sys/class/ieee80211/*; do
 		else
 			iw phy "$phy" wowlan disable
 		fi
-	elif printf '%s\n' "$wowl" | grep -qi 'wake up on anything'; then
-		if [ $arm = 1 ]; then
-			iw phy "$phy" wowlan enable any
-			enable_wakeup "$p/device"
-		else
-			iw phy "$phy" wowlan disable
-		fi
+	elif iw phy "$phy" wowlan show 2>/dev/null | grep -qi 'special any trigger'; then
+		iw phy "$phy" wowlan disable
 	fi
 done
 exit 0

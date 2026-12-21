@@ -29,6 +29,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   fex-overlay-upgrade = import ./fex-overlay-upgrade.nix { inherit pkgs; };
   flatpak-sandbox = import ./flatpak-sandbox.nix { inherit pkgs; };
   fedora-parity = import ./fedora-parity.nix { inherit pkgs nixpkgs self; };
+  gnome-topbar-schema = import ./gnome-topbar-schema.nix { inherit pkgs; };
   sep-kernel-transition = import ./sep-kernel-transition.nix { inherit pkgs imageProbe; };
   stage2 = imageProbe.config.system.build.auroraStage2;
   stage2-tools = imageProbe.config.system.build.auroraStage2Tools;

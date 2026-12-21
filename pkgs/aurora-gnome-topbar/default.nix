@@ -2,7 +2,7 @@
 
 stdenvNoCC.mkDerivation {
   pname = "aurora-gnome-topbar";
-  version = "44.71";
+  version = "44.89";
   dontUnpack = true;
   nativeBuildInputs = [ glib ];
 
@@ -14,6 +14,17 @@ stdenvNoCC.mkDerivation {
     install -Dm644 ${./aurora-topbar-stylesheet.css} "$extdir/stylesheet.css"
     install -Dm644 ${./aurora-topbar-metadata.json} "$extdir/metadata.json"
     install -Dm644 ${./aurora-topbar-prefs.js} "$extdir/prefs.js"
+
+    # GNOME Shell's Extension.getSettings() looks in the extension's own
+    # schemas/ directory, then in the default GSettings source. NixOS keeps
+    # package schemas out of that default source (the glib setup hook moves
+    # share/glib-2.0/schemas to share/gsettings-schemas/<name>), so without
+    # this copy the extension fails to enable: "Schema
+    # org.gnome.shell.extensions.aurora-topbar could not be found".
+    # nixpkgs' gnomeExtensions ship their schemas the same way.
+    install -Dm644 ${./org.gnome.shell.extensions.aurora-topbar.gschema.xml} \
+      "$extdir/schemas/org.gnome.shell.extensions.aurora-topbar.gschema.xml"
+    glib-compile-schemas "$extdir/schemas"
 
     schemadir="$out/share/glib-2.0/schemas"
     install -Dm644 ${./org.gnome.shell.extensions.aurora-topbar.gschema.xml} \

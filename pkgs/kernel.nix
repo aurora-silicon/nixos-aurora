@@ -5,7 +5,16 @@ let
   # Uses the CI ccache directory when the Nix sandbox exposes it and it is
   # writable; otherwise (user builds, Hydra-style builders) it execs clang
   # directly, so the compiled objects are the same either way.
+  #
+  # nixpkgs compiles from inside the dev output, whose store path changes with
+  # every pin and would change every cache key. Name the sources by a fixed
+  # link instead (configurePhase), with or without a cache. CCACHE_BASEDIR
+  # would make these paths relative, which -fmacro-prefix-map does not strip,
+  # and a cached kernel would differ from an uncached one.
   auroraKernelCc = writeShellScriptBin "aurora-kernel-cc" ''
+    if [ -n "''${AURORA_KERNEL_SOURCE:-}" ]; then
+      set -- "''${@//"$AURORA_KERNEL_SOURCE"/"$AURORA_KERNEL_SOURCE_LINK"}"
+    fi
     if [ -d /var/cache/aurora-ccache ] && [ -w /var/cache/aurora-ccache ]; then
       export CCACHE_DIR=/var/cache/aurora-ccache
       export CCACHE_MAXSIZE=5G
@@ -13,7 +22,6 @@ let
       export CCACHE_COMPRESSIONLEVEL=6
       export CCACHE_COMPILERCHECK=content
       export CCACHE_NOHASHDIR=true
-      export CCACHE_BASEDIR="''${NIX_BUILD_TOP:-/build}"
       export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed
       export CCACHE_UMASK=000
       exec ${ccache}/bin/ccache ${llvmPackages.clang-unwrapped}/bin/clang "$@"
@@ -87,6 +95,8 @@ let
       # alarm-aurora. NixOS policy and owner overrides take precedence.
       configurePhase = ''
         runHook preConfigure
+        export AURORA_KERNEL_SOURCE="$PWD" AURORA_KERNEL_SOURCE_LINK="$NIX_BUILD_TOP/source"
+        ln -s -- "$PWD" "$AURORA_KERNEL_SOURCE_LINK"
         # nixpkgs retains this tree beside source/ in the development output.
         # Its postInstall move must not target the build directory itself.
         export buildRoot="$NIX_BUILD_TOP/build"
