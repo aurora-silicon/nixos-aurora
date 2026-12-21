@@ -293,6 +293,18 @@ class NativeCacheInputsTests(unittest.TestCase):
             with self.subTest(ubicloud_delta=delta):
                 self.assertFalse(verify(jobs=[ubicloud | delta]))
 
+        guest = {**managed, 'name': 'hardware (fex-mesa)', 'labels': ['namespace-profile-linux-amd64-build']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'fex-mesa', jobs=[guest]), {uri: 73})
+        for delta in ({'labels': ['namespace-profile-linux-arm64-8x16']}, {'labels': ['ubuntu-24.04']},
+                      {'labels': ['namespace-profile-linux-amd64-build', 'self-hosted']},
+                      {'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64']},
+                      {'runner_group_id': 2}, {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}):
+            with self.subTest(guest_delta=delta):
+                self.assertFalse(module.gcp_build_invocations(meta, 'fex-mesa', jobs=[guest | delta]))
+        # The x86 label counts only for the guest Mesa.
+        self.assertFalse(verify(jobs=[{**guest, 'name': 'hardware (kernel)'}]))
+        self.assertFalse(module.GCP_PACKAGES & module.X86_PACKAGES)
+
         self.assertEqual(
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
