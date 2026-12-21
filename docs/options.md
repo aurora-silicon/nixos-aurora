@@ -610,9 +610,11 @@ Lux below which the backlight turns on; above fullLux and at most offLux. The de
 
 ## `aurora.openssh.startAtBoot`
 
-Start the OpenSSH server and generate its host keys at boot. When false,
-manual or socket activation remains available. This does not open port
-22; configure `services.openssh.openFirewall` separately.
+Start the OpenSSH server and generate its host keys at boot, and open
+its configured firewall ports by default. When false, manual or socket
+activation remains available and the firewall opens the SSH ports only
+while `sshd.service` is running unless `services.openssh.openFirewall`
+is set explicitly.
 
 **Type:** boolean
 

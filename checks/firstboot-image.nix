@@ -20,6 +20,11 @@ let
   kdeGerman = kdeWith { services.xserver.xkb.layout = "de"; };
   kdeGermanFrenchConsole = kdeWith { services.xserver.xkb.layout = "de"; console.keyMap = "fr"; };
   kdeSshAtBoot = kdeWith { aurora.openssh.startAtBoot = true; };
+  kdeSshAtBootClosed = kdeWith { aurora.openssh.startAtBoot = true; services.openssh.openFirewall = false; };
+  kdeSshClosedExplicit = kdeWith { services.openssh.openFirewall = false; };
+  kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
+  kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
+  kdeSshNftables = kdeWith { networking.nftables.enable = true; };
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
     "every factory image includes installed-system update commands" = lib.all (profile:
@@ -50,14 +55,44 @@ let
     "the initrd asks for no TPM drivers, which the shared kernel lacks" = lib.all (c:
       !(lib.elem "tpm-tis" c.boot.initrd.availableKernelModules)
       && !(lib.elem "tpm-crb" c.boot.initrd.availableKernelModules)) [ kde gnome minimal ];
-    "every image has an OpenSSH server that starts only on request" = lib.all (c:
+    "every image has an OpenSSH server that starts only on request and opens the firewall while running" = lib.all (c:
+      let fw = c.systemd.services.aurora-sshd-firewall; in
       c.services.openssh.enable && !c.services.openssh.startWhenNeeded
       && c.systemd.services.sshd.wantedBy == [ ] && c.systemd.services.sshd-keygen.wantedBy == [ ]
       && lib.elem "sshd-keygen.service" c.systemd.services.sshd.wants
-      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)) [ kde gnome minimal ];
-    "aurora.openssh.startAtBoot starts the OpenSSH server at boot" =
+      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)
+      && c.systemd.services ? aurora-sshd-firewall
+      && fw.wantedBy == [ "sshd.service" ]
+      && lib.elem "sshd.service" fw.bindsTo
+      && lib.elem "firewall.service" fw.partOf
+      && lib.elem "sshd.service" fw.after
+      && lib.elem "firewall.service" fw.after
+      && fw.unitConfig.ReloadPropagatedFrom == "firewall.service"
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecStart
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecReload
+      && lib.hasInfix "--backend iptables close 22" fw.serviceConfig.ExecStop
+      && lib.hasInfix "aurora-sshd-firewall --backend iptables sync 22" c.networking.firewall.extraCommands) [ kde gnome minimal ];
+    "aurora.openssh.startAtBoot starts the OpenSSH server at boot and opens its firewall ports by default" =
       lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd.wantedBy
-      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy;
+      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy
+      && kdeSshAtBoot.services.openssh.openFirewall
+      && lib.elem 22 kdeSshAtBoot.networking.firewall.allowedTCPPorts
+      && !(kdeSshAtBoot.systemd.services ? aurora-sshd-firewall);
+    "explicit services.openssh.openFirewall = false keeps SSH ports closed in all modes" =
+      !(lib.elem 22 kdeSshAtBootClosed.networking.firewall.allowedTCPPorts)
+      && !(kdeSshAtBootClosed.systemd.services ? aurora-sshd-firewall)
+      && !(lib.elem 22 kdeSshClosedExplicit.networking.firewall.allowedTCPPorts)
+      && !(kdeSshClosedExplicit.systemd.services ? aurora-sshd-firewall);
+    "socket-activated OpenSSH opens its firewall ports declaratively" =
+      kdeSshSocket.services.openssh.openFirewall
+      && lib.elem 22 kdeSshSocket.networking.firewall.allowedTCPPorts
+      && !(kdeSshSocket.systemd.services ? aurora-sshd-firewall);
+    "dynamic SSH firewall follows custom ports and nftables backend" =
+      lib.hasInfix "--backend iptables open 2222" kdeSshCustomPort.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.hasInfix "--backend nftables open 22" kdeSshNftables.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.elem "nftables.service" kdeSshNftables.systemd.services.aurora-sshd-firewall.partOf
+      && kdeSshNftables.systemd.services.aurora-sshd-firewall.unitConfig.ReloadPropagatedFrom == "nftables.service"
+      && kdeSshNftables.networking.firewall.extraCommands == "";
     "desktop images start graphical.target" = kde.systemd.defaultUnit == "graphical.target"
       && gnome.systemd.defaultUnit == "graphical.target";
     "the owner's session is shown the disk recovery key with the desktop's own dialog" = let

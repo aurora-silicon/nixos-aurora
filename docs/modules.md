@@ -39,7 +39,6 @@ Example `/etc/nixos/owner.nix`:
 { pkgs, ... }: {
   environment.systemPackages = with pkgs; [ vim tmux htop ];
   aurora.openssh.startAtBoot = true;
-  services.openssh.openFirewall = true;
   programs.steam.enable = true;
   # Optional: Low Power Mode on battery, or explicit speakersafetyd opt-out:
   # environment.etc."aurora/power-modes.conf".text = "low_power_mode = battery\n";
@@ -170,16 +169,17 @@ precedence for the initrd prompt. Images use mutable accounts, so rebuilds retai
 the owner created by the setup wizard.
 
 OpenSSH is available but does not start automatically, and port 22 stays
-closed. For temporary access:
+closed while `sshd` is off. Turning on SSH opens the configured SSH port(s)
+automatically and closes them again when `sshd` stops:
 
 ```sh
 sudo systemctl start sshd
-sudo nixos-firewall-tool open tcp 22
 ```
 
-For persistent access, set `aurora.openssh.startAtBoot = true;` and
-`services.openssh.openFirewall = true;`. The temporary firewall change ends
-when the firewall reloads.
+For persistent access across reboots, set `aurora.openssh.startAtBoot = true;`
+(which also opens the SSH firewall ports by default). Set
+`services.openssh.openFirewall = false;` explicitly to keep the firewall closed
+even when `sshd` runs.
 
 USB4 and Thunderbolt devices get their PCIe tunnel (an NVMe enclosure, the
 PCIe devices of a dock) only once userspace authorizes them: the kernel's USB4
