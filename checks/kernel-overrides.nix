@@ -105,6 +105,9 @@ let
         cp "$extra/apfs.ko.cer" "$TMPDIR/apfs.cer"
         return 0
       fi
+      while [[ $# -gt 1 && $1 == -* ]]; do
+        shift
+      done
       echo "$1" >> "$NIX_BUILD_TOP/make-calls"
       case "$1" in
         olddefconfig)

@@ -578,9 +578,10 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
         # Ubicloud is opt-in and uses the label the cache verifier expects per package.
         self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
-        for package in module.GCP_PACKAGES - {'firefox'}:
-            self.assertIn(module.ubicloud_label(package), pool)
+        # Only the kernel and Mesa go there; the rest build on Namespace.
+        self.assertNotIn('ubicloud-standard-16-arm', workflow)
         for package in module.UBICLOUD_LARGE_PACKAGES:
+            self.assertIn(module.ubicloud_label(package), pool)
             self.assertIn(f'"{package}"', pool)
         self.assertIn("matrix.package != 'firefox'", pool)
         # Namespace disables the Nix sandbox, which plasma-workspace needs.

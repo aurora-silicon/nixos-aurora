@@ -1,6 +1,25 @@
-{ lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen, apfsEngine
+{ lib, callPackage, path, writeText, writeShellScriptBin, ccache, llvmPackages, openssl, binutils, aurora-bindgen, apfsEngine
 , src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ], configDir ? ../kernel }:
 let
+  # Single-word compiler wrapper so Kbuild and rust/Makefile see one CC token.
+  # Uses the CI ccache directory when the Nix sandbox exposes it and it is
+  # writable; otherwise (user builds, Hydra-style builders) it execs clang
+  # directly, so the compiled objects are the same either way.
+  auroraKernelCc = writeShellScriptBin "aurora-kernel-cc" ''
+    if [ -d /var/cache/aurora-ccache ] && [ -w /var/cache/aurora-ccache ]; then
+      export CCACHE_DIR=/var/cache/aurora-ccache
+      export CCACHE_MAXSIZE=5G
+      export CCACHE_COMPRESSION=true
+      export CCACHE_COMPRESSIONLEVEL=6
+      export CCACHE_COMPILERCHECK=content
+      export CCACHE_NOHASHDIR=true
+      export CCACHE_BASEDIR="''${NIX_BUILD_TOP:-/build}"
+      export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed
+      export CCACHE_UMASK=000
+      exec ${ccache}/bin/ccache ${llvmPackages.clang-unwrapped}/bin/clang "$@"
+    fi
+    exec ${llvmPackages.clang-unwrapped}/bin/clang "$@"
+  '';
   releaseSuffix = "-${builtins.substring 0 12 pin.commit}";
   kernelRelease = pin.version + releaseSuffix;
   stableFile = path: writeText (builtins.baseNameOf path) (builtins.readFile path);
@@ -79,7 +98,7 @@ let
           ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
-        make "''${makeFlags[@]}" prepare
+        make -j"$NIX_BUILD_CORES" "''${makeFlags[@]}" prepare
         test "$(cat "$buildRoot/include/config/kernel.release")" = ${kernelRelease}
         buildFlags+=("KBUILD_BUILD_TIMESTAMP=$(date -u -d @$SOURCE_DATE_EPOCH)")
       '';
@@ -147,7 +166,7 @@ in lib.makeOverridable buildKernel {
   # Keep the native wrapped host compiler for host tools/RPATHs;
   # compile the Apple kernel and Rust bindings with pinned LLVM.
   extraMakeFlags = [ "LLVM=1" "LOCALVERSION=${releaseSuffix}" "HOSTLDFLAGS=-fuse-ld=bfd -Wl,-rpath,${lib.getLib openssl}/lib"
-    "CC=${llvmPackages.clang-unwrapped}/bin/clang"
+    "CC=${auroraKernelCc}/bin/aurora-kernel-cc"
     "LD=${llvmPackages.lld}/bin/ld.lld"
     "AR=${llvmPackages.llvm}/bin/llvm-ar"
     "NM=${llvmPackages.llvm}/bin/llvm-nm"

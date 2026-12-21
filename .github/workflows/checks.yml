@@ -22,12 +22,7 @@ concurrency:
 jobs:
   plan:
     runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
-          github.repository == 'aurora-silicon/nixos-aurora' &&
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'ubicloud-standard-16-arm' ||
-          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
@@ -62,12 +57,7 @@ jobs:
 
   evaluate:
     runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
-          github.repository == 'aurora-silicon/nixos-aurora' &&
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'ubicloud-standard-16-arm' ||
-          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
@@ -101,14 +91,11 @@ jobs:
           retention-days: 30
       - name: Evaluate all profiles and hardware packages
         run: |
-          nix flake check --no-build
-          nix build --no-link .#checks.aarch64-linux.profiles .#checks.aarch64-linux.plymouth-initrd .#checks.aarch64-linux.firstboot-image .#checks.aarch64-linux.sep-kernel-transition \
-            .#checks.aarch64-linux.stage2-tools .#checks.aarch64-linux.stage2-trial .#checks.aarch64-linux.fedora-parity .#checks.aarch64-linux.ane-packaging \
-            .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.speaker-stack .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
-            .#checks.aarch64-linux.userpages .#checks.aarch64-linux.hardware-module .#checks.aarch64-linux.module-composition .#checks.aarch64-linux.removed-options \
-            .#checks.aarch64-linux.kernel-overrides .#checks.aarch64-linux.bootloader-overrides .#checks.aarch64-linux.grub-install-script \
-            .#checks.aarch64-linux.package-overrides \
-            .#checks.aarch64-linux.peripheral-firmware
+          scripts/flake-check \
+            profiles plymouth-initrd firstboot-image sep-kernel-transition stage2-tools stage2-trial \
+            fedora-parity ane-packaging speakerguardd-v2-opt-in speaker-stack sep-luks secure-boot userpages \
+            hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
+            grub-install-script package-overrides peripheral-firmware
       - name: Inspect KDE graphical login configuration
         run: |
           nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.defaultUnit
@@ -142,12 +129,7 @@ jobs:
           nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
   documentation:
     runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
-          github.repository == 'aurora-silicon/nixos-aurora' &&
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'ubicloud-standard-16-arm' ||
-          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
@@ -251,6 +233,7 @@ jobs:
             auto-allocate-uids = true
             use-cgroups = true
             extra-system-features = uid-range
+            extra-sandbox-paths = /var/cache/aurora-ccache?
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
@@ -271,8 +254,47 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
+      - name: Prepare kernel ccache directory
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        run: sudo mkdir -p /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
+      - name: Restore persistent kernel ccache
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /var/cache/aurora-ccache
+          key: nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-
+            nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
+      - name: Ensure kernel ccache permissions for ephemeral build UIDs
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        run: sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Build the pinned Aurora hardware package
-        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || runner.environment == 'self-hosted' && 8 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          cores=$(nproc)
+          if [[ $PACKAGE == firefox ]]; then
+            cores=3
+          fi
+          echo "Build parallelism: $cores cores (nproc=$(nproc))"
+          nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
+      - name: Report kernel ccache usage and restore host ownership
+        if: (success() || failure()) && (matrix.package == 'kernel' || matrix.package == 'kernel-edge')
+        run: |
+          if [[ -d /var/cache/aurora-ccache ]]; then
+            sudo chown -R "$(id -u):$(id -g)" /var/cache/aurora-ccache || true
+            du -sh /var/cache/aurora-ccache || true
+            if command -v ccache >/dev/null 2>&1; then
+              CCACHE_DIR=/var/cache/aurora-ccache ccache --show-stats || true
+            fi
+          fi
+      - name: Save persistent kernel ccache
+        if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /var/cache/aurora-ccache
+          key: nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-${{ github.run_id }}
       - name: Exercise graphics generation switch and rollback
         if: matrix.package == 'graphics'
         run: |
@@ -333,7 +355,7 @@ jobs:
           github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || 'ubicloud-standard-16-arm') ||
+          contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' ||
           vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && matrix.package != 'kde-desktop' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
