@@ -18,13 +18,31 @@ REPOSITORY = 'aurora-silicon/nixos-aurora'
 WORKFLOW = '.github/workflows/checks.yml'
 WORKFLOW_ID = 388347633
 GCP_LABEL = 'aurora-gcp-arm64'
+# Ubicloud (AURORA_UBICLOUD_ARM64): single-use repository-level runners in the Default
+# group, named by their Ubicloud id; checks.yml pool picks the label per package.
+UBICLOUD_LARGE_PACKAGES = frozenset({'kernel', 'kernel-edge', 'mesa', 'mesa-edge'})
+UBICLOUD_RUNNER_NAME = re.compile(r'gr[0-9a-z]{24}')
+
+
+def ubicloud_label(package):
+    return 'ubicloud-standard-30-arm' if package in UBICLOUD_LARGE_PACKAGES else 'ubicloud-standard-16-arm'
+
+
 # Preserve the package allowlist shared by the planner and receipt verifier.
+# Namespace runners auto-disable Nix sandboxing, which leaks Ubuntu's
+# /etc/os-release into plasma-workspace's CMake (tripping UBUNTU_PACKAGEKIT
+# alongside GLIBC_LOCALE_PREGENERATED) and stalls udisks's build. So udisks
+# stays on hosted runners, and checks.yml sends kde-desktop only to Ubicloud,
+# which keeps the sandbox, or to a hosted runner.
 GCP_PACKAGES = frozenset({
-    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'kernel', 'kwin',
-    'lavapipe', 'libfprint', 'libva-v4l2-request-avd', 'mesa', 'mutter',
-    'pipewire', 'plymouth', 'rusticl', 'kernel-edge', 'mesa-edge', 'lavapipe-edge',
-    'rusticl-edge',
+    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
+    'kde-desktop', 'kernel', 'lavapipe', 'libfprint',
+    'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
+    'networkmanager', 'pipewire', 'plymouth', 'rusticl',
+    'kernel-edge', 'mesa-edge', 'lavapipe-edge', 'rusticl-edge',
 })
+# FEX guest Mesa contains x86 code, so it builds on x86 and never in the arm64 pool.
+X86_PACKAGES = frozenset({'fex-mesa', 'fex-mesa-edge'})
 STORE_PATH = re.compile(r'/nix/store/[a-z0-9]{32}-[^/\s]+')
 
 
@@ -196,7 +214,7 @@ def attests(commit):
 def gcp_build_invocations(metadata, package, *, repository=REPOSITORY, jobs=None, api=None):
     """Return signed invocation URIs mapped to successful, eligible GitHub job IDs."""
     run = metadata.get('id')
-    if (repository != REPOSITORY or package not in GCP_PACKAGES
+    if (repository != REPOSITORY or package not in GCP_PACKAGES | X86_PACKAGES
             or type(run) is not int or run <= 0
             or metadata.get('head_branch') != 'main'
             or metadata.get('workflow_id') != WORKFLOW_ID or metadata.get('path') != WORKFLOW
@@ -209,18 +227,32 @@ def gcp_build_invocations(metadata, package, *, repository=REPOSITORY, jobs=None
         pages = fetch(f'repos/{repository}/actions/runs/{run}/jobs?filter=all&per_page=100', paginate=True)
         jobs = (job for page in pages for job in page['jobs'])
     name = f'hardware ({package})'
+
+    def namespace_x86(job):
+        return (job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                and job.get('labels') == ['namespace-profile-linux-amd64-build']
+                and (job.get('runner_name') or '').startswith('nsc-runner-'))
+
+    def managed_arm64(job):
+        # Keep the existing receipt schema for carried snapshots. A new
+        # profile must match GitHub's exact assignment as well as the job.
+        return ((job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ()))
+                or (package != 'firefox'
+                    and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                    and job.get('labels') == ['namespace-profile-linux-arm64-8x16']
+                    and (job.get('runner_name') or '').startswith('nsc-runner-'))
+                or (package != 'firefox'
+                    and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                    and job.get('labels') == [ubicloud_label(package)]
+                    and UBICLOUD_RUNNER_NAME.fullmatch(job.get('runner_name') or '') is not None))
+
+    managed = namespace_x86 if package in X86_PACKAGES else managed_arm64
     return {
         f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']
         for job in jobs
         if job.get('name') == name and job.get('run_id') == run
         and job.get('status') == 'completed' and job.get('conclusion') == 'success'
-        # Keep the existing receipt schema for carried snapshots. A new
-        # profile must match GitHub's exact assignment as well as the job.
-        and ((job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ()))
-             or (package != 'firefox'
-                 and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
-                 and job.get('labels') == ['namespace-profile-linux-arm64-8x16']
-                 and (job.get('runner_name') or '').startswith('nsc-runner-')))
+        and managed(job)
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
         and type(job.get('id')) is int and job['id'] > 0
     }
@@ -307,3 +339,38 @@ def nar_hashes(data):
             raise ValueError('Invalid Nix closure path or NAR hash')
         result[path] = value
     return result
+
+
+DEFAULT_CACHE_PRIORITY = 50
+
+
+def normalize_cache_info(text, *, priority=DEFAULT_CACHE_PRIORITY):
+    """Ensure nix-cache-info advertises mass query support and lower priority than cache.nixos.org.
+
+    nix copy --to file:// writes only StoreDir: /nix/store, which Nix treats as
+    default Priority 40 (tied with cache.nixos.org). Setting WantMassQuery: 1
+    and Priority: 50 lets Nix check cache.nixos.org first for upstream nixpkgs
+    paths and query Aurora only for paths absent upstream.
+    """
+    fields = {}
+    order = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        name, sep, value = line.partition(': ')
+        if not sep or not name or not value:
+            raise ValueError(f'malformed nix-cache-info line: {raw!r}')
+        if name in fields:
+            raise ValueError(f'duplicate nix-cache-info field: {name}')
+        fields[name] = value
+        order.append(name)
+    if fields.get('StoreDir') != '/nix/store':
+        raise ValueError('nix-cache-info must declare StoreDir: /nix/store')
+    if 'WantMassQuery' not in fields:
+        fields['WantMassQuery'] = '1'
+        order.append('WantMassQuery')
+    if 'Priority' not in fields:
+        fields['Priority'] = str(priority)
+        order.append('Priority')
+    return ''.join(f'{name}: {fields[name]}\n' for name in order)

@@ -66,7 +66,9 @@ def gdm_config_dirs(gdm_root: Path = GDM_ROOT) -> list[Path]:
 
 def read_valid_monitors_xml(path: Path, expected_uid: int) -> tuple[int, bytes] | None:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # O_NONBLOCK: opening a named pipe would otherwise wait for a writer
+        # and hold up GDM. It has no effect on a regular file.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except OSError:
         return None
     try:
@@ -129,11 +131,13 @@ def sync_to_dir(cfg_dir: Path, data: bytes) -> bool:
 
     dst = cfg_dir / 'monitors.xml'
     try:
-        existing_fd = os.open(dst, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        existing_fd = os.open(dst, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         try:
-            existing = os.read(existing_fd, MAX_BYTES + 1)
-            if hashlib.sha256(existing).digest() == hashlib.sha256(data).digest():
-                return False
+            # Anything but a regular file is replaced below.
+            if stat.S_ISREG(os.fstat(existing_fd).st_mode):
+                existing = os.read(existing_fd, MAX_BYTES + 1)
+                if hashlib.sha256(existing).digest() == hashlib.sha256(data).digest():
+                    return False
         finally:
             os.close(existing_fd)
     except OSError:

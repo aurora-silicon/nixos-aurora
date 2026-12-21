@@ -1,6 +1,32 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
+let
+  sshCfg = config.services.openssh;
+  fwCfg = config.networking.firewall;
+  sshPortsArgs = lib.concatMapStringsSep " " toString sshCfg.ports;
+  dynamicSshFirewall = sshCfg.enable
+    && !sshCfg.startWhenNeeded
+    && !config.aurora.openssh.startAtBoot
+    && fwCfg.enable
+    && !sshCfg.openFirewall
+    && sshCfg.ports != [ ]
+    # Respect an explicit services.openssh.openFirewall = false; only manage
+    # firewall rules dynamically when openFirewall stays at mkDefault or below.
+    && options.services.openssh.openFirewall.highestPrio >= (lib.mkDefault false).priority;
+  fwUnit =
+    if fwCfg.backend == "nftables" then "nftables.service"
+    else if fwCfg.backend == "firewalld" then "firewalld.service"
+    else "firewall.service";
+  sshdFirewallBackendPkg =
+    if fwCfg.backend == "firewalld" then [ config.services.firewalld.package ]
+    else [ fwCfg.package ];
+  sshdFirewall = pkgs.writeShellScriptBin "aurora-sshd-firewall"
+    (builtins.replaceStrings
+      [ ''export PATH="''${AURORA_SSHD_FIREWALL_PATH:-/usr/sbin:/usr/bin}"'' ]
+      [ "export PATH=${lib.escapeShellArg (lib.makeBinPath ([ pkgs.systemd ] ++ sshdFirewallBackendPkg))}" ]
+      (builtins.readFile ./aurora-sshd-firewall.sh));
+in
 {
-  imports = [ ./ane.nix ./firmware.nix ./platform.nix ./audio.nix ./system-fixes.nix
+  imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
@@ -19,9 +45,11 @@
     type = lib.types.bool;
     default = false;
     description = ''
-      Start the OpenSSH server and generate its host keys at boot. When false,
-      manual or socket activation remains available. This does not open port
-      22; configure `services.openssh.openFirewall` separately.
+      Start the OpenSSH server and generate its host keys at boot, and open
+      its configured firewall ports by default. When false, manual or socket
+      activation remains available and the firewall opens the SSH ports only
+      while `sshd.service` is running unless `services.openssh.openFirewall`
+      is set explicitly.
     '';
   };
   config = {
@@ -37,6 +65,9 @@
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
     # against the binary cache while staying overridable.
     nix.settings.http-connections = lib.mkDefault 8;
+    nix.settings.trusted-users = [ "@wheel" ];
+    nix.channel.enable = lib.mkDefault false;
+    nix.nixPath = lib.mkDefault [ "nixpkgs=${pkgs.path}" ];
     networking.hostName = lib.mkDefault "aurora";
     networking.networkmanager.enable = lib.mkDefault true;
     boot.loader.grub.enable = lib.mkDefault (!config.boot.loader.systemd-boot.enable);
@@ -78,12 +109,15 @@
       "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
-      # The display chain and its PMP, as Fedora and ALARM carry them. On the M4
-      # Pro the T6041 display gate brings the external display processors up
-      # only once apple-pmp binds and gives up 20 s into the boot; with the
-      # chain only on an encrypted root it would wait for the passphrase and
-      # leave every external display off. udev loads them during coldplug.
-      "apple-pmp" "mux-apple-display-crossbar" "appledrm"
+      # The display chain, its PMP and the display audio DMA controller
+      # (apple-admac). On the M4 Pro the T6041 display gate brings the external
+      # display processors up only once apple-pmp binds and gives up 20 s into
+      # the boot; on T8152 iBoot external DCPs wait in
+      # dcp_iboot_wait_audio_dma_idle() for their connected apple,dpaudio ADMAC
+      # and isochronous DART to runtime-suspend, which fails with -EBUSY while
+      # apple-admac remains unbound on an encrypted root. udev loads them during
+      # coldplug.
+      "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm"
     ];
     # Apple silicon Macs have no TPM, and the shared distribution kernel has no
     # TPM drivers (its TPM 2.0 CRB interface would need ACPI). Do not ask the
@@ -116,6 +150,20 @@
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = lib.mkDefault (config.aurora.desktop == "kde");
+    # KWin does not know about the camera notch: title bars and fullscreen
+    # windows would end up behind it and the rounded corners. Give Plasma the
+    # picture that starts below the notch, as aurora-platform's
+    # plasmalogin.service drop-in does on the other distributions. Last, so
+    # that the boot splash (boot-splash.nix) has already left the display.
+    systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
+      serviceConfig.ExecStartPre = lib.mkAfter [
+        "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          for f in /sys/class/drm/card*-eDP-*/notch; do
+            if [ -e "$f" ]; then echo hidden > "$f"; fi
+          done
+        ''}"
+      ];
+    };
     services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = lib.mkDefault (config.aurora.desktop == "gnome");
     services.displayManager.gdm.enable = lib.mkDefault (config.aurora.desktop == "gnome");
@@ -173,24 +221,56 @@
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
-    # Every image has the OpenSSH server, but nothing starts it: no unit at
-    # boot wants sshd or its host key generation, and the firewall keeps
-    # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild
-    # and makes the host keys on first use. Remote clients also need the
-    # port: `sudo nixos-firewall-tool open tcp 22` until the next firewall
-    # reload, or services.openssh.openFirewall. aurora.openssh.startAtBoot
-    # starts it at every boot.
+    # Desktop images can print, as the stock NixOS graphical installer's
+    # configuration does (services.printing for every desktop choice): without
+    # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
+    # printing service and print dialogs offer only "Print to File". Minimal
+    # images, like the installer's "No desktop" choice, leave it off.
+    services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    # Every image has the OpenSSH server, but nothing starts it at boot: no
+    # unit at boot wants sshd or its host key generation, and port 22 stays
+    # closed while sshd is off. Starting sshd (`sudo systemctl start sshd` or
+    # GNOME Settings) generates host keys on first use and opens its ports in
+    # the active firewall via aurora-sshd-firewall.service, closing them again
+    # when sshd stops (unless services.openssh.openFirewall is explicitly
+    # configured). aurora.openssh.startAtBoot starts sshd at every boot and
+    # opens the firewall ports declaratively by default.
     services.openssh.enable = lib.mkDefault true;
-    services.openssh.openFirewall = lib.mkDefault false;
-    systemd.services.sshd = lib.mkIf (config.services.openssh.enable && !config.services.openssh.startWhenNeeded
+    services.openssh.openFirewall = lib.mkDefault (config.aurora.openssh.startAtBoot || sshCfg.startWhenNeeded);
+    systemd.services.sshd = lib.mkIf (sshCfg.enable && !sshCfg.startWhenNeeded
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
+    systemd.services.sshd-keygen = lib.mkIf (sshCfg.enable && sshCfg.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+    systemd.services.aurora-sshd-firewall = lib.mkIf dynamicSshFirewall {
+      description = "Open firewall ports while OpenSSH server is running";
+      bindsTo = [ "sshd.service" ];
+      partOf = [ fwUnit ];
+      after = [ "sshd.service" fwUnit ];
+      wantedBy = [ "sshd.service" ];
+      unitConfig.ReloadPropagatedFrom = fwUnit;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecReload = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecStop = "-${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} close ${sshPortsArgs}";
+      };
+    };
+    networking.firewall.extraCommands = lib.mkIf (dynamicSshFirewall && fwCfg.backend == "iptables") ''
+      ${sshdFirewall}/bin/aurora-sshd-firewall --backend iptables sync ${sshPortsArgs}
+    '';
+    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
       # splits it into a standalone package. Pull it in automatically once
       # nixpkgs provides it so GNOME installs keep the Extensions app across upgrades.
       ++ lib.optionals (config.aurora.desktop == "gnome" && pkgs ? gnome-extensions-app) [ pkgs.gnome-extensions-app ];
+    # Ship the beta Stage 1 channel pin, deferrable login upgrade offer, and
+    # enable aurora-stub-finish.service (inert via ConditionPathExistsGlob
+    # unless an upgrade staged state).
+    environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+    environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
+    systemd.packages = [ pkgs.aurora-stub-tools ];
+    systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
   };
 }

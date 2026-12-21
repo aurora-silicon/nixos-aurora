@@ -20,6 +20,11 @@ let
   kdeGerman = kdeWith { services.xserver.xkb.layout = "de"; };
   kdeGermanFrenchConsole = kdeWith { services.xserver.xkb.layout = "de"; console.keyMap = "fr"; };
   kdeSshAtBoot = kdeWith { aurora.openssh.startAtBoot = true; };
+  kdeSshAtBootClosed = kdeWith { aurora.openssh.startAtBoot = true; services.openssh.openFirewall = false; };
+  kdeSshClosedExplicit = kdeWith { services.openssh.openFirewall = false; };
+  kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
+  kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
+  kdeSshNftables = kdeWith { networking.nftables.enable = true; };
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
     "factory fstab and initrd use the same per-install devices" = lib.all (profile: let
@@ -70,14 +75,44 @@ let
     "the initrd asks for no TPM drivers, which the shared kernel lacks" = lib.all (c:
       !(lib.elem "tpm-tis" c.boot.initrd.availableKernelModules)
       && !(lib.elem "tpm-crb" c.boot.initrd.availableKernelModules)) [ kde gnome minimal ];
-    "every image has an OpenSSH server that starts only on request" = lib.all (c:
+    "every image has an OpenSSH server that starts only on request and opens the firewall while running" = lib.all (c:
+      let fw = c.systemd.services.aurora-sshd-firewall; in
       c.services.openssh.enable && !c.services.openssh.startWhenNeeded
       && c.systemd.services.sshd.wantedBy == [ ] && c.systemd.services.sshd-keygen.wantedBy == [ ]
       && lib.elem "sshd-keygen.service" c.systemd.services.sshd.wants
-      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)) [ kde gnome minimal ];
-    "aurora.openssh.startAtBoot starts the OpenSSH server at boot" =
+      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)
+      && c.systemd.services ? aurora-sshd-firewall
+      && fw.wantedBy == [ "sshd.service" ]
+      && lib.elem "sshd.service" fw.bindsTo
+      && lib.elem "firewall.service" fw.partOf
+      && lib.elem "sshd.service" fw.after
+      && lib.elem "firewall.service" fw.after
+      && fw.unitConfig.ReloadPropagatedFrom == "firewall.service"
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecStart
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecReload
+      && lib.hasInfix "--backend iptables close 22" fw.serviceConfig.ExecStop
+      && lib.hasInfix "aurora-sshd-firewall --backend iptables sync 22" c.networking.firewall.extraCommands) [ kde gnome minimal ];
+    "aurora.openssh.startAtBoot starts the OpenSSH server at boot and opens its firewall ports by default" =
       lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd.wantedBy
-      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy;
+      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy
+      && kdeSshAtBoot.services.openssh.openFirewall
+      && lib.elem 22 kdeSshAtBoot.networking.firewall.allowedTCPPorts
+      && !(kdeSshAtBoot.systemd.services ? aurora-sshd-firewall);
+    "explicit services.openssh.openFirewall = false keeps SSH ports closed in all modes" =
+      !(lib.elem 22 kdeSshAtBootClosed.networking.firewall.allowedTCPPorts)
+      && !(kdeSshAtBootClosed.systemd.services ? aurora-sshd-firewall)
+      && !(lib.elem 22 kdeSshClosedExplicit.networking.firewall.allowedTCPPorts)
+      && !(kdeSshClosedExplicit.systemd.services ? aurora-sshd-firewall);
+    "socket-activated OpenSSH opens its firewall ports declaratively" =
+      kdeSshSocket.services.openssh.openFirewall
+      && lib.elem 22 kdeSshSocket.networking.firewall.allowedTCPPorts
+      && !(kdeSshSocket.systemd.services ? aurora-sshd-firewall);
+    "dynamic SSH firewall follows custom ports and nftables backend" =
+      lib.hasInfix "--backend iptables open 2222" kdeSshCustomPort.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.hasInfix "--backend nftables open 22" kdeSshNftables.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.elem "nftables.service" kdeSshNftables.systemd.services.aurora-sshd-firewall.partOf
+      && kdeSshNftables.systemd.services.aurora-sshd-firewall.unitConfig.ReloadPropagatedFrom == "nftables.service"
+      && kdeSshNftables.networking.firewall.extraCommands == "";
     "desktop images start graphical.target" = kde.systemd.defaultUnit == "graphical.target"
       && gnome.systemd.defaultUnit == "graphical.target";
     "the owner's session is shown the disk recovery key with the desktop's own dialog" = let
@@ -114,8 +149,19 @@ let
     "Plasma Login is the display-manager.service alias and the only KDE greeter unit" =
       lib.elem "display-manager.service" greeter.aliases && lib.elem "graphical.target" greeter.wantedBy
       && !(kde.systemd.services ? display-manager);
+    "Plasma starts on the picture below the notch, after the boot splash quits" =
+      lib.any (lib.hasSuffix "plymouth quit") greeter.serviceConfig.ExecStartPre
+      && lib.hasInfix "aurora-plasma-notch" (lib.last greeter.serviceConfig.ExecStartPre)
+      && !(gnome.systemd.services ? plasmalogin);
     "the KDE greeter waits for the disk step" = lib.elem "aurora-firstboot.service" greeter.after
       && greeter.unitConfig.ConditionPathExists == "!/var/lib/aurora/firstboot/pending";
+    "graphical display managers wait for the Apple GPU render node" =
+      lib.elem "aurora-gpu-ready.service" greeter.after
+      && lib.elem "aurora-gpu-ready.service" greeter.wants
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.wants
+      && lib.elem "aurora-gpu-ready.service" kde.systemd.services.plymouth-quit.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.plymouth-quit.after;
     "Plasma Login may log the setup user in automatically: no UID floor" = autologinAuth != [ ]
       && !(lib.any (lib.hasInfix "pam_succeed_if.so") autologinAuth);
     "Plasma Login reads Plasma Setup's autologin from /etc/plasmalogin.conf.d" =
@@ -129,9 +175,10 @@ let
     "GNOME Initial Setup runs on GNOME images only" = gnome.aurora.gnomeInitialSetup.enable
       && gnome.services.gnome.gnome-initial-setup.enable
       && !kde.aurora.gnomeInitialSetup.enable && !minimal.aurora.gnomeInitialSetup.enable;
-    "GDM finds GNOME Initial Setup's session in the system profile" =
-      gnome.services.displayManager.generic.execCmd == "exec ${gnomePkgs.aurora-gdm}/bin/gdm"
-      && patchedWith "gdm-initial-setup-session-path.patch" gnomePkgs.aurora-gdm
+    "GDM finds GNOME Initial Setup's session via XDG_DATA_DIRS" =
+      lib.versionAtLeast gnomePkgs.gdm.version "51"
+      && lib.elem "${builtins.unsafeDiscardStringContext (toString gnomePkgs.gnome-initial-setup)}/share"
+        (lib.splitString ":" (builtins.unsafeDiscardStringContext (gnome.systemd.services.display-manager.environment.XDG_DATA_DIRS or "")))
       && lib.any (package: package.pname or "" == "gnome-initial-setup") gnome.services.displayManager.gdm.extraPackages;
     "GNOME Initial Setup keeps its account and password pages" =
       lib.any (lib.hasInfix "aurora-gnome-initial-setup-vendor.conf") gnomePkgs.gnome-initial-setup.mesonFlags;

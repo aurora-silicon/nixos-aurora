@@ -751,7 +751,7 @@ index 64c4eb7..3903789 100644
 +        }
 +
 +        const char *driver = udev_device_get_driver(platformDevice);
-+        if (!driver || (strcmp(driver, "aurora") != 0 && strcmp(driver, "asahi") != 0)) {
++        if (!driver || (strcmp(driver, "aurora") != 0 && strcmp(driver, "drm_aurora") != 0 && strcmp(driver, "asahi") != 0)) {
 +            udev_device_unref(platformDevice);
 +            continue;
 +        }

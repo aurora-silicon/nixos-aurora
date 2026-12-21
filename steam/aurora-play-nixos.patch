@@ -1,7 +1,7 @@
 From: Aurora NixOS maintainers
 Subject: [PATCH] Play: use the FHS launcher and discover configured native Proton tools
 
-Upstream: aurora-silicon/aurora-steam-native at c06f610.
+Upstream: aurora-silicon/aurora-steam-native at e5b26ca.
 License: MIT, matching bin/aurora-play.
 
 --- a/bin/aurora-play
@@ -116,7 +116,7 @@ License: MIT, matching bin/aurora-play.
          except OSError as e:
 --- a/install-steam-arm64.py
 +++ b/install-steam-arm64.py
-@@ -203,6 +203,10 @@
+@@ -326,6 +326,10 @@
          link_alias(steam_dir / alias, root)
      # Steam looks for its launch wrapper through ~/.steam/sdkarm64.
      link_alias(steam_dir / 'sdkarm64', root / 'linuxarm64')
@@ -125,8 +125,8 @@ License: MIT, matching bin/aurora-play.
 +    if os.environ.get('AURORA_SYSTEM_LAUNCHERS') == '1':
 +        return
      install_file(HERE / 'bin/steam-native4k', prefix / 'bin/steam-native4k', 0o755)
-     install_file(HERE / 'libexec/steam-native4k-launch-loop.sh',
-                  prefix / 'libexec/steam-native4k-launch-loop.sh', 0o755)
+     install_file(HERE / 'bin/aurora-fex-vk', prefix / 'bin/aurora-fex-vk', 0o755)
+     install_file(HERE / 'bin/aurora-core-pin', prefix / 'bin/aurora-core-pin', 0o755)
 --- a/tests/test-aurora-play-settings.py
 +++ b/tests/test-aurora-play-settings.py
 @@ -45,6 +45,10 @@
