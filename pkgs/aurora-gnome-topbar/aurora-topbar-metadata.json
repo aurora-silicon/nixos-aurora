@@ -3,7 +3,7 @@
   "name": "Aurora Top Bar",
   "description": "Splits the top-bar date and time around the display notch or camera cutout on Apple silicon Macs, keeping the clock clear of the aperture and privacy indicator.",
   "shell-version": ["50", "51"],
-  "session-modes": ["user", "gdm", "unlock-dialog"],
+  "session-modes": ["user", "gdm", "unlock-dialog", "initial-setup"],
   "settings-schema": "org.gnome.shell.extensions.aurora-topbar",
   "url": "https://github.com/aurora-silicon/fedora-aurora"
 }
