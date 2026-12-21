@@ -153,9 +153,10 @@ in
     # KWin does not know about the camera notch: title bars and fullscreen
     # windows would end up behind it and the rounded corners. Give Plasma the
     # picture that starts below the notch, as aurora-platform's
-    # plasmalogin.service drop-in does on the other distributions.
+    # plasmalogin.service drop-in does on the other distributions. Last, so
+    # that the boot splash (boot-splash.nix) has already left the display.
     systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
-      serviceConfig.ExecStartPre = [
+      serviceConfig.ExecStartPre = lib.mkAfter [
         "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
           for f in /sys/class/drm/card*-eDP-*/notch; do
             if [ -e "$f" ]; then echo hidden > "$f"; fi
