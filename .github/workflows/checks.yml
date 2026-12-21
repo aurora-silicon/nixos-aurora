@@ -56,11 +56,12 @@ jobs:
         run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
 
   evaluate:
+    # The two evaluations run side by side only with 28 GB of memory or more.
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+          'nscloud-ubuntu-24.04-arm64-16x32' || 'ubuntu-24.04-arm' }}
     # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
     timeout-minutes: 60
     steps:
