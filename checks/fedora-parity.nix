@@ -117,6 +117,9 @@ let
           lib.elem value.pkgs.asahi-audio config.services.pipewire.configPackages
           && lib.elem value.pkgs.asahi-audio config.services.pipewire.wireplumber.configPackages
           && config.environment.variables.ALSA_CONFIG_UCM2 == "${value.pkgs.alsa-ucm-conf-asahi}/share/alsa/ucm2";
+        "PulseAudio clients wait for pipewire-pulse instead of launching a daemon" =
+          config.services.pipewire.pulse.enable
+          && (config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n";
         "Mesa development and OpenCL interfaces match the native pin" =
           value.pkgs.mesa ? dev
           && value.pkgs.mesa.opencl.outPath == value.pkgs.aurora-rusticl.outPath
