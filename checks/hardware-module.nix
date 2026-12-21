@@ -64,6 +64,8 @@ let
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
     assert lib.assertMsg (!(baseHost.config.systemd.services.speakersafetyd.enable or true))
       "nixosModules.hardware must keep speakersafetyd masked";
+    assert lib.assertMsg ((baseHost.config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n")
+      "nixosModules.hardware must stop libpulse launching a PulseAudio daemon";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
     assert lib.assertMsg (lib.elem "@wheel" (baseHost.config.nix.settings.trusted-users or []))
