@@ -150,5 +150,21 @@ in {
         '';
       };
     }
+    (lib.mkIf config.services.fwupd.enable {
+      # On first boot, fwupd-refresh.timer can trigger while systemd-timesyncd
+      # is still correcting the system clock; TLS certificate and LVFS metadata
+      # signature checks fail against a skewed or stepping clock, leaving the
+      # oneshot unit failed until the next hourly tick. Order after
+      # time-sync.target and retry transient failures briefly.
+      systemd.services.fwupd-refresh = {
+        after = [ "time-sync.target" ];
+        startLimitIntervalSec = lib.mkDefault 600;
+        startLimitBurst = lib.mkDefault 3;
+        serviceConfig = {
+          Restart = lib.mkDefault "on-failure";
+          RestartSec = lib.mkDefault "15s";
+        };
+      };
+    })
   ];
 }
