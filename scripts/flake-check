@@ -1,50 +1,39 @@
 #!/usr/bin/env python3
-"""Run "nix flake check --no-build", then build the named checks.
+"""Run "nix flake check --no-build" and build the named checks.
 
   scripts/flake-check NAME...
 
-"nix build .#checks.<system>.NAME" would evaluate every named check a second
-time, about four minutes in CI. "nix flake check" prints the derivation of each
-check, so build those derivations. A name it did not print is an error.
+Each command evaluates the flake for minutes on one core. "nix flake check"
+does not write the derivations it evaluates, so the build cannot reuse them;
+instead both run at the same time where memory allows (together they peak at
+about 18 GB). On a smaller machine the build follows the check.
 """
-import re
+import os
 import subprocess
 import sys
 
-CHECKING = re.compile(r"checking derivation '?checks\.([\w-]+)\.([\w.-]+?)'?\.\.\.")
-EVALUATED = re.compile(r"derivation evaluated to '?(/nix/store/[\w.+?=-]+\.drv)'?")
+PARALLEL_BYTES = 28 << 30
 
 
-def derivations(lines, system):
-    """{check: .drv path} from the log of nix flake check."""
-    found = {}
-    name = None
-    for line in lines:
-        if match := CHECKING.search(line):
-            name = match[2] if match[1] == system else None
-        elif match := EVALUATED.search(line):
-            if name:
-                found[name] = match[1]
-            name = None
-    return found
+def parallel(memory):
+    return memory >= PARALLEL_BYTES
 
 
-def main(names, system='aarch64-linux'):
+def main(names, system='aarch64-linux', memory=None, start=subprocess.Popen):
     if not names:
         raise SystemExit(__doc__)
-    process = subprocess.Popen(['nix', 'flake', 'check', '--no-build'],
-                               stderr=subprocess.PIPE, text=True)
-    log = []
-    for line in process.stderr:
-        sys.stderr.write(line)
-        log.append(line)
-    if process.wait():
-        return process.returncode
-    found = derivations(log, system)
-    missing = sorted(set(names) - set(found))
-    if missing:
-        raise SystemExit(f'flake-check: nix flake check named no derivation for {" ".join(missing)}')
-    return subprocess.call(['nix', 'build', '--no-link', *(f'{found[name]}^*' for name in names)])
+    if memory is None:
+        memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    build = ['nix', 'build', '--no-link', *(f'.#checks.{system}.{name}' for name in names)]
+    check = start(['nix', 'flake', 'check', '--no-build'])
+    if not parallel(memory) and check.wait():
+        return check.returncode
+    built = start(build).wait()
+    checked = check.wait()
+    for name, status in (('nix flake check', checked), ('nix build', built)):
+        if status:
+            print(f'flake-check: {name} failed with status {status}', file=sys.stderr)
+    return checked or built
 
 
 if __name__ == '__main__':
