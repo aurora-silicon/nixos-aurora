@@ -53,7 +53,8 @@ class PipeWireTests(unittest.TestCase):
         parity = (ROOT / 'checks/fedora-parity.nix').read_text()
         self.assertIn('-1006-filter-graph-keep-the-software-volume-at-unity-on-ev.patch', parity)
         workflow = (ROOT / '.github/workflows/checks.yml').read_text()
-        self.assertIn('.#checks.aarch64-linux.fedora-parity', workflow)
+        built = workflow.split('scripts/flake-check', 1)[1].split('- name:', 1)[0]
+        self.assertIn('fedora-parity', built.split())
 
 
 if __name__ == '__main__':
