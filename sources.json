@@ -1,12 +1,15 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "9c5282cb6e1a1fdffdfcfb1f334bb8f37ff48be1",
-    "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9c5282cb6e1a1fdffdfcfb1f334bb8f37ff48be1",
-    "archive_root": "linux-9c5282cb6e1a1fdffdfcfb1f334bb8f37ff48be1",
-    "sha256": "9203551e71e964f88a4a11f50dd6211f3e37214fe5c9d034b249768f09f8cc61",
-    "nix_hash": "sha256-kgNVHnHpZPiKShH1DdYhHz43IU/lydA0skl2jwn4zGE="
+    "commit": "adf311a842ebe77a3148f4f5ab89bea993d975a1",
+    "version": "7.4.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/adf311a842ebe77a3148f4f5ab89bea993d975a1",
+    "archive_root": "linux-adf311a842ebe77a3148f4f5ab89bea993d975a1",
+    "sha256": "38a249306520c4bab58b8f227ac8d30d5b37be015670a8f7cae74ccf17887d1a",
+    "nix_hash": "sha256-OKJJMGUgxLq1i48iesjTDVs3vgFWcKj3yudMzxeIfRo=",
+    "payload_release": "7.4.0-aurora1",
+    "payload_url": "https://github.com/aurora-silicon/linux/releases/download/dist-7.4.0-aurora1/kernel-dist-7.4.0-aurora1.tar.xz",
+    "payload_sha256": "2b421735c70ebb05596a1ae929cf929e6664e796c376d9b8fdd101298a01f368"
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
