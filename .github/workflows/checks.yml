@@ -260,11 +260,26 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
+      # aurora-silicon/linux compiles the kernel once for every distribution.
+      # Nix checks the digest in sources.json; this checks who built it.
+      - name: Verify the shared kernel build
+        if: matrix.package == 'kernel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url=$(jq -er '."kernel-aurora".payload_url' sources.json)
+          sha256=$(jq -er '."kernel-aurora".payload_sha256' sources.json)
+          archive=$RUNNER_TEMP/${url##*/}
+          curl -fsSL --retry 3 -o "$archive" "$url"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum -c -
+          gh attestation verify "$archive" --repo aurora-silicon/linux --source-ref refs/heads/main \
+            --signer-workflow aurora-silicon/linux/.github/workflows/kernel-dist.yml --deny-self-hosted-runners
       - name: Prepare kernel ccache directory
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        if: matrix.package == 'kernel-edge'
         run: sudo mkdir -p /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Restore persistent kernel ccache
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        if: matrix.package == 'kernel-edge'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /var/cache/aurora-ccache
@@ -273,7 +288,7 @@ jobs:
             nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-
             nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
       - name: Ensure kernel ccache permissions for ephemeral build UIDs
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        if: matrix.package == 'kernel-edge'
         run: sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Build the pinned Aurora hardware package
         env:
@@ -286,7 +301,7 @@ jobs:
           echo "Build parallelism: $cores cores (nproc=$(nproc))"
           nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
       - name: Report kernel ccache usage and restore host ownership
-        if: (success() || failure()) && (matrix.package == 'kernel' || matrix.package == 'kernel-edge')
+        if: (success() || failure()) && matrix.package == 'kernel-edge'
         run: |
           if [[ -d /var/cache/aurora-ccache ]]; then
             sudo chown -R "$(id -u):$(id -g)" /var/cache/aurora-ccache || true
@@ -296,7 +311,7 @@ jobs:
               -c sh -c 'ccache --show-stats && ccache --zero-stats' || true
           fi
       - name: Save persistent kernel ccache
-        if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: success() && matrix.package == 'kernel-edge' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /var/cache/aurora-ccache
