@@ -87,6 +87,14 @@ NEEDS = {
     'plasma-setup': [],  # nixpkgs' pinned release, with the local patches
     'plasma-workspace': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'discover': [],  # nixpkgs' pinned release, rebuilt against Aurora fwupd
+    'plasma-desktop': [],  # nixpkgs' pinned release, with the local patch
+    'bluedevil': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'kdeplasma-addons': [],  # nixpkgs' pinned release, rebuilt against Aurora kwin
+    'plasma-browser-integration': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'plasma-pa': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'powerdevil': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'print-manager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'xdg-desktop-portal-kde': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'udisks': [],  # nixpkgs' pinned release, with the local patch
     'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps

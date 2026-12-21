@@ -19,6 +19,46 @@ class BuildImportTests(unittest.TestCase):
         self.run = {'head_sha': self.commit, 'conclusion': 'success',
                     'head_repository': {'full_name': module.REPOSITORY},
                     'path': '.github/workflows/checks.yml', 'event': 'workflow_dispatch'}
+        # Most cases cover the artifact path; the signed cache holds nothing.
+        self.cached = patch.object(module, 'in_signed_cache', return_value=False)
+        self.in_signed_cache = self.cached.start()
+        self.addCleanup(self.cached.stop)
+
+    def test_signed_packages_skip_every_artifact_lookup(self):
+        self.in_signed_cache.return_value = True
+        expected = {'kernel': {'outputs': ['k']}, 'mesa': {'outputs': ['m']}}
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+             patch.object(module.cache_inputs, 'gh_json') as api:
+            proof = module.import_build(self.commit, ['kernel', 'mesa'])
+        api.assert_not_called()
+        self.assertEqual([(i['package'], i['source']) for i in proof['inputs']],
+                         [('kernel', 'signed-cache'), ('mesa', 'signed-cache')])
+        # No admitted hash: the closure check then demands a signature.
+        self.assertEqual(proof['narHashes'], {})
+
+    def test_only_unsigned_packages_reach_the_artifact_import(self):
+        self.in_signed_cache.side_effect = lambda outputs: outputs == ['k']
+        expected = {'kernel': {'outputs': ['k']}, 'firefox': {'outputs': ['f']}}
+        firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
+        kernel = {'id': 43, 'name': 'nix-kernel-closure', 'expired': False}
+        responses = [{'workflow_runs': [{**self.run, 'id': 1}]},
+                     {'total_count': 2, 'artifacts': [firefox, kernel]}]
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+             patch.object(module.cache_inputs, 'gh_json', side_effect=responses), \
+             patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+             patch.object(module.cache_inputs, 'authenticated_artifact') as auth, \
+             patch.object(module.cache_inputs, 'verified_cache', return_value=None):
+            module.import_build(self.commit, ['kernel', 'firefox'])
+        auth.assert_called_once_with(firefox, self.commit)
+
+    def test_an_unavailable_guest_still_stops_the_image(self):
+        self.in_signed_cache.return_value = True
+        expected = {'fex-mesa': {'outputs': ['x']}, 'kernel': {'outputs': ['k']}}
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value=expected), \
+             patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}), \
+             patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=1)), \
+             self.assertRaisesRegex(ValueError, 'Build and attest fex-mesa'):
+            module.import_build(self.commit, ['fex-mesa', 'kernel'])
 
     def test_images_import_each_driver_without_the_graphics_test_environment(self):
         for channel in ('testing', 'stable', 'pinned', 'edge'):
@@ -46,7 +86,7 @@ class BuildImportTests(unittest.TestCase):
                     self.assertEqual(module.image_packages(channel, desktop).count('uboot'), 1)
 
     def test_firefox_and_uboot_allow_normal_substitution_without_candidates(self):
-        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}, 'uboot': {}}), \
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {'outputs': []}, 'uboot': {'outputs': []}}), \
              patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': [], 'artifacts': []}):
             proof = module.import_build(self.commit, ['firefox', 'uboot'])
         self.assertEqual(proof['inputs'], [])
@@ -56,7 +96,7 @@ class BuildImportTests(unittest.TestCase):
         firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
         responses = [{'workflow_runs': [{**self.run, 'id': 1}]},
                      {'total_count': 1, 'artifacts': [firefox]}]
-        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {}}), \
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'firefox': {'outputs': []}}), \
              patch.object(module.cache_inputs, 'gh_json', side_effect=responses), \
              patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
              patch.object(module.cache_inputs, 'authenticated_artifact') as auth, \
@@ -84,7 +124,7 @@ class BuildImportTests(unittest.TestCase):
         self.assertEqual(api.call_count, 2)
 
     def test_desktop_recovers_only_firefox_from_an_older_validated_run(self):
-        expected = {'firefox': {}, 'uboot': {}}
+        expected = {'firefox': {'outputs': []}, 'uboot': {'outputs': []}}
         firefox = {'id': 42, 'name': 'nix-firefox-closure', 'expired': False}
         recent = [{**self.run, 'id': i, 'conclusion': 'cancelled'} for i in range(10, 110)]
         history = [{**self.run, 'id': 1}, {**self.run, 'id': 2, 'event': 'pull_request'}]
@@ -109,7 +149,7 @@ class BuildImportTests(unittest.TestCase):
         self.assertEqual(proof['inputs'], [])
 
     def test_native_import_without_firefox_never_queries_older_runs(self):
-        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'uboot': {}}), \
+        with patch.object(module.cache_inputs, 'expected_outputs', return_value={'uboot': {'outputs': []}}), \
              patch.object(module.cache_inputs, 'gh_json', return_value={'workflow_runs': []}) as api:
             module.import_build(self.commit, ['uboot'])
         api.assert_called_once_with(f'repos/{module.REPOSITORY}/actions/workflows/checks.yml/runs?per_page=100')

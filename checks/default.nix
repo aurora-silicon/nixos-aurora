@@ -45,6 +45,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   hardware-module = import ./hardware-module.nix { inherit self nixpkgs pkgs system; };
   module-composition = import ./module-composition.nix { inherit pkgs nixpkgs makeSystem; };
   package-overrides = import ./package-overrides.nix { inherit pkgs; };
+  desktop-cache = import ./desktop-cache.nix { inherit pkgs self system; };
   kernel-overrides = import ./kernel-overrides.nix { inherit pkgs; };
   bootloader-overrides = import ./bootloader-overrides.nix { inherit pkgs; };
   grub-install-script = import ./grub-install-script.nix { inherit pkgs nixpkgs self; };

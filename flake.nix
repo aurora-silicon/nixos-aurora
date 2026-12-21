@@ -60,8 +60,8 @@
           plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
-          gnome-settings-daemon gnome-control-center gnome-shell gnome-initial-setup
-          fwupd udisks networkmanager xdg-desktop-portal-gtk lsp-plugins nqptp;
+          gnome-settings-daemon gnome-shell gnome-initial-setup
+          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp;
         gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
@@ -106,13 +106,16 @@
         fex-mesa-edge = pkgs.auroraEdgePackages.aurora-fex-mesa;
         flatpak-gl = pkgs.aurora-flatpak-gl;
         flatpak-gl-edge = pkgs.auroraEdgePackages.aurora-flatpak-gl;
-        kwin = pkgs.kdePackages.kwin;
-        kinfocenter = pkgs.kdePackages.kinfocenter;
-        ksystemstats = pkgs.kdePackages.ksystemstats;
-        plasma-login-manager = pkgs.kdePackages.plasma-login-manager;
-        plasma-setup = pkgs.kdePackages.plasma-setup;
-        plasma-workspace = pkgs.kdePackages.plasma-workspace;
-        discover = pkgs.kdePackages.discover;
+        # The desktop profiles patch their own shell (trackpad-kde,
+        # trackpad-gnome). Export what they install, not the plain overlay's
+        # build, or images and installed systems compile these from source.
+        # checks/desktop-cache.nix compares the two.
+        networkmanager = self.nixosConfigurations.aurora-kde.config.networking.networkmanager.package;
+        inherit (self.nixosConfigurations.aurora-gnome.pkgs) gnome-control-center;
+        inherit (self.nixosConfigurations.aurora-kde.pkgs.kdePackages)
+          bluedevil discover kdeplasma-addons kinfocenter ksystemstats kwin
+          plasma-browser-integration plasma-desktop plasma-login-manager plasma-pa
+          plasma-setup plasma-workspace powerdevil print-manager xdg-desktop-portal-kde;
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;
