@@ -256,7 +256,9 @@ jobs:
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
       - name: Prepare kernel ccache directory
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
-        run: sudo mkdir -p /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
+        # The runner must own it: tar sets its mode and time when it restores the
+        # cache, and a failure there discards the restored cache.
+        run: sudo install -d -m 1777 -o "$(id -u)" -g "$(id -g)" /var/cache/aurora-ccache
       - name: Restore persistent kernel ccache
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
