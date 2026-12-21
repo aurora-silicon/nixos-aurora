@@ -33,15 +33,22 @@ dt_nodes() {
 }
 
 # An AOP ambient light sensor whose node names a calibration file reads it
-# while aop probes, and aop does not probe again. Hold aop back until the
-# file is in place.
+# while aop probes, and aop does not probe again. In the initramfs, where the
+# vendor firmware may still bring the file, hold aop back until it is in place.
+# After root firmware extraction (AURORA_ADMIT_BLUETOOTH=1) nothing brings it
+# any more, so load aop without it: only the light sensor stays off, while the
+# Neo's speakers, headphone jack and microphone all need aop.
 aop_ready=true
 for node in $(dt_nodes apple,aop-als); do
   [ -r "$node/firmware-name" ] || continue
   calibration=$(tr -d '\000' < "$node/firmware-name")
   if ! has_firmware "$calibration"; then
-    echo "Aurora: ALS calibration $calibration missing; AOP probe deferred" >&2
-    aop_ready=false
+    if [ "${AURORA_ADMIT_BLUETOOTH:-0}" = 1 ]; then
+      echo "Aurora: ALS calibration $calibration missing; the ambient light sensor stays off" >&2
+    else
+      echo "Aurora: ALS calibration $calibration missing; AOP probe deferred" >&2
+      aop_ready=false
+    fi
   fi
 done
 

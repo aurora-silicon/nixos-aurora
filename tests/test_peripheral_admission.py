@@ -165,6 +165,20 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertEqual(calls, ['dockchannel-hid', 'aop'])
             self.assertIn(b'required firmware is missing: ' + MT7932_FIRMWARE[0].encode(), stderr)
 
+    def test_neo_without_als_calibration_gets_aop_after_root_extraction(self):
+        # The speakers, headphone jack and microphone need aop too, so a
+        # missing light sensor file holds it back in the initramfs only.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin')
+            calls, stderr = self.admit(root, NEO)
+            self.assertNotIn('aop', calls)
+            self.assertIn(b'AOP probe deferred', stderr)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
+            self.assertIn('aop', calls)
+            self.assertIn(b'ALS calibration apple/j700-aop-als-cal.bin missing; the ambient light sensor stays off', stderr)
+
     def test_selection_follows_the_device_tree_not_the_board(self):
         # The same board name with a Broadcom radio and an ALS that names no
         # calibration file: aop loads and the MT7932 drivers stay out.
