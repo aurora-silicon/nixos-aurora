@@ -56,7 +56,7 @@ jobs:
         run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
 
   evaluate:
-    # 32 GB: scripts/flake-check runs its two halves side by side only from 28 GB up.
+    # The two evaluations run side by side only with 28 GB of memory or more.
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
