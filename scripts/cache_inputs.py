@@ -29,13 +29,14 @@ def ubicloud_label(package):
 
 
 # Preserve the package allowlist shared by the planner and receipt verifier.
-# Keep plasma-workspace and udisks on sandboxed hosted runners: Namespace
-# runners auto-disable Nix sandboxing, which leaks Ubuntu's /etc/os-release into
-# plasma-workspace's CMake (tripping UBUNTU_PACKAGEKIT alongside
-# GLIBC_LOCALE_PREGENERATED) and stalls udisks's build.
+# Namespace runners auto-disable Nix sandboxing, which leaks Ubuntu's
+# /etc/os-release into plasma-workspace's CMake (tripping UBUNTU_PACKAGEKIT
+# alongside GLIBC_LOCALE_PREGENERATED) and stalls udisks's build. So udisks
+# stays on hosted runners, and checks.yml sends kde-desktop only to Ubicloud,
+# which keeps the sandbox, or to a hosted runner.
 GCP_PACKAGES = frozenset({
-    'aura', 'discover', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
-    'kernel', 'ksystemstats', 'kwin', 'lavapipe', 'libfprint',
+    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
+    'kde-desktop', 'kernel', 'lavapipe', 'libfprint',
     'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
     'networkmanager', 'pipewire', 'plymouth', 'rusticl',
     'kernel-edge', 'mesa-edge', 'lavapipe-edge', 'rusticl-edge',

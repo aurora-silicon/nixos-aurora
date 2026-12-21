@@ -280,8 +280,8 @@ class NativeCacheInputsTests(unittest.TestCase):
             'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2', 'labels': ['ubicloud-standard-30-arm'],
         }
         self.assertEqual(verify(jobs=[ubicloud]), {uri: 73})
-        small = {**ubicloud, 'name': 'hardware (kwin)', 'labels': ['ubicloud-standard-16-arm']}
-        self.assertEqual(module.gcp_build_invocations(meta, 'kwin', jobs=[small]), {uri: 73})
+        small = {**ubicloud, 'name': 'hardware (kde-desktop)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'kde-desktop', jobs=[small]), {uri: 73})
         firefox = {**ubicloud, 'name': 'hardware (firefox)', 'labels': ['ubicloud-standard-16-arm']}
         self.assertEqual(module.gcp_build_invocations(meta, 'firefox', jobs=[firefox]), {})
         for delta in ({'labels': ['ubicloud-standard-16-arm']}, {'labels': ['ubicloud-standard-30-arm', 'self-hosted']},
@@ -297,7 +297,7 @@ class NativeCacheInputsTests(unittest.TestCase):
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
         )
-        for pkg in ('mesa', 'aura', 'rusticl', 'kwin', 'firefox'):
+        for pkg in ('mesa', 'aura', 'rusticl', 'kde-desktop', 'firefox'):
             self.assertEqual(
                 module.gcp_build_invocations(meta, pkg, jobs=[{**job, 'name': f'hardware ({pkg})'}]),
                 {uri: 73},
@@ -583,6 +583,9 @@ class NativeCacheInputsTests(unittest.TestCase):
         for package in module.UBICLOUD_LARGE_PACKAGES:
             self.assertIn(f'"{package}"', pool)
         self.assertIn("matrix.package != 'firefox'", pool)
+        # Namespace disables the Nix sandbox, which plasma-workspace needs.
+        namespace = pool.split("vars.AURORA_NAMESPACE_CI == 'on'")[1].split('namespace-profile-linux-arm64-8x16')[0]
+        self.assertIn("matrix.package != 'kde-desktop'", namespace)
         self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
         self.assertNotIn('if: runner.environment', hardware)
