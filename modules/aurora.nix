@@ -150,6 +150,19 @@ in
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = lib.mkDefault (config.aurora.desktop == "kde");
+    # KWin does not know about the camera notch: title bars and fullscreen
+    # windows would end up behind it and the rounded corners. Give Plasma the
+    # picture that starts below the notch, as aurora-platform's
+    # plasmalogin.service drop-in does on the other distributions.
+    systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
+      serviceConfig.ExecStartPre = [
+        "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          for f in /sys/class/drm/card*-eDP-*/notch; do
+            if [ -e "$f" ]; then echo hidden > "$f"; fi
+          done
+        ''}"
+      ];
+    };
     services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = lib.mkDefault (config.aurora.desktop == "gnome");
     services.displayManager.gdm.enable = lib.mkDefault (config.aurora.desktop == "gnome");
