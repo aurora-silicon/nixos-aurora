@@ -80,13 +80,7 @@ NEEDS = {
     'gnome-initial-setup': [],  # nixpkgs' pinned release, with Aurora vendor config
     'gnome-topbar': [],  # vendored in this Git source
     'fwupd': [],  # nixpkgs' pinned release, with the local patch
-    'kwin': [],  # nixpkgs' pinned release, with the local patch
-    'kinfocenter': [],  # nixpkgs' pinned release, with the local patch
-    'ksystemstats': [],  # nixpkgs' pinned release, with the local patch
-    'plasma-login-manager': [],  # nixpkgs' pinned release, with the local patch
-    'plasma-setup': [],  # nixpkgs' pinned release, with the local patches
-    'plasma-workspace': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
-    'discover': [],  # nixpkgs' pinned release, rebuilt against Aurora fwupd
+    'kde-desktop': [],  # nixpkgs' pinned Plasma releases, with the local patches
     'udisks': [],  # nixpkgs' pinned release, with the local patch
     'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps

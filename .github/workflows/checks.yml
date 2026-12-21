@@ -285,9 +285,9 @@ jobs:
           if [[ -d /var/cache/aurora-ccache ]]; then
             sudo chown -R "$(id -u):$(id -g)" /var/cache/aurora-ccache || true
             du -sh /var/cache/aurora-ccache || true
-            if command -v ccache >/dev/null 2>&1; then
-              CCACHE_DIR=/var/cache/aurora-ccache ccache --show-stats || true
-            fi
+            # Statistics add up across restored caches, so start the next run at zero.
+            CCACHE_DIR=/var/cache/aurora-ccache nix shell --inputs-from . nixpkgs#ccache \
+              -c sh -c 'ccache --show-stats && ccache --zero-stats' || true
           fi
       - name: Save persistent kernel ccache
         if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -355,9 +355,9 @@ jobs:
           github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' ||
+          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm') ||
           vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
-          matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+          matrix.package != 'firefox' && matrix.package != 'kde-desktop' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     # Firefox needs the hosted swap setup on every event.
