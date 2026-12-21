@@ -20,7 +20,7 @@ let
       current != null
       && builtins.elem current kdeInstalled
       && current != path (stock.kdePackages.${name} or null)
-      && current != path (exported.${name} or null)) (builtins.attrNames kde);
+      && current != path (exported.kde-desktop.packages.${name} or null)) (builtins.attrNames kde);
   gnome = systems.aurora-gnome.pkgs;
   gnomeMissing = builtins.filter
     (name: path gnome.${name} != path (exported.${name} or null))
@@ -30,7 +30,7 @@ in
 assert lib.assertMsg (path networkmanager == path exported.networkmanager)
   "export the installed NetworkManager in flake.nix so the cache covers it";
 assert lib.assertMsg (missing == [ ])
-  "export these installed KDE packages in flake.nix so the cache covers them: ${toString missing}";
+  "add these installed KDE packages to kde-desktop in flake.nix so the cache covers them: ${toString missing}";
 assert lib.assertMsg (gnomeMissing == [ ])
   "export the installed GNOME builds in flake.nix so the cache covers them: ${toString gnomeMissing}";
 pkgs.runCommand "aurora-desktop-cache" { } "touch $out"

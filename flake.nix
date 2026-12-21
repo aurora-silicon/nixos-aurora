@@ -112,10 +112,24 @@
         # checks/desktop-cache.nix compares the two.
         networkmanager = self.nixosConfigurations.aurora-kde.config.networking.networkmanager.package;
         inherit (self.nixosConfigurations.aurora-gnome.pkgs) gnome-control-center;
-        inherit (self.nixosConfigurations.aurora-kde.pkgs.kdePackages)
-          bluedevil discover kdeplasma-addons kinfocenter ksystemstats kwin
-          plasma-browser-integration plasma-desktop plasma-login-manager plasma-pa
-          plasma-setup plasma-workspace powerdevil print-manager xdg-desktop-portal-kde;
+        # One output, so one job builds kwin and plasma-workspace once for all
+        # the packages that need them. The cache still serves each on its own.
+        kde-desktop =
+          let
+            packages = nixpkgs.lib.genAttrs [
+              "bluedevil" "discover" "kdeplasma-addons" "kinfocenter" "ksystemstats" "kwin"
+              "plasma-browser-integration" "plasma-desktop" "plasma-login-manager" "plasma-pa"
+              "plasma-setup" "plasma-workspace" "powerdevil" "print-manager" "xdg-desktop-portal-kde"
+            ] (name: self.nixosConfigurations.aurora-kde.pkgs.kdePackages.${name});
+          in
+          # Every output, so a change to one package can reuse the others' headers.
+          (pkgs.linkFarm "aurora-kde-desktop" (nixpkgs.lib.concatMapAttrs
+            (name: package: nixpkgs.lib.listToAttrs (map
+              (output: { name = "${name}-${output}"; value = package.${output}; })
+              package.outputs))
+            packages)).overrideAttrs (old: {
+            passthru = (old.passthru or { }) // { inherit packages; };
+          });
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;
