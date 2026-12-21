@@ -221,6 +221,12 @@ while :; do
         unproven)
             not_ready "the enrolled fingerprints were not restored; matching is unavailable this boot"
             ;;
+        refused)
+            # The enrolment is still there; the enclave was given a different
+            # OS identity (lane) than the one it was enrolled under. Enrolling
+            # again would put new prints in that wrong lane and orphan them.
+            not_ready "the Secure Enclave refused the stored enrolment: usually an OS-identity mismatch after a Stage 2 update; run 'sudo systemctl start aurora-sep-identity-mirror.service' and reboot; do NOT re-enrol"
+            ;;
         *) not_ready "the sensor attached, but the fingerprint restore did not run" ;;
         esac
         ;;

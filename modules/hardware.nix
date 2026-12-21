@@ -49,6 +49,7 @@ let
   };
 in
 {
+  imports = [ ./kernel-image.nix ];
   options.aurora.hardware = {
     edge = lib.mkOption {
       type = lib.types.bool;
@@ -275,6 +276,10 @@ in
         extraLv2Packages = [ auroraSpeakerPkgs.speakerguardd-v2 ];
       };
       environment.variables.ALSA_CONFIG_UCM2 = lib.mkDefault ucmDir;
+      # As in audio.nix: libpulse waits for pipewire-pulse.
+      environment.etc."pulse/client.conf" = lib.mkIf
+        (config.services.pipewire.pulse.enable && !config.services.pulseaudio.enable)
+        { text = lib.mkDefault "autospawn = no\n"; };
       environment.pathsToLink = [ "/lib/lv2" ];
       environment.systemPackages = [
         auroraPkgs.aurora-alsa-utils

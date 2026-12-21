@@ -189,6 +189,18 @@ in {
         ./patches/ksystemstats-apple-silicon.patch
       ];
     });
+    plasma-login-manager = kdePrev.plasma-login-manager.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        (stableFile ./patches/plasma-login-manager/0001-greeter-keep-user-selection.patch)
+      ];
+      postPatch = (old.postPatch or "") + ''
+        QML_IMPORT_PATH=${final.buildPackages.qt6.qtdeclarative}/${final.buildPackages.qt6.qtbase.qtQmlPrefix} \
+          sh ${stableFile ./patches/plasma-login-manager/run-selection.sh} \
+          ${stableFile ./patches/plasma-login-manager/SessionManagementScreen.qml} \
+          ${stableFile ./patches/plasma-login-manager/tst_selection.qml} \
+          ${final.buildPackages.qt6.qtdeclarative}/bin/qmltestrunner
+      '';
+    });
     # NixOS paths: the completion flag in /etc (not the package's etc), and the
     # system profile for the account helper's useradd, usermod and chpasswd.
     plasma-setup = kdePrev.plasma-setup.overrideAttrs (old: {
@@ -268,7 +280,11 @@ in {
   # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored
   # built-in panel as the primary display. The same patch is in fedora-aurora's
   # and alarm-aurora's gnome-shell packages.
-  gnome-shell = prev.gnome-shell.overrideAttrs (old: {
+  # The screencast service gets pipewiresrc from Shell's recording inputs.
+  # Use the patched plugin here without replacing libpipewire globally.
+  gnome-shell = (prev.gnome-shell.override {
+    pipewire = final.aurora-pipewire;
+  }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
     ];
@@ -476,8 +492,11 @@ in {
   # Drive.Size for NVMe controllers that leave TNVMCAP at zero, such as the
   # Apple silicon SSDs, from their namespaces (udisks f032f09cc760 for 2.11.x),
   # so GNOME's About page and desktop tools show the internal disk's capacity.
+  # udisks 2.12.0 has f032f09cc760 itself and the backport no longer applies,
+  # so a nixpkgs bump past 2.11 drops it instead of failing the build.
   udisks = prev.udisks.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/udisks-nvme-namespace-size.patch) ];
+    patches = (old.patches or [ ]) ++ final.lib.optional (final.lib.versionOlder old.version "2.12.0")
+      (stableFile ./patches/udisks-nvme-namespace-size.patch);
   });
   # PipeWire with the patches fedora-aurora and alarm-aurora carry, for the
   # daemon (modules/audio.nix sets it as services.pipewire.package). It is a
@@ -522,6 +541,7 @@ in {
       ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
       ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
+      ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
     ];
     doCheck = true;
   });

@@ -1,6 +1,6 @@
 { config, lib, pkgs, ... }:
 {
-  imports = [ ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
+  imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
@@ -179,6 +179,12 @@
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
+    # Desktop images can print, as the stock NixOS graphical installer's
+    # configuration does (services.printing for every desktop choice): without
+    # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
+    # printing service and print dialogs offer only "Print to File". Minimal
+    # images, like the installer's "No desktop" choice, leave it off.
+    services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     # Every image has the OpenSSH server, but nothing starts it: no unit at
     # boot wants sshd or its host key generation, and the firewall keeps
     # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild

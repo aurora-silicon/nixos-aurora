@@ -109,6 +109,7 @@
         kwin = pkgs.kdePackages.kwin;
         kinfocenter = pkgs.kdePackages.kinfocenter;
         ksystemstats = pkgs.kdePackages.ksystemstats;
+        plasma-login-manager = pkgs.kdePackages.plasma-login-manager;
         plasma-setup = pkgs.kdePackages.plasma-setup;
         plasma-workspace = pkgs.kdePackages.plasma-workspace;
         discover = pkgs.kdePackages.discover;

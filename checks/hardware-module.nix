@@ -37,6 +37,9 @@ let
       "nixosModules.hardware must not add global nixpkgs overlays";
     assert lib.assertMsg (baseHost.config.boot.kernelPackages.kernel.drvPath == pkgs.linux-asahi.kernel.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing kernel directly";
+    assert lib.assertMsg (lib.all (host:
+      lib.hasPrefix "${host.config.system.modulesTree}/" host.config.system.build.auroraKernelImage.moduleCertificates
+    ) [ baseHost edgeHost ]) "Hardware-only hosts must rebuild the kernel with their module certificates";
     assert lib.assertMsg (baseHost.config.hardware.graphics.package.drvPath == pkgs.mesa.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing Mesa directly";
     assert lib.assertMsg (baseHost.config.aurora.hardware.packages.aura.drvPath == pkgs.m1n1.drvPath)
@@ -61,6 +64,8 @@ let
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
     assert lib.assertMsg (!(baseHost.config.systemd.services.speakersafetyd.enable or true))
       "nixosModules.hardware must keep speakersafetyd masked";
+    assert lib.assertMsg ((baseHost.config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n")
+      "nixosModules.hardware must stop libpulse launching a PulseAudio daemon";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
     assert lib.assertMsg (lib.elem "@wheel" (baseHost.config.nix.settings.trusted-users or []))

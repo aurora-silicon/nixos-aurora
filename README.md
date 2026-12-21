@@ -7,7 +7,7 @@ NixOS modules and pinned Aurora packages for Apple Silicon. The [Aurora Installe
 1. Install with the [Aurora Installer](https://github.com/aurora-silicon/aurora-installer). Factory images write `/etc/nixos/flake.nix`, `/etc/nixos/machine.nix` and `/etc/nixos/owner.nix`.
 2. Customize your system by editing `/etc/nixos/owner.nix`. Keep `machine.nix` as generated; it holds filesystem UUIDs and `system.stateVersion`.
 3. Apply local changes: `sudo nixos-rebuild switch --flake /etc/nixos#aurora` (use `test` instead of `switch` to try changes without modifying GRUB or Stage 2).
-4. Update from your configured channel: `sudo aurora-update`.
+4. Update from your configured channel: `sudo aurora-update`. Today the only published channel ref is `channel-testing`, which installs from the Beta, Nightly and Testing installer channels all follow ([Updates](docs/updates.md#installed-systems)).
 5. Roll back: pick a previous generation in GRUB (press `Esc` at boot), or run `sudo nixos-rebuild switch --rollback`.
 
 ## Documentation
@@ -36,4 +36,4 @@ The flake exposes `aurora-kde`, `aurora-gnome`, `aurora-minimal` and their Edge 
 nix build .#kernel .#mesa .#steam
 ```
 
-Flatpak graphics extensions and per-user overrides are configured by default; see [Modules](docs/modules.md#first-boot-and-everyday-services). Firmware and calibration are read from the installed Mac; builds do not include per-device firmware. Images remain development releases; build checks alone do not establish device or game compatibility.
+Flatpak graphics extensions and per-user overrides are configured by default; see [Modules](docs/modules.md#first-boot-and-everyday-services). Firmware and calibration are read from the installed Mac; builds do not include per-device firmware. Aurora NixOS is part of Aurora Beta 1. Build checks alone do not establish device or game compatibility: check the [Hardware Validation Board](https://github.com/aurora-silicon/hardware-validation) for your Mac and the installer's [release notes](https://github.com/aurora-silicon/aurora-installer/releases) for known issues.

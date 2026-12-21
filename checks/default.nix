@@ -17,6 +17,8 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   removed-options = import ./removed-options.nix { inherit pkgs nixpkgs makeSystem; };
   diag-opt-in = import ./diag-opt-in.nix { inherit pkgs nixpkgs makeSystem; };
   gamemode-defaults = import ./gamemode-defaults.nix { inherit pkgs nixpkgs makeSystem; };
+  # Exercise the daemon selected by the system module, including its Meson tests.
+  upower = imageProbe.config.services.upower.package;
   power-defaults = import ./power-defaults.nix { inherit pkgs nixpkgs makeSystem; };
   power-modes = import ./power-modes.nix { inherit pkgs nixpkgs makeSystem; };
   cec = import ./cec.nix { inherit pkgs nixpkgs makeSystem; };
@@ -30,6 +32,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   sep-kernel-transition = import ./sep-kernel-transition.nix { inherit pkgs imageProbe; };
   stage2 = imageProbe.config.system.build.auroraStage2;
   stage2-tools = imageProbe.config.system.build.auroraStage2Tools;
+  systemd-boot-kernel = import ./systemd-boot-kernel.nix { inherit pkgs imageProbe; };
   stage2-trial = import ./stage2-trial.nix { inherit pkgs nixpkgs self imageProbe; };
   userpages = import ./userpages.nix { inherit pkgs nixpkgs self; };
   plymouth-initrd = import ./plymouth-initrd.nix { inherit pkgs makeSystem; };
