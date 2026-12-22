@@ -158,8 +158,11 @@ in
     systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
       serviceConfig.ExecStartPre = lib.mkAfter [
         "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          # A saved 'aurora-control notch on' wins. Every write is a display
+          # commit, so a notch that is hidden already is left alone.
+          if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi
           for f in /sys/class/drm/card*-eDP-*/notch; do
-            if [ -e "$f" ]; then echo hidden > "$f"; fi
+            if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi
           done
         ''}"
       ];
