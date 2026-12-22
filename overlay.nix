@@ -760,6 +760,9 @@ in {
   # GPU, and unplugged secondary GPUs are removed and their DRM/GBM fds
   # released so hot-unplugging an eGPU does not leave stale devices or leak
   # driver references. The same patches are in fedora-aurora's mutter package.
+  # On external monitors variable refresh rate follows the user's setting, not
+  # fullscreen windows (a mode set on some displays, so the screen blanked), and
+  # the desktop is held at the mode's highest rate.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -771,6 +774,7 @@ in {
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+      ./patches/mutter-external-desktop-vrr.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M

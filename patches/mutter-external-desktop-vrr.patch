@@ -1,0 +1,400 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Fri, 11 Dec 2026 14:40:00 +1100
+Subject: [PATCH] onscreen/native: Keep variable refresh rate on, and hold
+ external desktops at the highest rate
+
+On external monitors, variable refresh rate was turned on when a
+fullscreen window appeared and off again when it went away. Some
+displays blank for a moment each time, as it takes a mode set there.
+
+Let variable refresh rate follow the refresh rate mode that the user
+picked, and nothing else. It is then turned on or off only when the user
+changes that setting.
+
+Many external monitors flicker or shift brightness when the refresh rate
+of a desktop changes. When nothing fullscreen is on the view of an
+external monitor, keep the fixed frame clock, and show the last frame
+again when there is no new one, so the monitor stays at the highest rate
+of the mode. A fullscreen window still sets the rate, and the desktop of
+a built-in panel still follows its content.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ clutter/clutter/clutter-frame-clock.c           |  20 ++-
+ clutter/clutter/clutter-frame-clock.h           |   4 +
+ src/backends/native/meta-onscreen-native.c      | 162 ++++++++++++++++++------
+ src/backends/native/meta-onscreen-native.h      |   2 +
+ src/backends/native/meta-renderer-view-native.c |  16 +++
+ 5 files changed, 162 insertions(+), 42 deletions(-)
+
+diff --git a/clutter/clutter/clutter-frame-clock.c b/clutter/clutter/clutter-frame-clock.c
+index 12f4c90c7..ff28e0df8 100644
+--- a/clutter/clutter/clutter-frame-clock.c
++++ b/clutter/clutter/clutter-frame-clock.c
+@@ -173,6 +173,8 @@ struct _ClutterFrameClock
+   int64_t missed_frame_report_time_us;
+ 
+   int64_t deadline_evasion_us;
++
++  gboolean hold_max_refresh_rate;
+   int64_t fullscreen_update_time_us;
+ 
+   char *output_name;
+@@ -1230,7 +1232,11 @@ calculate_next_update_time_us (ClutterFrameClock *frame_clock,
+         {
+           int64_t min_update_time_estimate_us;
+ 
+-          if (!throttle &&
++          if (frame_clock->hold_max_refresh_rate)
++            {
++              next_update_time_us = now_us;
++            }
++          else if (!throttle &&
+               clutter_frame_clock_estimate_min_update_time_us (frame_clock,
+                                                                &min_update_time_estimate_us))
+             {
+@@ -2279,6 +2285,18 @@ clutter_frame_clock_class_init (ClutterFrameClockClass *klass)
+                   0);
+ }
+ 
++/*
++ * While the highest refresh rate of a variable refresh rate display is held,
++ * an update that may be too late starts at once instead of a cycle later: the
++ * display shows it as soon as it can.
++ */
++void
++clutter_frame_clock_set_hold_max_refresh_rate (ClutterFrameClock *frame_clock,
++                                               gboolean           hold)
++{
++  frame_clock->hold_max_refresh_rate = hold;
++}
++
+ void
+ clutter_frame_clock_set_deadline_evasion (ClutterFrameClock *frame_clock,
+                                           int64_t            deadline_evasion_us)
+diff --git a/clutter/clutter/clutter-frame-clock.h b/clutter/clutter/clutter-frame-clock.h
+index 699a2e958..4d7efadad 100644
+--- a/clutter/clutter/clutter-frame-clock.h
++++ b/clutter/clutter/clutter-frame-clock.h
+@@ -146,6 +146,10 @@ void clutter_frame_clock_record_flip_time (ClutterFrameClock *frame_clock,
+ 
+ GString * clutter_frame_clock_get_max_render_time_debug_info (ClutterFrameClock *frame_clock);
+ 
++CLUTTER_EXPORT
++void clutter_frame_clock_set_hold_max_refresh_rate (ClutterFrameClock *frame_clock,
++                                                    gboolean           hold);
++
+ CLUTTER_EXPORT
+ void clutter_frame_clock_set_deadline_evasion (ClutterFrameClock *frame_clock,
+                                                int64_t            deadline_evasion_us);
+diff --git a/src/backends/native/meta-onscreen-native.c b/src/backends/native/meta-onscreen-native.c
+index b90a9396e..cb1832ee0 100644
+--- a/src/backends/native/meta-onscreen-native.c
++++ b/src/backends/native/meta-onscreen-native.c
+@@ -137,6 +137,8 @@ struct _MetaOnscreenNative
+    * - Avoid drmModeRmFB implicitly disabling the KMS plane it's assigned to
+    */
+   MetaDrmBuffer *presented_buffer;
++  graphene_rect_t presented_src_rect;
++  MtkRectangle presented_dst_rect;
+   ClutterFrame *posted_frame;
+   ClutterFrame *next_frame;
+   GSource *next_frame_ready_source;
+@@ -157,7 +159,8 @@ struct _MetaOnscreenNative
+   gboolean needs_flush;
+ 
+   gboolean vrr_allowed;
+-  gboolean vrr_enabled;
++  gboolean variable_frame_clock;
++  gboolean hold_max_refresh_rate;
+ 
+   MetaRendererView *view;
+ 
+@@ -445,6 +448,34 @@ notify_frame_info_complete (CoglFrameInfo *info)
+   _cogl_onscreen_notify_complete (onscreen, info);
+ }
+ 
++static void
++get_primary_plane_rects (MetaDrmBuffer   *buffer,
++                         CoglScanout     *scanout,
++                         graphene_rect_t *src_rect,
++                         MtkRectangle    *dst_rect)
++{
++  if (scanout)
++    {
++      cogl_scanout_get_src_rect (scanout, src_rect);
++      cogl_scanout_get_dst_rect (scanout, dst_rect);
++    }
++  else
++    {
++      *src_rect = (graphene_rect_t) {
++        .origin.x = 0,
++        .origin.y = 0,
++        .size.width = meta_drm_buffer_get_width (buffer),
++        .size.height = meta_drm_buffer_get_height (buffer)
++      };
++      *dst_rect = (MtkRectangle) {
++        .x = 0,
++        .y = 0,
++        .width = meta_drm_buffer_get_width (buffer),
++        .height = meta_drm_buffer_get_height (buffer)
++      };
++    }
++}
++
+ static void
+ notify_crtc_presented (MetaKmsCrtc      *kms_crtc,
+                        ClutterFrame     *frame,
+@@ -491,7 +522,13 @@ notify_crtc_presented (MetaKmsCrtc      *kms_crtc,
+   notify_frame_info_complete (frame_info);
+ 
+   if (buffer)
+-    g_set_object (&onscreen_native->presented_buffer, buffer);
++    {
++      g_set_object (&onscreen_native->presented_buffer, buffer);
++      get_primary_plane_rects (buffer,
++                               meta_frame_native_get_scanout (frame_native),
++                               &onscreen_native->presented_src_rect,
++                               &onscreen_native->presented_dst_rect);
++    }
+ 
+   meta_onscreen_native_clear_posted_fb (onscreen);
+ }
+@@ -505,6 +542,9 @@ page_flip_feedback_flipped (MetaKmsCrtc  *kms_crtc,
+ {
+   ClutterFrame *frame = user_data;
+   struct timeval page_flip_time;
++  CoglFrameInfo *frame_info = clutter_frame_get_cogl_frame_info (frame);
++  CoglOnscreen *onscreen = cogl_frame_info_get_onscreen (frame_info);
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
+   MetaKmsDevice *kms_device;
+   int64_t presentation_time_us;
+   CoglFrameInfoFlag flags = COGL_FRAME_INFO_FLAG_VSYNC;
+@@ -534,6 +574,17 @@ page_flip_feedback_flipped (MetaKmsCrtc  *kms_crtc,
+                          presentation_time_us,
+                          flags,
+                          sequence);
++
++  /* Throttled, so that the next frame is prepared as late as possible and
++   * includes what clients commit until then. */
++  if (onscreen_native->hold_max_refresh_rate && onscreen_native->view)
++    {
++      ClutterStageView *stage_view = CLUTTER_STAGE_VIEW (onscreen_native->view);
++      ClutterFrameClock *frame_clock =
++        clutter_stage_view_get_frame_clock (stage_view);
++
++      clutter_frame_clock_schedule_update_throttled (frame_clock);
++    }
+ }
+ 
+ static void
+@@ -775,26 +826,7 @@ meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
+ 
+       scanout = meta_frame_native_get_scanout (frame_native);
+ 
+-      if (scanout)
+-        {
+-          cogl_scanout_get_src_rect (scanout, &src_rect);
+-          cogl_scanout_get_dst_rect (scanout, &dst_rect);
+-        }
+-      else
+-        {
+-          src_rect = (graphene_rect_t) {
+-            .origin.x = 0,
+-            .origin.y = 0,
+-            .size.width = meta_drm_buffer_get_width (buffer),
+-            .size.height = meta_drm_buffer_get_height (buffer)
+-          };
+-          dst_rect = (MtkRectangle) {
+-            .x = 0,
+-            .y = 0,
+-            .width = meta_drm_buffer_get_width (buffer),
+-            .height = meta_drm_buffer_get_height (buffer)
+-          };
+-        }
++      get_primary_plane_rects (buffer, scanout, &src_rect, &dst_rect);
+ 
+       plane_assignment = assign_primary_plane (crtc_kms,
+                                                buffer,
+@@ -2128,7 +2160,12 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+   if (sync_fd >= 0)
+     meta_kms_update_set_sync_fd (kms_update, g_steal_fd (&sync_fd));
+ 
+-  if (frame->is_target_presentation_time)
++  if (onscreen_native->hold_max_refresh_rate)
++    {
++      /* A late frame is shown late, so do not wait for the deadline. */
++      meta_kms_update_set_flushing (kms_update, kms_crtc);
++    }
++  else if (frame->is_target_presentation_time)
+     {
+       meta_kms_update_set_target_presentation_time (kms_update,
+                                                     frame->expected_presentation_time_us);
+@@ -2379,6 +2416,12 @@ meta_onscreen_native_allow_vrr (MetaOnscreenNative *onscreen_native,
+   onscreen_native->vrr_allowed = allowed;
+ }
+ 
++gboolean
++meta_onscreen_native_is_holding_max_refresh_rate (MetaOnscreenNative *onscreen_native)
++{
++  return onscreen_native->hold_max_refresh_rate;
++}
++
+ static void
+ maybe_update_vrr (MetaOnscreenNative *onscreen_native,
+                   ClutterFrame       *frame)
+@@ -2394,31 +2437,35 @@ maybe_update_vrr (MetaOnscreenNative *onscreen_native,
+     clutter_stage_view_get_frame_clock (stage_view);
+   ClutterFrameClockMode frame_clock_mode;
+   MetaKmsUpdate *kms_update;
+-  gboolean vrr_enabled = FALSE;
++  gboolean vrr_enabled;
++  gboolean variable_frame_clock;
+ 
+   /*
+-   * Variable refresh rate normally runs only while a fullscreen surface is
+-   * on the view, as many external monitors flicker or shift brightness when
+-   * the refresh rate of a desktop changes. A built-in panel in a variable
+-   * refresh rate mode is made to run that way all the time: let its whole
+-   * desktop use it, so the panel follows the frames of windows showing low
+-   * frame rate content instead of repeating them at the nominal rate.
++   * Variable refresh rate follows the user's setting, the refresh rate mode of
++   * the output, and nothing else: on some displays turning it on or off takes
++   * a mode set, so it must not change when a window becomes fullscreen.
++   *
++   * The frames follow the content, at a variable rate, on built-in panels, and
++   * while a fullscreen surface is on the view. The desktop of an external
++   * monitor is held at the highest refresh rate of the mode instead, as many
++   * monitors flicker or shift brightness when the rate changes.
+    */
+-  if (meta_output_is_vrr_enabled (onscreen_native->output))
+-    {
+-      const MetaOutputInfo *output_info =
+-        meta_output_get_info (onscreen_native->output);
++  vrr_enabled = meta_output_is_vrr_enabled (onscreen_native->output);
++  variable_frame_clock =
++    vrr_enabled &&
++    (onscreen_native->vrr_allowed ||
++     meta_output_info_is_builtin (meta_output_get_info (onscreen_native->output)));
+ 
+-      vrr_enabled = onscreen_native->vrr_allowed ||
+-                    meta_output_info_is_builtin (output_info);
+-    }
++  onscreen_native->hold_max_refresh_rate = vrr_enabled && !variable_frame_clock;
++  clutter_frame_clock_set_hold_max_refresh_rate (frame_clock,
++                                                 onscreen_native->hold_max_refresh_rate);
+ 
+-  if (vrr_enabled != onscreen_native->vrr_enabled)
++  frame_clock_mode = variable_frame_clock ? CLUTTER_FRAME_CLOCK_MODE_VARIABLE :
++                                            CLUTTER_FRAME_CLOCK_MODE_FIXED;
++  if (variable_frame_clock != onscreen_native->variable_frame_clock)
+     {
+-      frame_clock_mode = vrr_enabled ? CLUTTER_FRAME_CLOCK_MODE_VARIABLE :
+-                         CLUTTER_FRAME_CLOCK_MODE_FIXED;
+       clutter_frame_clock_set_mode (frame_clock, frame_clock_mode);
+-      onscreen_native->vrr_enabled = vrr_enabled;
++      onscreen_native->variable_frame_clock = variable_frame_clock;
+     }
+ 
+   if (crtc_state->vrr.supported &&
+@@ -2545,6 +2592,26 @@ static const MetaKmsResultListenerVtable finish_frame_result_listener_vtable = {
+   .feedback = finish_frame_result_feedback,
+ };
+ 
++static gboolean
++should_repeat_frame (MetaOnscreenNative *onscreen_native)
++{
++  MetaRenderer *renderer = META_RENDERER (onscreen_native->renderer_native);
++  MetaBackend *backend = meta_renderer_get_backend (renderer);
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (backend);
++  MetaKms *kms = meta_backend_native_get_kms (META_BACKEND_NATIVE (backend));
++
++  return (onscreen_native->hold_max_refresh_rate &&
++          onscreen_native->presented_buffer &&
++          onscreen_native->view &&
++          !onscreen_native->posted_frame &&
++          !onscreen_native->next_frame &&
++          !meta_renderer_native_has_pending_mode_set (onscreen_native->renderer_native) &&
++          !meta_kms_is_shutting_down (kms) &&
++          meta_monitor_manager_get_power_save_mode (monitor_manager) ==
++          META_POWER_SAVE_ON);
++}
++
+ void
+ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+                                    ClutterFrame *frame)
+@@ -2559,6 +2626,19 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+   onscreen_native->needs_flush |= meta_kms_device_handle_flush (kms_device,
+                                                                 kms_crtc);
+ 
++  /* Show the last frame again to hold the display at its highest rate. */
++  if (should_repeat_frame (onscreen_native))
++    {
++      kms_update = meta_frame_native_ensure_kms_update (frame_native,
++                                                        kms_device);
++      assign_primary_plane (META_CRTC_KMS (crtc),
++                            onscreen_native->presented_buffer,
++                            kms_update,
++                            META_KMS_ASSIGN_PLANE_FLAG_NONE,
++                            &onscreen_native->presented_src_rect,
++                            &onscreen_native->presented_dst_rect);
++    }
++
+   if (!meta_frame_native_has_kms_update (frame_native))
+     {
+       if (!onscreen_native->needs_flush ||
+diff --git a/src/backends/native/meta-onscreen-native.h b/src/backends/native/meta-onscreen-native.h
+index 5a191d3b2..0ea7013a5 100644
+--- a/src/backends/native/meta-onscreen-native.h
++++ b/src/backends/native/meta-onscreen-native.h
+@@ -68,5 +68,7 @@ void meta_onscreen_native_invalidate (MetaOnscreenNative *onscreen_native);
+ 
+ void meta_onscreen_native_detach (MetaOnscreenNative *onscreen_native);
+ 
++gboolean meta_onscreen_native_is_holding_max_refresh_rate (MetaOnscreenNative *onscreen_native);
++
+ void meta_onscreen_native_allow_vrr (MetaOnscreenNative *onscreen_native,
+                                      gboolean            allowed);
+diff --git a/src/backends/native/meta-renderer-view-native.c b/src/backends/native/meta-renderer-view-native.c
+index 5699f9a55..620dcfff1 100644
+--- a/src/backends/native/meta-renderer-view-native.c
++++ b/src/backends/native/meta-renderer-view-native.c
+@@ -26,6 +26,15 @@
+ 
+ #include "backends/native/meta-crtc-native.h"
+ #include "backends/native/meta-frame-native.h"
++#include "backends/native/meta-onscreen-native.h"
++
++/*
++ * While variable refresh rate is on, a display shows a frame that comes too
++ * late for the highest refresh rate as soon as it can, and the rate drops.
++ * Finish frames this much earlier when the rate is to be held: display
++ * hardware can need a frame 2 ms ahead.
++ */
++#define HOLD_MAX_REFRESH_RATE_MARGIN_US 1500
+ 
+ struct _MetaRendererViewNative
+ {
+@@ -42,6 +51,7 @@ update_frame_clock_deadline_evasion (MetaRendererView *renderer_view)
+   ClutterFrameClock *frame_clock;
+   MetaCrtc *crtc;
+   MetaCrtcNative *crtc_native;
++  CoglFramebuffer *onscreen;
+   int64_t deadline_evasion_us;
+ 
+   frame_clock = clutter_stage_view_get_frame_clock (stage_view);
+@@ -49,6 +59,12 @@ update_frame_clock_deadline_evasion (MetaRendererView *renderer_view)
+   crtc_native = META_CRTC_NATIVE (crtc);
+ 
+   deadline_evasion_us = meta_crtc_native_get_deadline_evasion (crtc_native);
++
++  onscreen = clutter_stage_view_get_onscreen (stage_view);
++  if (META_IS_ONSCREEN_NATIVE (onscreen) &&
++      meta_onscreen_native_is_holding_max_refresh_rate (META_ONSCREEN_NATIVE (onscreen)))
++    deadline_evasion_us += HOLD_MAX_REFRESH_RATE_MARGIN_US;
++
+   clutter_frame_clock_set_deadline_evasion (frame_clock,
+                                             deadline_evasion_us);
+ }
