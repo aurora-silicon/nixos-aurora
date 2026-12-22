@@ -36,6 +36,13 @@ class NightlyRolloutTests(unittest.TestCase):
         images_gate = self.job('dispatch-images')
         self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", images_gate)
 
+    def test_chained_runs_start_only_for_this_repository_outside_pull_requests(self):
+        # The repository and the event of the finished run count, not only its branch.
+        for name in ('dispatch-images', 'dispatch-payload'):
+            gate = self.job(name).split('runs-on:', 1)[0]
+            self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', gate, name)
+            self.assertIn("github.event.workflow_run.event != 'pull_request'", gate, name)
+
 
 if __name__ == '__main__':
     unittest.main()
