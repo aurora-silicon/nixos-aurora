@@ -39,6 +39,11 @@ assert lib.assertMsg (lib.all (profile:
   profile.config.services.printing.enable == (profile.config.aurora.desktop != "minimal"))
   (builtins.attrValues self.nixosConfigurations)) "Desktop images, and only they, should enable CUPS printing by default";
 assert usesDesktopZram kde && usesDesktopZram gnome;
+assert lib.assertMsg (lib.all (profile: let unit = profile.config.systemd.user.units."app.slice"; in
+  unit.overrideStrategy == "asDropinIfExists"
+  && lib.hasInfix "ManagedOOMMemoryPressure=kill" unit.text && lib.hasInfix "ManagedOOMSwap=kill" unit.text)
+  [ kde gnome ]) "Desktop images should let systemd-oomd end apps, and only apps";
+assert !lib.hasInfix "ManagedOOM" minimal.config.systemd.user.units."app.slice".text;
 assert !minimal.config.zramSwap.enable;
 assert !withDiskSwap.zramSwap.enable && (builtins.head withDiskSwap.swapDevices).device == "/dev/disk/by-label/swap";
 assert !withZramOverride.zramSwap.enable && withZramOverride.zramSwap.memoryPercent == 60;
