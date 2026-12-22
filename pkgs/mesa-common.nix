@@ -2,7 +2,7 @@
 { lib, mesa, src, version, llvmPackages, spirv-tools, stdenv
 , mesa-libclc, spirv-llvm-translator, lm_sensors, libunwind
 , rustc, rust-bindgen, rust-cbindgen, valgrind-light
-, wayland-protocols, fetchurl
+, wayland-protocols, fetchurl, callPackage
 , commit, guest ? false, nvkCrates ? [ ] }:
 let
   # Mesa 27.0 requires wayland-protocols >= 1.50; pinned nixpkgs ships 1.49.
@@ -17,6 +17,7 @@ let
         hash = "sha256-RGDCDPz2i5lKXuIG7RX8Ga0xLxbJYHUYboOw4/SqSKU=";
       };
     });
+  hostClang = callPackage ./ccache-clang.nix { inherit (llvmPackages) clang; };
 in
 (mesa.override {
   stdenv = if guest then stdenv else llvmPackages.stdenv;
@@ -54,8 +55,8 @@ in
     ${lib.concatMapStringsSep "\n    " (c: "cp ${c.src} subprojects/packagecache/${c.name}") nvkCrates}
   '';
   preConfigure = lib.optionalString (!guest) (old.preConfigure or "") + ''
-    export CC=${if guest then "${stdenv.cc}/bin/cc" else "${llvmPackages.clang}/bin/clang"}
-    export CXX=${if guest then "${stdenv.cc}/bin/c++" else "${llvmPackages.clang}/bin/clang++"}
+    export CC=${if guest then "${stdenv.cc}/bin/cc" else "${hostClang}/bin/clang"}
+    export CXX=${if guest then "${stdenv.cc}/bin/c++" else "${hostClang}/bin/clang++"}
     export CC_FOR_BUILD="$CC"
     export CXX_FOR_BUILD="$CXX"
     "$CC" --version
@@ -101,4 +102,10 @@ in
   '';
   disallowedRequisites = [ ];
   allowedReferences = null;
+} // lib.optionalAttrs (!guest) {
+  # The archive's directory names the commit; debug info and cache keys would too.
+  postUnpack = (old.postUnpack or "") + ''
+    mv -- "$sourceRoot" mesa-source
+    sourceRoot=mesa-source
+  '';
 })

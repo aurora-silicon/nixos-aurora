@@ -261,13 +261,13 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
-      - name: Prepare kernel ccache directory
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+      - name: Prepare the ccache directory for the kernel and Mesa
+        if: contains(fromJSON('["kernel","kernel-edge","graphics"]'), matrix.package)
         # The runner must own it: tar sets its mode and time when it restores the
         # cache, and a failure there discards the restored cache.
         run: sudo install -d -m 1777 -o "$(id -u)" -g "$(id -g)" /var/cache/aurora-ccache
-      - name: Restore persistent kernel ccache
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+      - name: Restore persistent ccache
+        if: contains(fromJSON('["kernel","kernel-edge","graphics"]'), matrix.package)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /var/cache/aurora-ccache
@@ -275,8 +275,8 @@ jobs:
           restore-keys: |
             nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-
             nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
-      - name: Ensure kernel ccache permissions for ephemeral build UIDs
-        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+      - name: Ensure ccache permissions for ephemeral build UIDs
+        if: contains(fromJSON('["kernel","kernel-edge","graphics"]'), matrix.package)
         run: sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Build the pinned Aurora hardware package
         env:
@@ -288,8 +288,8 @@ jobs:
           fi
           echo "Build parallelism: $cores cores (nproc=$(nproc))"
           nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
-      - name: Report kernel ccache usage and restore host ownership
-        if: (success() || failure()) && (matrix.package == 'kernel' || matrix.package == 'kernel-edge')
+      - name: Report ccache usage and restore host ownership
+        if: (success() || failure()) && contains(fromJSON('["kernel","kernel-edge","graphics"]'), matrix.package)
         run: |
           if [[ -d /var/cache/aurora-ccache ]]; then
             sudo chown -R "$(id -u):$(id -g)" /var/cache/aurora-ccache || true
@@ -298,8 +298,8 @@ jobs:
             CCACHE_DIR=/var/cache/aurora-ccache nix shell --inputs-from . nixpkgs#ccache \
               -c sh -c 'ccache --show-stats && ccache --zero-stats' || true
           fi
-      - name: Save persistent kernel ccache
-        if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Save persistent ccache
+        if: success() && contains(fromJSON('["kernel","kernel-edge","graphics"]'), matrix.package) && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /var/cache/aurora-ccache
