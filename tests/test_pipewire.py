@@ -27,6 +27,8 @@ PATCHES = [
     '1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch',
     '1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch',
     '1022-module-raop-sink-always-start-the-session-of-a-running-s.patch',
+    '1023-module-raop-discover-look-a-receiver-up-again-when-it.patch',
+    '1024-module-raop-sink-end-sessions-the-receiver-does-not-e.patch',
 ]
 
 

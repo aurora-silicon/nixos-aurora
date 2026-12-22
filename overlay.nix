@@ -520,7 +520,7 @@ in {
   # moving to another driver keeps its buffer slot parity, so the first quantum
   # of a stream that starts the speaker graph is neither silence nor dropped
   # (speakerguardd#417).
-  # 1000-1004 and 1019-1022: AirPlay (RAOP) sender fixes; 1019 is upstream
+  # 1000-1004 and 1019-1024: AirPlay (RAOP) sender fixes; 1019 is upstream
   # 593bfe23 and 7d6224c6. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
@@ -546,6 +546,8 @@ in {
       ./patches/pipewire/1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch
       ./patches/pipewire/1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch
       ./patches/pipewire/1022-module-raop-sink-always-start-the-session-of-a-running-s.patch
+      ./patches/pipewire/1023-module-raop-discover-look-a-receiver-up-again-when-it.patch
+      ./patches/pipewire/1024-module-raop-sink-end-sessions-the-receiver-does-not-e.patch
     ];
     doCheck = true;
   });
