@@ -1,25 +1,35 @@
 {
   "cache": {
     "actor": "RyanTheTide",
-    "commit": "b495853bc6497a580a2589ca622d96df1e09b6ea",
-    "deployed_at": "2026-12-22T20:43:23Z",
+    "commit": "c20ba57e22cb56b6e6ed0b6d62896d7f48cb2ad9",
+    "deployed_at": "2026-12-22T21:43:08Z",
     "provenance": "verified",
-    "released_at": "2026-12-22T20:08:35Z",
-    "run_id": "51159795690",
-    "tag": "cache-testing-20261222.11"
+    "released_at": "2026-12-22T21:31:57Z",
+    "run_id": "51175293217",
+    "tag": "cache-testing-20261222.12"
   },
   "channels": {
     "testing": {
       "actor": "RyanTheTide",
-      "commit": "b495853bc6497a580a2589ca622d96df1e09b6ea",
-      "deployed_at": "2026-12-22T20:43:23Z",
+      "commit": "c20ba57e22cb56b6e6ed0b6d62896d7f48cb2ad9",
+      "deployed_at": "2026-12-22T21:43:08Z",
       "provenance": "verified",
-      "released_at": "2026-12-22T20:08:35Z",
-      "run_id": "51159795690",
-      "tag": "cache-testing-20261222.11"
+      "released_at": "2026-12-22T21:31:57Z",
+      "run_id": "51175293217",
+      "tag": "cache-testing-20261222.12"
     }
   },
   "history": [
+    {
+      "actor": "RyanTheTide",
+      "channel": "testing",
+      "commit": "c20ba57e22cb56b6e6ed0b6d62896d7f48cb2ad9",
+      "deployed_at": "2026-12-22T21:43:08Z",
+      "provenance": "verified",
+      "released_at": "2026-12-22T21:31:57Z",
+      "run_id": "51175293217",
+      "tag": "cache-testing-20261222.12"
+    },
     {
       "actor": "RyanTheTide",
       "channel": "testing",
