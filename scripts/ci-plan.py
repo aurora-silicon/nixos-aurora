@@ -14,6 +14,14 @@ from cache_inputs import GCP_PACKAGES as POOL_PACKAGES  # noqa: E402
 
 # checks.yml gives these a job each: graphics installs the build of the mesa job.
 OWN_JOBS = ('mesa', 'graphics')
+# These hosted builds take minutes, or need steps of their own in checks.yml.
+# Every other hosted package takes well under a minute and shares a job.
+LONG_PACKAGES = frozenset({
+    'fex-mesa', 'fex-mesa-edge', 'firefox', 'flatpak-gl', 'flatpak-gl-edge', 'gnome-control-center',
+    'speaker-upgrade', 'speakerguardd-v2', 'udisks',
+})
+# checks.yml has this many upload steps in its job for small packages.
+BATCH = 10
 
 
 def select(current, previous=None, requested=(), changed_paths=()):
@@ -32,8 +40,11 @@ def select(current, previous=None, requested=(), changed_paths=()):
 
 def matrices(selected):
     shared = [package for package in selected if package not in OWN_JOBS]
+    hosted = [package for package in shared if package not in POOL_PACKAGES]
+    small = [package for package in hosted if package not in LONG_PACKAGES]
     return {
-        'packages': [package for package in shared if package not in POOL_PACKAGES],
+        'packages': [package for package in hosted if package in LONG_PACKAGES],
+        'small': [' '.join(small[start:start + BATCH]) for start in range(0, len(small), BATCH)],
         'pool': [package for package in shared if package in POOL_PACKAGES],
         **{job: [job] if job in selected else [] for job in OWN_JOBS},
     }

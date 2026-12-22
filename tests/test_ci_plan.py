@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -40,11 +41,25 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.select(outputs, outputs, changed_paths=['scripts/testlib.sh']), ['graphics'])
 
     def test_each_selected_package_gets_exactly_one_job(self):
-        selected = ['flatpak-gl', 'graphics', 'kernel', 'mesa', 'mesa-edge', 'rusticl']
+        selected = ['flatpak-gl', 'graphics', 'kernel', 'mesa', 'mesa-edge', 'nvram', 'rusticl', 'sep']
         jobs = plan.matrices(selected)
-        self.assertEqual(jobs, {'packages': ['flatpak-gl'], 'pool': ['kernel', 'mesa-edge', 'rusticl'],
+        self.assertEqual(jobs, {'packages': ['flatpak-gl'], 'small': ['nvram sep'],
+                                'pool': ['kernel', 'mesa-edge', 'rusticl'],
                                 'mesa': ['mesa'], 'graphics': ['graphics']})
-        self.assertEqual(sorted(sum(jobs.values(), [])), selected)
+        self.assertEqual(sorted(' '.join(sum(jobs.values(), [])).split()), selected)
+
+    def test_small_packages_share_jobs_of_ten(self):
+        names = [f'small-{number:02}' for number in range(23)]
+        small = plan.matrices(names)['small']
+        self.assertEqual([len(job.split()) for job in small], [10, 10, 3])
+        self.assertEqual(' '.join(small).split(), names)
+
+    def test_packages_with_steps_of_their_own_never_share_a_job(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/checks.yml').read_text()
+        named = set(re.findall(r"matrix\.package == '([a-z0-9-]+)'", workflow))
+        named |= {'flatpak-gl', 'flatpak-gl-edge', 'fex-mesa', 'fex-mesa-edge'}
+        self.assertLessEqual({'firefox', 'graphics', 'kernel'}, named)
+        self.assertEqual(plan.matrices(sorted(named))['small'], [])
 
     def test_manual_dispatch_with_empty_package_input_builds_every_output(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -58,7 +73,7 @@ class PlanTests(unittest.TestCase):
                  patch.object(plan.subprocess, 'check_output') as git, \
                  patch('sys.stdout', output):
                 plan.main()
-            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge'], 'packages': ['fex-mesa-edge'],
+            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge'], 'packages': ['fex-mesa-edge'], 'small': [],
                                                 'mesa': ['mesa'], 'graphics': []})
             evaluate.assert_called_once_with('a' * 40)
             git.assert_not_called()
@@ -109,7 +124,7 @@ class GitEventPlanTests(unittest.TestCase):
             self.base: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'new-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'mesa': [], 'graphics': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'small': [], 'mesa': [], 'graphics': []})
         self.assertEqual(evaluated, [head, self.base])
 
     def test_pr_merge_compares_with_current_main_and_ignores_the_event_before_field(self):
@@ -126,5 +141,5 @@ class GitEventPlanTests(unittest.TestCase):
             main: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'proposed-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'mesa': [], 'graphics': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'small': [], 'mesa': [], 'graphics': []})
         self.assertEqual(evaluated, [head, main])

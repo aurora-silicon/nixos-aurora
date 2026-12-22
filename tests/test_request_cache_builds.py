@@ -184,6 +184,16 @@ class RequestCacheBuildsTests(unittest.TestCase):
         self.assertEqual(decision['in_flight'], [])
         self.assertEqual(decision['packages'], ['aura'])
 
+    def test_a_job_for_small_packages_covers_each_of_them(self):
+        active = [{'id': 308, 'event': 'push', 'head_sha': HEAD, 'status': 'in_progress'}]
+        jobs = [{'name': 'plan', 'status': 'completed', 'conclusion': 'success'},
+                {'name': 'hardware (nvram sep xart)', 'status': 'in_progress', 'conclusion': None},
+                {'name': 'hardware (audio cec)', 'status': 'completed', 'conclusion': 'failure'}]
+        decision = module.plan_rebuild(['sep', 'cec', 'nvram'], active, lambda _: jobs,
+                                       head_sha=HEAD, is_ancestor=lambda *_: True)
+        self.assertEqual((decision['action'], decision['packages'], decision['in_flight']),
+                         ('dispatch', ['cec'], ['nvram', 'sep']))
+
     def test_graphics_counts_as_building_while_its_mesa_job_runs(self):
         active = [{'id': 307, 'event': 'push', 'head_sha': HEAD, 'status': 'in_progress'}]
         for status, conclusion, action in (('in_progress', None, 'wait'), ('queued', None, 'wait'),

@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from cache_inputs import gh_json  # noqa: E402
 import updatelib as lib  # noqa: E402
 
-HARDWARE_JOB = re.compile(r'hardware \(([a-z0-9-]+)\)')
+HARDWARE_JOB = re.compile(r'hardware \(([a-z0-9-]+(?: [a-z0-9-]+)*)\)')
 PACKAGE_NAME = re.compile(r'[a-z0-9-]+')
 
 
@@ -75,7 +75,8 @@ def plan_rebuild(missing_packages, active_runs, jobs_for_run, *, head_sha, is_an
         for job in jobs:
             match = HARDWARE_JOB.fullmatch(job.get('name', ''))
             if match is not None:
-                hw_jobs.append((match[1], job))
+                # Small packages share a job, which names them all.
+                hw_jobs.extend((package, job) for package in match[1].split())
         if event == 'workflow_dispatch':
             if not plan_done or (plan_ok and not eval_failed and not hw_jobs):
                 pending_runs.append(run_id)

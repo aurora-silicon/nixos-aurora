@@ -37,6 +37,7 @@ jobs:
       pool: ${{ steps.plan.outputs.pool }}
       mesa: ${{ steps.plan.outputs.mesa }}
       graphics: ${{ steps.plan.outputs.graphics }}
+      small: ${{ steps.plan.outputs.small }}
       reuse-source: ${{ steps.reuse-source.outputs.source }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -511,3 +512,95 @@ jobs:
       matrix:
         package: ${{ fromJSON(needs.plan.outputs.graphics) }}
     steps: *package-steps
+
+  # Up to ten small packages one after another: each needs seconds, but a job of
+  # its own waited minutes for one of GitHub's machines. Each keeps its own artifact.
+  small:
+    # request-cache-builds.py reads the packages from this name.
+    name: hardware (${{ matrix.packages }})
+    needs: plan
+    if: needs.plan.outputs.small != '[]'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    permissions: *package-permissions
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ${{ fromJSON(needs.plan.outputs.small) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      - name: Build the packages one after another
+        id: small
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGES: ${{ matrix.packages }}
+          REUSE_SOURCE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.reuse-source || '' }}
+          EXPORT: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: python3 scripts/build-small.py --output small $PACKAGES
+      - id: upload1
+        if: "!cancelled() && steps.small.outputs.name1 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name1 }}-closure", path: small/1, compression-level: 0 }
+      - id: upload2
+        if: "!cancelled() && steps.small.outputs.name2 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name2 }}-closure", path: small/2, compression-level: 0 }
+      - id: upload3
+        if: "!cancelled() && steps.small.outputs.name3 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name3 }}-closure", path: small/3, compression-level: 0 }
+      - id: upload4
+        if: "!cancelled() && steps.small.outputs.name4 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name4 }}-closure", path: small/4, compression-level: 0 }
+      - id: upload5
+        if: "!cancelled() && steps.small.outputs.name5 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name5 }}-closure", path: small/5, compression-level: 0 }
+      - id: upload6
+        if: "!cancelled() && steps.small.outputs.name6 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name6 }}-closure", path: small/6, compression-level: 0 }
+      - id: upload7
+        if: "!cancelled() && steps.small.outputs.name7 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name7 }}-closure", path: small/7, compression-level: 0 }
+      - id: upload8
+        if: "!cancelled() && steps.small.outputs.name8 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name8 }}-closure", path: small/8, compression-level: 0 }
+      - id: upload9
+        if: "!cancelled() && steps.small.outputs.name9 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name9 }}-closure", path: small/9, compression-level: 0 }
+      - id: upload10
+        if: "!cancelled() && steps.small.outputs.name10 != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "nix-${{ steps.small.outputs.name10 }}-closure", path: small/10, compression-level: 0 }
+      - name: List the artifact digests
+        if: success()
+        env:
+          NAMES: ${{ toJSON(steps.small.outputs) }}
+          UPLOADS: ${{ toJSON(steps) }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          jq -nr '(env.NAMES | fromjson) as $names | (env.UPLOADS | fromjson) as $steps |
+            range(1; 11) | tostring | select($names["name" + .]) |
+            $steps["upload" + .].outputs["artifact-digest"] + "  nix-" + $names["name" + .] + "-closure.zip"' > digests.txt
+          cat digests.txt
+          [[ $(wc -l < digests.txt) == $(wc -w <<< "$PACKAGES") ]] && ! grep -vE '^[0-9a-f]{64}  nix-[a-z0-9-]+-closure[.]zip$' digests.txt
+        # A digest that is missing or malformed must not be signed.
+      # As in the hardware job.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        with:
+          subject-checksums: digests.txt
