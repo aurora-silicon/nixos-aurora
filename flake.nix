@@ -78,6 +78,7 @@
         power-budget = pkgs.aurora-power-budget;
         secboot = pkgs.aurora-secboot;
         cec = pkgs.aurora-cec;
+        control = pkgs.aurora-control;
         sep = pkgs.aurora-sep;
         avd-fw = pkgs.aurora-avd-firmware;
         inherit (speakerPkgs) speakerguardd-v2;
