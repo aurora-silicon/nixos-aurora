@@ -24,13 +24,13 @@
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
-    "commit": "11f47bfdc777da4dbbc44524ffe83883099c4c5e",
-    "version": "1.0.0b23",
-    "release_tag": "v1.0.0b23",
-    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/11f47bfdc777da4dbbc44524ffe83883099c4c5e",
-    "archive_root": "aura-11f47bfdc777da4dbbc44524ffe83883099c4c5e",
-    "sha256": "a7323b6165518732707129550a40f2cdba53d3353c8f23012221581b7ec5c5ae",
-    "nix_hash": "sha256-pzI7YWVRhzJwcSlVCkDyzbpT0zU8jyMBIiFYG37Fxa4=",
+    "commit": "0941b16483614897eaa40525ea19d15421e9be48",
+    "version": "1.0.0b23.1",
+    "release_tag": "v1.0.0b23.1",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/0941b16483614897eaa40525ea19d15421e9be48",
+    "archive_root": "aura-0941b16483614897eaa40525ea19d15421e9be48",
+    "sha256": "e7355492dcfcfa720adb51e0a17aecfc49e400e2d8014ed64eb92a122af8a3a8",
+    "nix_hash": "sha256-5zVUktz8+nIK21HgoXrs/EnkAOLYAU7WTrkqEir4o6g=",
     "extra_sources": {
       "aura-stage1": {
         "commit": "11f47bfdc777da4dbbc44524ffe83883099c4c5e",
@@ -188,12 +188,12 @@
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "c60c367ca4cf3431469acec467d167aa22605bdc",
+    "commit": "d7bc2c239e20653d3dbcace1bc18f805ee044104",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/c60c367ca4cf3431469acec467d167aa22605bdc",
-    "archive_root": "asahi-audio-c60c367ca4cf3431469acec467d167aa22605bdc",
-    "sha256": "5ede8346b3b061506ae7c7162207e1425876ee91788961f95a1ffcffea3d8c0a",
-    "nix_hash": "sha256-Xt6DRrOwYVBq58cWIgfhQlh27pF4iWH5Wh/8/+o9jAo="
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/d7bc2c239e20653d3dbcace1bc18f805ee044104",
+    "archive_root": "asahi-audio-d7bc2c239e20653d3dbcace1bc18f805ee044104",
+    "sha256": "63a0721e25c0e3b58ecbbbebce2b6a89df7fc62daf4d9d5f8de2090f326bacb5",
+    "nix_hash": "sha256-Y6ByHiXA47WOy7vrzitqid9/xi2vTZ1fjeIJDzJrrLU="
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
