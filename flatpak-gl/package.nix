@@ -54,7 +54,16 @@ let
       flatpak install --user --noninteractive -y --no-deps --no-related sdk \
         ${lib.concatMapStringsSep " " lib.escapeShellArg (lib.attrNames locks.${branch}.refs)}
       cp "$manifestJSONPath" manifest.json
-      flatpak-builder --arch=aarch64 --disable-rofiles-fuse --disable-download \
+      # CI exposes a compiler cache to the sandbox (checks.yml). The SDK's files
+      # all have the same time stamp, so ccache has to compare its compilers.
+      ccache=()
+      if [ -d /var/cache/aurora-ccache ] && [ -w /var/cache/aurora-ccache ]; then
+        mkdir -p state
+        ln -s /var/cache/aurora-ccache state/ccache
+        printf '%s\n' 'compiler_check = content' 'max_size = 2G' 'umask = 000' > /var/cache/aurora-ccache/ccache.conf
+        ccache=(--ccache)
+      fi
+      flatpak-builder "''${ccache[@]}" --arch=aarch64 --disable-rofiles-fuse --disable-download \
         --override-source-date-epoch=1 --force-clean --state-dir="$PWD/state" build manifest.json
       # Publish reproducible public source locations in the extension's
       # manifest, rather than the build-only Nix archive paths.
