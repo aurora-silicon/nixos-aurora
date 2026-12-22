@@ -76,7 +76,9 @@ class InstalledSteamRuntime(unittest.TestCase):
 
     def test_default_tool_is_prepared_and_user_settings_survive_relaunch(self):
         tool = self.prepared()
-        self.launch(compatibility=str(tool))
+        rows = self.launch(compatibility=str(tool))
+        # The default for every Windows game without a tool of its own.
+        self.assertEqual(rows[0]['mappings'], '0 200 ' + CONFIG['protonTool'])
         self.assertEqual((tool / '.aurora-proton-source').read_text().strip(), CONFIG['proton'])
         self.assertTrue((tool / 'proton').stat().st_mode & 0o200)
         settings = tool / 'user_settings.py'
@@ -90,7 +92,8 @@ class InstalledSteamRuntime(unittest.TestCase):
         self.assertFalse((self.data / 'aurora-proton').exists())
 
     def test_module_extra_compat_packages_reach_the_installed_launcher(self):
-        self.launch(package='configured-custom', compatibility=CONFIG['configuredCompat'])
+        rows = self.launch(package='configured-custom', compatibility=CONFIG['configuredCompat'])
+        self.assertIsNone(rows[0]['mappings'])
         self.assertFalse((self.data / 'aurora-proton').exists())
 
     def test_disabling_bundled_proton_omits_both_copy_and_environment(self):

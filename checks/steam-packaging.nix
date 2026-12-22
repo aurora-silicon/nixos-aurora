@@ -54,6 +54,7 @@ let
     inherit payload pageLauncher;
     probe = ./steam-runtime-probe.py;
     proton = pkgs.aurora-proton;
+    protonTool = "Aurora-Proton${pkgs.aurora-proton.version}";
     configuredCompat = lib.makeSearchPathOutput "steamcompattool" "" [ customTool ];
     packages = {
       default = steam;

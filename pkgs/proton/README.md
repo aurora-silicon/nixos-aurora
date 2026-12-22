@@ -58,6 +58,8 @@ The package retains GE's licenses alongside `aurora-wine-LGPL-2.1`,
 Steam prepares a writable copy under
 `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<package-revision>` before
 its first launch and discovers it through `STEAM_EXTRA_COMPAT_TOOLS_PATHS`.
+Windows games use it by default. A tool chosen in a game's properties or in
+Steam's settings is used instead.
 Copies belonging to older package revisions and user settings are retained.
 An explicitly configured compatibility-tool path takes precedence; setting
 `pkgs.steam.override { proton = null; }` disables the bundled tool.
