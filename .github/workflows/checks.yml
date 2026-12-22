@@ -35,6 +35,8 @@ jobs:
       vm: ${{ steps.vm.outputs.vm }}
       packages: ${{ steps.plan.outputs.packages }}
       pool: ${{ steps.plan.outputs.pool }}
+      mesa: ${{ steps.plan.outputs.mesa }}
+      graphics: ${{ steps.plan.outputs.graphics }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -147,10 +149,31 @@ jobs:
             experimental-features = nix-command flakes
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      # The indexer compiles for minutes and the npm packages often fail to download; both change only with these files.
+      - id: tools
+        name: Restore the option browser's build tools
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: docs-tools
+          key: docs-tools-v1-${{ runner.arch }}-${{ hashFiles('flake.lock', 'docs/site.nix') }}
+      - name: Load the build tools into the Nix store
+        run: bash scripts/store-cache load docs-tools --no-check-sigs
       - name: Build option browser
         # pnpm can drop optional locked packages after download failures; the store check rejects that and the
         # helper fetches again (only for that failure).
         run: bash scripts/nix-build-retry-fetch --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
+      # About 0.7 GB of the repository's 10 GB, so pull requests only read it.
+      - name: Collect the build tools for later runs
+        if: steps.tools.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        run: |
+          mapfile -t tools < <(nix eval --json .#checks.aarch64-linux.documentation-site.tools | jq -r '.[]')
+          bash scripts/store-cache save docs-tools "${tools[@]}"
+      - name: Save the build tools
+        if: hashFiles('docs-tools/nix-cache-info') != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: docs-tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Upload option browser preview
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -246,6 +269,28 @@ jobs:
       - name: Check isolated Flatpak build namespaces before fetching SDKs
         if: matrix.package == 'flatpak-gl'
         run: nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
+      - id: flatpak-sdks
+        name: Restore the pinned Flatpak SDKs
+        if: startsWith(matrix.package, 'flatpak-gl')
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: flatpak-sdks
+          key: flatpak-sdks-v1-${{ hashFiles('flatpak-gl/sdk-lock.json', 'flatpak-gl/sdk.nix') }}
+      - name: Load the Flatpak SDKs into the Nix store
+        if: startsWith(matrix.package, 'flatpak-gl')
+        # They are fixed-output paths, so Nix checks them against sdk-lock.json here as it does after a download.
+        run: bash scripts/store-cache load flatpak-sdks
+      # Without a mesa job in this run there is nothing to download, and Nix substitutes or builds Mesa.
+      - name: Download the Mesa build of this run
+        if: matrix.package == 'graphics'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: nix-mesa-closure
+          merge-multiple: true
+          path: mesa-build
+      - name: Load the Mesa build into the Nix store
+        if: matrix.package == 'graphics'
+        run: bash scripts/store-cache load mesa-build/cache --no-check-sigs
       - name: Prepare build capacity for Firefox
         if: matrix.package == 'firefox'
         run: |
@@ -288,6 +333,20 @@ jobs:
           fi
           echo "Build parallelism: $cores cores (nproc=$(nproc))"
           nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
+      # About 1.4 GB of the repository's 10 GB, so pull requests only read it.
+      - name: Collect the Flatpak SDKs for later runs
+        if: startsWith(matrix.package, 'flatpak-gl') && steps.flatpak-sdks.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mapfile -t sdks < <(nix eval --json ".#packages.aarch64-linux.$PACKAGE.sdks" | jq -r '.[]')
+          bash scripts/store-cache save flatpak-sdks "${sdks[@]}"
+      - name: Save the Flatpak SDKs
+        if: hashFiles('flatpak-sdks/nix-cache-info') != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: flatpak-sdks
+          key: ${{ steps.flatpak-sdks.outputs.cache-primary-key }}
       - name: Report kernel ccache usage and restore host ownership
         if: (success() || failure()) && (matrix.package == 'kernel' || matrix.package == 'kernel-edge')
         run: |
@@ -313,11 +372,16 @@ jobs:
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           nix path-info --json --recursive "${outputs[@]}" > closure.json
-          nix store verify --recursive "${outputs[@]}"
+          if [[ -f mesa-build/closure.json ]]; then
+            bash scripts/verify-closure closure.json mesa-build/closure.json
+          else
+            nix store verify --recursive "${outputs[@]}"
+          fi
       # Build jobs never see the cache key: the export is unsigned, and the
-      # publisher signs only metadata it has verified (publish-cache.yml).
+      # publisher signs only metadata it has verified (publish-cache.yml), never
+      # a pull request's. There, only the graphics job reads the Mesa export.
       - name: Export an unsigned candidate cache
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || matrix.package == 'mesa'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           bash scripts/export-cache "$PWD/cache" "${outputs[@]}"
@@ -359,7 +423,7 @@ jobs:
     name: hardware (${{ matrix.package }})
     needs: plan
     if: needs.plan.outputs.pool != '[]'
-    runs-on: >-
+    runs-on: &pool-runner >-
       ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
           github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
@@ -377,4 +441,32 @@ jobs:
       max-parallel: 20
       matrix:
         package: ${{ fromJSON(needs.plan.outputs.pool) }}
+    steps: *package-steps
+
+  # Mesa has its own job so that graphics waits for Mesa alone, not for the whole pool.
+  mesa:
+    name: hardware (${{ matrix.package }})
+    needs: plan
+    if: needs.plan.outputs.mesa != '[]'
+    runs-on: *pool-runner
+    timeout-minutes: 180
+    permissions: *package-permissions
+    strategy:
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.mesa) }}
+    steps: *package-steps
+
+  graphics:
+    name: hardware (${{ matrix.package }})
+    needs: [plan, mesa]
+    # Mesa is skipped when only the generation test changed. After a failed Mesa build this one would fail too.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.graphics != '[]' &&
+      (needs.mesa.result == 'success' || needs.mesa.result == 'skipped')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    permissions: *package-permissions
+    strategy:
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.graphics) }}
     steps: *package-steps

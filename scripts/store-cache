@@ -1,0 +1,39 @@
+#!/bin/bash
+# Carry Nix store paths between CI jobs and runs in a plain directory.
+#   store-cache save DIR PATH...            write each PATH and its closure to DIR, if the store has them all
+#   store-cache load DIR [NIX-COPY-ARG...]  add everything in DIR to the Nix store, then remove DIR
+# load never fails the job: without a usable DIR, Nix fetches or builds the paths as it always did.
+# Nix takes an unsigned fixed-output path only if its content matches its hash. Every other unsigned
+# path needs --no-check-sigs, so pass that only for a directory this workflow wrote.
+set -euo pipefail
+usage() { sed -n '3,4s/^# *//p' "$0" >&2; exit 2; }
+(( $# >= 2 )) || usage
+command=$1 dir=$(realpath -m -- "$2"); shift 2
+case $command in
+  save)
+    (( $# > 0 )) || usage
+    [[ ! -e $dir ]] || { echo "$dir exists; save to a new directory" >&2; exit 2; }
+    # When Nix substitutes a finished package, what it was built from never reaches the store.
+    if ! nix path-info "$@" >/dev/null 2>&1; then
+      echo 'Not every path is in the Nix store; nothing saved.'
+      exit 0
+    fi
+    # actions/cache compresses the whole directory, so leave the NARs alone.
+    nix copy --to "file://$dir?compression=none" "$@"
+    ;;
+  load)
+    paths=()
+    if [[ -d $dir ]]; then
+      mapfile -t paths < <(find "$dir" -maxdepth 1 -name '*.narinfo' -exec sed -n 's/^StorePath: //p' {} +)
+    fi
+    if (( ${#paths[@]} == 0 )); then
+      echo "Nothing saved in $dir; Nix fetches or builds these paths."
+    elif nix copy "$@" --from "file://$dir" "${paths[@]}"; then
+      echo "Loaded ${#paths[@]} store paths from $dir."
+    else
+      echo "::warning title=Unusable store cache::Could not load every path in $dir; Nix fetches or builds the rest."
+    fi
+    rm -rf -- "$dir"
+    ;;
+  *) usage ;;
+esac
