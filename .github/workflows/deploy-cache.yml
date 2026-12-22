@@ -287,12 +287,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ADVANCE: ${{ inputs.advance-testing }}
           ADVANCE_EDGE: ${{ inputs.advance-edge }}
+          ALLOW_DOWNGRADE: ${{ inputs.allow-downgrade }}
         run: |
           channels=()
+          flags=()
           advance_testing=false
           if [[ $ADVANCE == true || ( $ADVANCE == auto && $ADVANCE_EDGE != true ) ]]; then
             advance_testing=true
           fi
           [[ $advance_testing != true ]] || channels=(testing)
           [[ $ADVANCE_EDGE != true ]] || channels+=(edge)
-          python3 scripts/cache-channels.py record --state channel-state.json --channels "${channels[@]}"
+          [[ $ALLOW_DOWNGRADE != true ]] || flags=(--allow-downgrade)
+          python3 scripts/cache-channels.py record --state channel-state.json "${flags[@]}" --channels "${channels[@]}"

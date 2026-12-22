@@ -610,9 +610,11 @@ Lux below which the backlight turns on; above fullLux and at most offLux. The de
 
 ## `aurora.openssh.startAtBoot`
 
-Start the OpenSSH server and generate its host keys at boot. When false,
-manual or socket activation remains available. This does not open port
-22; configure `services.openssh.openFirewall` separately.
+Start the OpenSSH server and generate its host keys at boot, and open
+its configured firewall ports by default. When false, manual or socket
+activation remains available and the firewall opens the SSH ports only
+while `sshd.service` is running unless `services.openssh.openFirewall`
+is set explicitly.
 
 **Type:** boolean
 
@@ -1173,9 +1175,10 @@ while retaining the launcher. Kernel-command-line changes need a reboot.
 
 ## `aurora.wifiFirmware.followMacOS`
 
-Keep the ESP's Broadcom Wi-Fi firmware synced with the installed macOS
-system volume at boot (`aurora-wifi-firmware`), with automatic rollback
-if `brcmfmac` fails to initialize. Macs without Broadcom Wi-Fi skip it.
+Update Wi-Fi and Bluetooth firmware from the Apple restore image
+(IPSW) matching the Mac's stub firmware version. The service stages
+changes on the EFI system partition for the next boot and checks
+driver initialization before accepting the update.
 
 **Type:** boolean
 

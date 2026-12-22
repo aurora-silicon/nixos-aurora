@@ -1,0 +1,119 @@
+name: Auto-chain NixOS images and payloads
+# Opt-in rollout chaining on main (guarded by vars.AUTO_BUILD_IMAGES == 'true'):
+# 1) After publish-cache.yml deploys a new testing cache snapshot, dispatch all
+#    three desktop image builds (minimal, kde, gnome) in parallel.
+# 2) After each non-Edge images.yml build succeeds on main, dispatch its signed
+#    installer payload publication.
+# 3) Nightly channel: a daily schedule dispatches the testing image builds
+#    without the opt-in variable, for desktops with no payload since the newest
+#    cache-testing snapshot; those bot-dispatched image runs chain to (2).
+on:
+  schedule:
+    - cron: '30 15 * * *'
+  workflow_run:
+    workflows:
+      - Publish current native Nix cache snapshot
+      - Native Aurora NixOS images
+    types: [completed]
+    branches: [main]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  dispatch-images:
+    if: >-
+      vars.AUTO_BUILD_IMAGES == 'true' &&
+      github.event.workflow_run.name == 'Publish current native Nix cache snapshot' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch all three testing images when a snapshot was deployed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          deployed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select((.name == "deploy" or (.name | startswith("deploy /"))) and .conclusion == "success")] | length')
+          if [[ $deployed == 0 ]]; then
+            echo "Skipping image dispatch because publish-cache.yml run $RUN_ID did not deploy a new snapshot."
+            exit 0
+          fi
+          for desktop in minimal kde gnome; do
+            gh workflow run images.yml --repo "$GITHUB_REPOSITORY" --ref main \
+              -f desktop="$desktop" -f channel=testing
+          done
+          echo "Dispatched images.yml (minimal, kde, gnome) for publish-cache.yml run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"
+
+  nightly-images:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch today's testing images for desktops without a current payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt,isDraft)
+          snapshot=$(jq -r '
+            [.[] | select(.isDraft | not) | select(.tagName | test("^cache-testing-[0-9]{8}\\.[0-9]+$"))]
+            | max_by(.publishedAt) // empty | "\(.publishedAt) \(.tagName)"' <<< "$releases")
+          if [[ -z $snapshot ]]; then
+            echo "Nightly: no published cache-testing snapshot." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          read -r since tag <<< "$snapshot"
+          dispatched=()
+          for desktop in minimal kde gnome; do
+            current=$(jq -r --arg p "nixos-$desktop" --arg since "$since" '
+              [.[] | select(.isDraft | not) | select(.tagName | test("^payload-" + $p + "-[0-9]+"))
+               | select(.publishedAt >= $since)] | length' <<< "$releases")
+            if (( current == 0 )); then
+              gh workflow run images.yml --repo "$GITHUB_REPOSITORY" --ref main \
+                -f desktop="$desktop" -f channel=testing
+              dispatched+=("$desktop")
+            fi
+          done
+          echo "Nightly: $tag; dispatched ${dispatched[*]:-nothing (every desktop has a payload since it)}." >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch-payload:
+    if: >-
+      (vars.AUTO_BUILD_IMAGES == 'true' ||
+       github.event.workflow_run.triggering_actor.login == 'github-actions[bot]') &&
+      github.event.workflow_run.name == 'Native Aurora NixOS images' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch signed installer payload for completed testing image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          is_edge=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "image") | .steps[] | select(.name == "Attest Edge image proof" and .conclusion == "success")] | length')
+          if [[ $is_edge != 0 ]]; then
+            echo "Skipping payload dispatch for Edge image run $RUN_ID (uses publish-edge-payload.yml)."
+            exit 0
+          fi
+          profile=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false) | .name | capture("^(?<p>nixos-(?:minimal|kde|gnome))-candidate$").p] | first // ""')
+          if [[ -z $profile ]]; then
+            echo "No nixos-{minimal,kde,gnome}-candidate artifact found on run $RUN_ID." >&2
+            exit 1
+          fi
+          gh workflow run publish-payload.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f profile="$profile" -f image-run="$RUN_ID"
+          echo "Dispatched publish-payload.yml for $profile from image run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"

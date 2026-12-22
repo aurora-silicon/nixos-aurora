@@ -39,6 +39,10 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      test -x $lx/speakerguardd-gate
      test -x $lx/speakerguardd-selfcheck
      test -x $p/bin/aurora-speaker-tuning
+     up=${enabled.pkgs.aurora-speaker-upgrade}
+     test -x $up/bin/aurora-speaker-upgrade
+     grep -qF '${pkg}/bin' $up/bin/aurora-speaker-upgrade
+     grep -qF '${enabled.pkgs.pipewire}/bin' $up/bin/aurora-speaker-upgrade
      test -f $p/lib/lv2/sgv2.lv2/manifest.ttl
      test -f $p/lib/lv2/sgv2.lv2/libsgv2_lv2.so
      test -f $p/share/speakerguardd/gate.json

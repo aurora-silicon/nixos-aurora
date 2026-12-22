@@ -39,7 +39,6 @@ Example `/etc/nixos/owner.nix`:
 { pkgs, ... }: {
   environment.systemPackages = with pkgs; [ vim tmux htop ];
   aurora.openssh.startAtBoot = true;
-  services.openssh.openFirewall = true;
   programs.steam.enable = true;
   # Optional: Low Power Mode on battery, or explicit speakersafetyd opt-out:
   # environment.etc."aurora/power-modes.conf".text = "low_power_mode = battery\n";
@@ -170,16 +169,17 @@ precedence for the initrd prompt. Images use mutable accounts, so rebuilds retai
 the owner created by the setup wizard.
 
 OpenSSH is available but does not start automatically, and port 22 stays
-closed. For temporary access:
+closed while `sshd` is off. Turning on SSH opens the configured SSH port(s)
+automatically and closes them again when `sshd` stops:
 
 ```sh
 sudo systemctl start sshd
-sudo nixos-firewall-tool open tcp 22
 ```
 
-For persistent access, set `aurora.openssh.startAtBoot = true;` and
-`services.openssh.openFirewall = true;`. The temporary firewall change ends
-when the firewall reloads.
+For persistent access across reboots, set `aurora.openssh.startAtBoot = true;`
+(which also opens the SSH firewall ports by default). Set
+`services.openssh.openFirewall = false;` explicitly to keep the firewall closed
+even when `sshd` runs.
 
 USB4 and Thunderbolt devices get their PCIe tunnel (an NVMe enclosure, the
 PCIe devices of a dock) only once userspace authorizes them: the kernel's USB4
@@ -271,7 +271,7 @@ settings; they do not need separate imports. Full option details are in the
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Apple SoC reboot/kexec watchdog timeouts (2 min), Wake-on-LAN/WLAN policy (`aurora.systemFixes.wakeForNetwork`), malcontent signal drop-ins (`aurora.systemFixes.malcontentSignal`), Plasma `drkonqi` ordering, persistent `NetworkManager-dispatcher` with WoL keep-activated patch, and secondary Btrfs swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
-| `wifi-firmware.nix` | Syncs Broadcom Wi-Fi firmware from the installed macOS system volume to the ESP on boot, restoring a backup automatically if `brcmfmac` fails to come up (`aurora.wifiFirmware.followMacOS`, default on; skipped without Broadcom Wi-Fi). See the [option reference](options.md). |
+| `wifi-firmware.nix` | Stages Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware. Checks driver initialization after the next boot (`aurora.wifiFirmware.followMacOS`, enabled by default). See the [option reference](options.md). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 
 ## Troubleshooting

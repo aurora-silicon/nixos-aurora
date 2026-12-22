@@ -43,6 +43,19 @@ in {
   hardware.enableRedistributableFirmware = lib.mkDefault true;
   hardware.firmware = [ avdFirmware ];
   services.upower.enable = lib.mkDefault true;
+  # aurora-kbd-light writes sysfs directly. Give the system daemon UPower
+  # 1.91.6's LED monitor and event fixes while retaining the macsmc fork.
+  services.upower.package = lib.mkDefault (if pkgs.upower.version != "1.91.5" then pkgs.upower else
+    pkgs.upower.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        ../patches/upower/0001-kbd-backlight-clamp-brightness.patch
+        ../patches/upower/0002-kbd-backlight-external-changes.patch
+        ../patches/upower/0003-kbd-backlight-init-fd.patch
+      ];
+      postConfigure = (old.postConfigure or "") + ''
+        meson test --list | grep kbd-backlight-watch
+      '';
+    }));
   hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
   # speakersafetyd does not run by default: nixos-apple-silicon's sound module
   # adds its unit (overlay.nix ships that attribute empty and keeps nixpkgs'

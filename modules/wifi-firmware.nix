@@ -1,15 +1,14 @@
 { config, lib, pkgs, ... }:
 {
-  # macOS runs the Wi-Fi firmware its system volume ships, so a macOS update
-  # brings new Wi-Fi firmware. This follows it: at every boot the installed
-  # macOS's Wi-Fi firmware goes to the ESP when it differs, for the next boot.
+  # Keep the existing option name for compatibility.
   options.aurora.wifiFirmware.followMacOS = lib.mkOption {
     type = lib.types.bool;
     default = true;
     description = ''
-      Keep the ESP's Broadcom Wi-Fi firmware synced with the installed macOS
-      system volume at boot (`aurora-wifi-firmware`), with automatic rollback
-      if `brcmfmac` fails to initialize. Macs without Broadcom Wi-Fi skip it.
+      Update Wi-Fi and Bluetooth firmware from the Apple restore image
+      (IPSW) matching the Mac's stub firmware version. The service stages
+      changes on the EFI system partition for the next boot and checks
+      driver initialization before accepting the update.
     '';
   };
   config = lib.mkIf config.aurora.wifiFirmware.followMacOS {

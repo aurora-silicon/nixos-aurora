@@ -20,17 +20,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  evaluate:
+  plan:
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
-    # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
-    timeout-minutes: 60
+    timeout-minutes: 15
+    # vm-plan.py lists the VM tests that already passed.
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      vm: ${{ steps.vm.outputs.vm }}
       packages: ${{ steps.plan.outputs.packages }}
       pool: ${{ steps.plan.outputs.pool }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
+            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
+      - id: plan
+        name: Select changed derivations from committed Git flakes
+        run: python3 scripts/ci-plan.py >> "$GITHUB_OUTPUT"
+      - id: vm
+        name: Select VM tests whose derivation has not passed yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
+
+  evaluate:
+    # The two evaluations run side by side only with 28 GB of memory or more.
+    runs-on: >-
+      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'nscloud-ubuntu-24.04-arm64-16x32' || 'ubuntu-24.04-arm' }}
+    # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -57,19 +90,13 @@ jobs:
           path: result-docs/share/doc/aurora/
           if-no-files-found: error
           retention-days: 30
-      - id: plan
-        name: Select changed derivations from committed Git flakes
-        run: python3 scripts/ci-plan.py >> "$GITHUB_OUTPUT"
       - name: Evaluate all profiles and hardware packages
         run: |
-          nix flake check --no-build
-          nix build --no-link .#checks.aarch64-linux.profiles .#checks.aarch64-linux.plymouth-initrd .#checks.aarch64-linux.firstboot-image .#checks.aarch64-linux.sep-kernel-transition \
-            .#checks.aarch64-linux.stage2-tools .#checks.aarch64-linux.stage2-trial .#checks.aarch64-linux.fedora-parity .#checks.aarch64-linux.ane-packaging \
-            .#checks.aarch64-linux.speakerguardd-v2-opt-in .#checks.aarch64-linux.speaker-stack .#checks.aarch64-linux.sep-luks .#checks.aarch64-linux.secure-boot \
-            .#checks.aarch64-linux.userpages .#checks.aarch64-linux.hardware-module .#checks.aarch64-linux.module-composition .#checks.aarch64-linux.removed-options \
-            .#checks.aarch64-linux.kernel-overrides .#checks.aarch64-linux.bootloader-overrides .#checks.aarch64-linux.grub-install-script \
-            .#checks.aarch64-linux.package-overrides \
-            .#checks.aarch64-linux.peripheral-firmware
+          scripts/flake-check \
+            profiles plymouth-initrd firstboot-image sep-kernel-transition stage2-tools stage2-trial \
+            fedora-parity ane-packaging speakerguardd-v2-opt-in speaker-stack sep-luks secure-boot userpages \
+            hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
+            grub-install-script package-overrides peripheral-firmware
       - name: Inspect KDE graphical login configuration
         run: |
           nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.defaultUnit
@@ -101,22 +128,6 @@ jobs:
                  else throw "apple_sep write options: ${builtins.toJSON found}"'
           done
           nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
-  steam-packaging:
-    # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
-            extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
-      - name: Exercise installed Steam and Proton launchers in a NixOS VM
-        run: nix build --no-link --print-build-logs --max-jobs 2 --cores 4 .#checks.aarch64-linux.steam-packaging
   documentation:
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
@@ -137,7 +148,9 @@ jobs:
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Build option browser
-        run: nix build --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
+        # pnpm can drop optional locked packages after download failures; the store check rejects that and the
+        # helper fetches again (only for that failure).
+        run: bash scripts/nix-build-retry-fetch --out-link result-docs-site --print-build-logs .#checks.aarch64-linux.documentation-site
       - name: Upload option browser preview
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -146,30 +159,64 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-  lifecycle:
+  vm:
+    name: ${{ matrix.vm.check == 'steam-packaging' && 'steam-packaging' || format('lifecycle ({0})', matrix.vm.check) }}
+    needs: plan
+    if: needs.plan.outputs.vm != '[]'
     # NixOS VM tests need /dev/kvm (not exposed on Namespace arm64 runners).
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        check: [fex-overlay-upgrade, firstboot-rekey, sep-lifecycle]
+        vm: ${{ fromJSON(needs.plan.outputs.vm) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
-      - run: nix build --no-link --print-build-logs '.#checks.aarch64-linux.${{ matrix.check }}'
+      - name: Run the NixOS VM test
+        env:
+          CHECK: ${{ matrix.vm.check }}
+        run: |
+          limits=()
+          if [[ $CHECK == steam-packaging ]]; then limits=(--max-jobs 2 --cores 4); fi
+          nix build --no-link --print-build-logs "${limits[@]}" ".#checks.aarch64-linux.$CHECK"
+      # The entry's name is the proof (scripts/vm-plan.py). Record it only for
+      # the derivation this job built.
+      - id: proof
+        env:
+          CHECK: ${{ matrix.vm.check }}
+          DRV: ${{ matrix.vm.drv }}
+        run: |
+          built=$(nix eval --raw ".#checks.aarch64-linux.$CHECK.drvPath")
+          if [[ $built == "$DRV" ]]; then
+            printf '%s\n' "$DRV" > vm-check-ok
+            echo 'record=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$CHECK built $built, the plan named $DRV; not recording the pass"
+          fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.proof.outputs.record == 'true'
+        with:
+          path: vm-check-ok
+          key: ${{ matrix.vm.key }}
   hardware:
-    needs: evaluate
-    if: needs.evaluate.outputs.packages != '[]'
+    needs: plan
+    if: needs.plan.outputs.packages != '[]'
     # FEX guest Mesa contains x86 code. All other hosted packages build on ARM.
-    runs-on: ${{ contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    # AURORA_NAMESPACE_CI sends it to Namespace x86; cache_inputs.py checks that label.
+    runs-on: >-
+      ${{ !contains(fromJSON('["fex-mesa","fex-mesa-edge"]'), matrix.package) && 'ubuntu-24.04-arm' ||
+          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          'namespace-profile-linux-amd64-build' || 'ubuntu-24.04' }}
     # Firefox takes hours on the 4-core runner.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
     permissions: &package-permissions
@@ -180,7 +227,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        package: ${{ fromJSON(needs.evaluate.outputs.packages) }}
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
     steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -193,6 +240,7 @@ jobs:
             auto-allocate-uids = true
             use-cgroups = true
             extra-system-features = uid-range
+            extra-sandbox-paths = /var/cache/aurora-ccache?
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Check isolated Flatpak build namespaces before fetching SDKs
@@ -213,8 +261,49 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
+      - name: Prepare kernel ccache directory
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        # The runner must own it: tar sets its mode and time when it restores the
+        # cache, and a failure there discards the restored cache.
+        run: sudo install -d -m 1777 -o "$(id -u)" -g "$(id -g)" /var/cache/aurora-ccache
+      - name: Restore persistent kernel ccache
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /var/cache/aurora-ccache
+          key: nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-
+            nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
+      - name: Ensure kernel ccache permissions for ephemeral build UIDs
+        if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
+        run: sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Build the pinned Aurora hardware package
-        run: nix build --max-jobs 1 --cores ${{ matrix.package == 'firefox' && 3 || runner.environment == 'self-hosted' && 8 || 4 }} --print-build-logs --json '.#packages.aarch64-linux.${{ matrix.package }}^*' > build.json
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          cores=$(nproc)
+          if [[ $PACKAGE == firefox ]]; then
+            cores=3
+          fi
+          echo "Build parallelism: $cores cores (nproc=$(nproc))"
+          nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
+      - name: Report kernel ccache usage and restore host ownership
+        if: (success() || failure()) && (matrix.package == 'kernel' || matrix.package == 'kernel-edge')
+        run: |
+          if [[ -d /var/cache/aurora-ccache ]]; then
+            sudo chown -R "$(id -u):$(id -g)" /var/cache/aurora-ccache || true
+            du -sh /var/cache/aurora-ccache || true
+            # Statistics add up across restored caches, so start the next run at zero.
+            CCACHE_DIR=/var/cache/aurora-ccache nix shell --inputs-from . nixpkgs#ccache \
+              -c sh -c 'ccache --show-stats && ccache --zero-stats' || true
+          fi
+      - name: Save persistent kernel ccache
+        if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /var/cache/aurora-ccache
+          key: nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-${{ github.run_id }}
       - name: Exercise graphics generation switch and rollback
         if: matrix.package == 'graphics'
         run: |
@@ -268,11 +357,16 @@ jobs:
   pool:
     # The cache verifier resolves this display name for both old and new runs.
     name: hardware (${{ matrix.package }})
-    needs: evaluate
-    if: needs.evaluate.outputs.pool != '[]'
+    needs: plan
+    if: needs.plan.outputs.pool != '[]'
     runs-on: >-
-      ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+      ${{ vars.AURORA_UBICLOUD_ARM64 == 'on' &&
+          github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
+          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm') ||
+          vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
+          matrix.package != 'firefox' && matrix.package != 'kde-desktop' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
     # Firefox needs the hosted swap setup on every event.
@@ -282,5 +376,5 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        package: ${{ fromJSON(needs.evaluate.outputs.pool) }}
+        package: ${{ fromJSON(needs.plan.outputs.pool) }}
     steps: *package-steps

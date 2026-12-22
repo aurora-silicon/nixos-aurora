@@ -25,6 +25,7 @@ EDGE_IMAGE_PACKAGES = ('fex-mesa-edge', 'flatpak-gl-edge', 'kernel-edge', 'mesa-
                        'ucm', 'aura', 'uboot', 'avd-fw', 'alsa-utils', 'lavapipe-edge', 'rusticl-edge',
                        'userpages-edge')
 GUEST_PACKAGES = {'fex-mesa', 'fex-mesa-edge'}
+SIGNED_CACHE = 'https://pkgs.aurorasilicon.org/nixos-aurora/cache'
 
 
 def image_packages(channel, desktop):
@@ -81,6 +82,12 @@ def older_firefox_runs(recent):
     return [cache_inputs.gh_json(f'{actions}/runs/{run_id}') for run_id in sorted(ids, reverse=True)]
 
 
+def in_signed_cache(outputs):
+    """Whether the public Aurora cache serves every output."""
+    return subprocess.run(['nix', 'path-info', '--store', SIGNED_CACHE, *outputs],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
 def import_build(commit, packages):
     expected = cache_inputs.expected_outputs()
     if not packages or not set(packages) <= expected.keys():
@@ -91,11 +98,24 @@ def import_build(commit, packages):
     # does not build foreign code on the ARM host or change Nix's trust policy.
     guests_available = set()
     for package in sorted(GUEST_PACKAGES.intersection(packages)):
-        cached = subprocess.run(['nix', 'copy', '--from', 'https://pkgs.aurorasilicon.org/nixos-aurora/cache',
+        cached = subprocess.run(['nix', 'copy', '--from', SIGNED_CACHE,
                                  *expected[package]['outputs']], capture_output=True, text=True)
         if cached.returncode == 0:
             guests_available.add(package)
             proofs.append({'package': package, 'source': 'signed-cache', 'expected': expected[package]})
+    # A package the signed cache already holds needs no artifact download: the
+    # image build substitutes only the outputs it uses, in parallel, and Nix
+    # checks the Aurora signature. verify-image-closure.py then treats these
+    # paths like any other signed path.
+    signed = set()
+    for package in packages:
+        if package not in GUEST_PACKAGES and in_signed_cache(expected[package]['outputs']):
+            signed.add(package)
+            proofs.append({'package': package, 'source': 'signed-cache', 'expected': expected[package]})
+            print(f'{package}: using the signed Aurora cache')
+    packages = [package for package in packages if package not in signed]
+    if not set(packages) - guests_available:
+        return {'schema': 1, 'commit': commit, 'inputs': proofs, 'narHashes': admitted_hashes}
     listing = cache_inputs.gh_json(
         f'repos/{REPOSITORY}/actions/workflows/checks.yml/runs?per_page=100')
     runs = sorted(listing['workflow_runs'], key=lambda run: run['id'], reverse=True)
