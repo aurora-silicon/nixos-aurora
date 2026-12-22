@@ -297,11 +297,11 @@ in {
   # Use the same libinput release and ordered patches as alarm-aurora.
   libinput = prev.libinput.overrideAttrs (old: let
     version = "1.32.0";
-    revision = "e6f68066b6ec52df195ec6c8cb1dfb26c45ea1e0";
+    revision = "be012da2ee6d1a734b73100db87d07a0ed69a33e";
     series = final.fetchurl {
       name = "alarm-aurora-${revision}.tar.gz";
       url = "https://codeload.github.com/aurora-silicon/alarm-aurora/tar.gz/${revision}";
-      hash = "sha256-yyFGjl4Q8HlyXUprynG+8iQefviUe/VS6YcOhpg6mr8=";
+      hash = "sha256-cJHyDXGiZHqgZXq4HPVwsPXjqYNuFcoDXVhnBLCSVOk=";
     };
   in {
     inherit version;
