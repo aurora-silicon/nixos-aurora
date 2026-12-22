@@ -332,17 +332,18 @@ def keep_open(path):
 
 
 def sync_renamed(path):
-    """Make a rename to path durable.
+    """Make a rename to path durable, while keep_open() still holds the replaced file.
 
-    On FAT a directory fsync does not write the renamed file's own entry, but
-    does write the freed blocks of the file it replaced. Sync the file first.
+    On FAT the directory fsync removes the old name, but does not write the
+    target's own entry; the file fsync does. In the other order both names can
+    own the same blocks on disk.
     """
+    sync_dir(path.parent)
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
-    sync_dir(path.parent)
 
 
 def replace_file(path, data):

@@ -1483,7 +1483,7 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.assertFalse(self.marker.exists())
 
     def assert_target_synced_first(self, run):
-        """After the rename over the live image, its own entry is synced before the directory."""
+        """After the rename over the live image, the directory is synced before its own entry."""
         events, replace, fsync = [], os.replace, os.fsync
 
         def rename(src, dst):
@@ -1503,13 +1503,13 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         with patch.object(os, 'replace', rename), patch.object(os, 'fsync', sync):
             run()
         start = next(i for i, event in enumerate(events) if event[0] == 'rename')
-        self.assertEqual(events[start:start + 3], [('rename', True), 'file', 'directory'], events)
+        self.assertEqual(events[start:start + 3], [('rename', True), 'directory', 'file'], events)
 
-    def test_direct_update_syncs_the_renamed_image_before_its_directory(self):
+    def test_direct_update_makes_the_renamed_image_durable(self):
         self.kernel('7.3')
         self.assert_target_synced_first(self.apply)
 
-    def test_commit_syncs_the_renamed_image_before_its_directory(self):
+    def test_commit_makes_the_renamed_image_durable(self):
         self.trial_setup()
         self.apply()
         self.trial_boot()
