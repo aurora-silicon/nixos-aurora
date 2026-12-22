@@ -13,16 +13,21 @@ file://` writes.
           every file under `cache/`.
   upload  verify the cross-job manifest digest (when provided) and re-validate
           every field of `plan.json`, copy every missing or mismatched NAR
-          (checked against FileHash and FileSize), then upload the narinfo
-          files, then `nix-cache-info` strictly last so a client never sees an
-          entry whose NAR is not present yet.
+          (checked against FileHash and FileSize), then upload the new or
+          changed narinfo files, then `nix-cache-info` strictly last so a
+          client never sees an entry whose NAR is not present yet.
 
 `upload` uses the AWS CLI with R2's S3 endpoint. It reads AWS_ACCESS_KEY_ID,
 AWS_SECRET_ACCESS_KEY, R2_ACCOUNT_ID, R2_BUCKET and R2_PREFIX from the
 environment and GH_TOKEN for authenticated release downloads (passed to curl
-via stdin config, never argv). The bucket is treated as single-writer, and
-existing NARs are skipped only when both listed size and object `sha256`
-metadata match the planned entry.
+via stdin config, never argv). The bucket is treated as single-writer.
+
+One bucket listing decides what is left to do. A narinfo whose listed size and
+MD5 (its ETag) equal the planned file is not uploaded again. It was uploaded
+only after its NAR had been verified, so that NAR is skipped when its listed
+size matches; every other existing NAR also needs matching `sha256` metadata.
+`upload --verify-all` trusts no earlier run: it checks every NAR's metadata and
+uploads every narinfo again (needed after a change of the metadata headers).
 """
 import argparse
 import concurrent.futures
@@ -316,10 +321,11 @@ class Bucket:
                     raise
                 time.sleep(base_delay * (2 ** (attempt - 1)))
 
-    def existing(self, folder):
+    def existing(self):
+        """{key: (size, ETag)} of every object below the prefix."""
         present = {}
         token = None
-        prefix = self.key(folder) + '/'
+        prefix = self.key('')
         while True:
             args = ['list-objects-v2', '--no-paginate', '--bucket', self.bucket, '--prefix', prefix]
             if token:
@@ -327,7 +333,7 @@ class Bucket:
             listed = self._run_retry(args).stdout
             page = json.loads(listed or '{}')
             for item in page.get('Contents', []):
-                present[item['Key']] = int(item['Size'])
+                present[item['Key']] = (int(item['Size']), item.get('ETag', '').strip('"'))
             if not page.get('IsTruncated'):
                 break
             token = page.get('NextContinuationToken')
@@ -380,7 +386,18 @@ def copy_nar(bucket, entry, work):
     return entry['size']
 
 
-def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None):
+def unchanged_metadata(bucket, cache, narinfos, present):
+    """Names of the narinfo files the bucket already holds byte for byte."""
+    unchanged = set()
+    for item in narinfos:
+        content = (cache / item['key']).read_bytes()
+        planned = (len(content), hashlib.md5(content, usedforsecurity=False).hexdigest())
+        if present.get(bucket.key(item['key'])) == planned:
+            unchanged.add(item['key'])
+    return unchanged
+
+
+def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None, verify_all=False):
     if expected_manifest_sha256 is not None:
         if not HEX64.fullmatch(expected_manifest_sha256):
             raise SystemExit('invalid --manifest-sha256')
@@ -397,16 +414,21 @@ def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None):
     if missing:
         raise SystemExit('upload needs ' + ', '.join(missing))
     bucket = Bucket(env['R2_ACCOUNT_ID'], env['R2_BUCKET'], env.get('R2_PREFIX', 'nixos-aurora/cache'))
-    present = bucket.existing('nar')
+    present = bucket.existing()
+    narinfos = data['metadata'][:-1]
+    cache_info = data['metadata'][-1]
+    unchanged = set() if verify_all else unchanged_metadata(bucket, cache, narinfos, present)
+    # NARs an earlier run verified before it uploaded the narinfo that names them.
+    verified = {parse((cache / name).read_text())[0]['URL'] for name in unchanged}
 
-    # Verify both listed size and stored sha256 metadata before skipping an existing NAR.
+    # Before skipping any other existing NAR, verify listed size and stored sha256 metadata.
     candidates = []
     todo = []
     for entry in data['nars']:
-        if present.get(bucket.key(entry['key'])) == entry['size']:
-            candidates.append(entry)
-        else:
+        if present.get(bucket.key(entry['key']), (None,))[0] != entry['size']:
             todo.append(entry)
+        elif entry['key'] not in verified:
+            candidates.append(entry)
     if candidates:
         def needs_replace(entry):
             length, stored_sha = bucket.head_sha256(entry['key'])
@@ -422,18 +444,18 @@ def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None):
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         copied = sum(pool.map(lambda entry: copy_nar(bucket, entry, work), todo))
 
-    # Upload all narinfo files after every NAR succeeded, then nix-cache-info strictly last.
-    narinfos = data['metadata'][:-1]
-    cache_info = data['metadata'][-1]
+    # Upload the narinfo files after every NAR succeeded, then nix-cache-info strictly last.
+    changed = [item for item in narinfos if item['key'] not in unchanged]
 
     def put_meta(item):
         path = cache / item['key']
         bucket.put(item['key'], path, item['content_type'], item['cache_control'], sha256_file(path))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(put_meta, narinfos))
+        list(pool.map(put_meta, changed))
     put_meta(cache_info)
-    print(f'Copied {copied / 1e9:.2f} GB of NARs and {len(data["metadata"])} metadata files to '
+    print(f'Copied {copied / 1e9:.2f} GB of NARs and {len(changed) + 1} metadata files '
+          f'({len(unchanged)} unchanged) to '
           f'{env["R2_BUCKET"]}/{bucket.prefix}')
 
 
@@ -450,6 +472,8 @@ def main():
     uploading.add_argument('--work', type=Path, required=True)
     uploading.add_argument('--jobs', type=int, default=6)
     uploading.add_argument('--manifest-sha256', help='expected SHA-256 digest of plan.json and cache/ from plan')
+    uploading.add_argument('--verify-all', action='store_true',
+                           help='check every NAR and upload every narinfo again, whatever an earlier run did')
     args = parser.parse_args()
     if args.command == 'plan':
         result = plan(args.cache, args.output)
@@ -458,7 +482,7 @@ def main():
         print(f'{len(result["metadata"]) - 1} narinfo files, {len(result["nars"])} NARs '
               f'({result["nar_bytes"] / 1e9:.2f} GB), manifest {result["manifest_sha256"][:12]}')
     else:
-        upload(args.plan, args.cache, args.work, args.jobs, args.manifest_sha256)
+        upload(args.plan, args.cache, args.work, args.jobs, args.manifest_sha256, args.verify_all)
 
 
 if __name__ == '__main__':
