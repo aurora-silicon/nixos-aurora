@@ -36,7 +36,7 @@ class KernelBuildCacheTests(unittest.TestCase):
 
         self.assertIn('uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830', hardware)
         self.assertIn(
-            "if: success() && contains(fromJSON('[\"kernel\",\"kernel-edge\",\"graphics\",\"flatpak-gl\"]'), matrix.package) "
+            "if: success() && contains(fromJSON('[\"kernel\",\"kernel-edge\",\"mesa\",\"graphics\",\"flatpak-gl\"]'), matrix.package) "
             "&& github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
             hardware,
         )
