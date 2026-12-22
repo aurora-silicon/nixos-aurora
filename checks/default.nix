@@ -28,6 +28,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   touchid-pam = import ./touchid-pam.nix { inherit pkgs nixpkgs self; };
   fex-overlay-upgrade = import ./fex-overlay-upgrade.nix { inherit pkgs; };
   flatpak-sandbox = import ./flatpak-sandbox.nix { inherit pkgs; };
+  flathub-remote = import ./flathub-remote.nix { inherit pkgs nixpkgs makeSystem; };
   fedora-parity = import ./fedora-parity.nix { inherit pkgs nixpkgs self; };
   gnome-topbar-schema = import ./gnome-topbar-schema.nix { inherit pkgs; };
   sep-kernel-transition = import ./sep-kernel-transition.nix { inherit pkgs imageProbe; };

@@ -435,6 +435,20 @@ overrides on a switch; Flatpak itself follows its other configuration.
 
 **Declared in:** [flatpak.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/flatpak.nix)
 
+## `aurora.flatpak.flathub.enable`
+
+Offer Flathub as a system-wide Flatpak remote, so GNOME Software and
+`flatpak install` find applications. Flatpak adds the remote once: it
+does not come back after `flatpak remote-delete flathub`, and an
+existing remote with that name is kept. False stops offering it, but
+does not remove a remote that was already added.
+
+**Type:** boolean
+
+**Default:** `config.aurora.desktop != "minimal"`
+
+**Declared in:** [flatpak.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/flatpak.nix)
+
 ## `aurora.flatpak.package`
 
 The aurora-flatpak-gl package to use.
