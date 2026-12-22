@@ -32,6 +32,16 @@
       makeEdgeSystem = desktop: (makeSystem desktop).extendModules {
         modules = [ { aurora.edge.enable = true; } ];
       };
+      # Several packages as one output, so one CI job builds what they share.
+      # Every output of each, so a change to one can reuse the others' headers.
+      packageFarm = farm: packages:
+        (pkgs.linkFarm farm (nixpkgs.lib.concatMapAttrs
+          (name: package: nixpkgs.lib.listToAttrs (map
+            (output: { name = "${name}-${output}"; value = package.${output}; })
+            package.outputs))
+          packages)).overrideAttrs (old: {
+          passthru = (old.passthru or { }) // { inherit packages; };
+        });
     in {
       overlays.default = import ./overlay.nix;
       nixosModules.image = ./modules/image.nix;
@@ -123,14 +133,34 @@
               "plasma-setup" "plasma-workspace" "powerdevil" "print-manager" "xdg-desktop-portal-kde"
             ] (name: self.nixosConfigurations.aurora-kde.pkgs.kdePackages.${name});
           in
-          # Every output, so a change to one package can reuse the others' headers.
-          (pkgs.linkFarm "aurora-kde-desktop" (nixpkgs.lib.concatMapAttrs
-            (name: package: nixpkgs.lib.listToAttrs (map
-              (output: { name = "${name}-${output}"; value = package.${output}; })
-              package.outputs))
-            packages)).overrideAttrs (old: {
-            passthru = (old.passthru or { }) // { inherit packages; };
-          });
+          packageFarm "aurora-kde-desktop" packages;
+        # nixpkgs' GNOME programs, which build differently here because they use
+        # Aurora's udisks, libinput, UPower and so on. cache.nixos.org has no
+        # copy of them.
+        gnome-desktop =
+          let
+            inherit (self.nixosConfigurations.aurora-gnome) config;
+            packages = nixpkgs.lib.genAttrs [
+              "evolution-data-server" "folks" "gdm" "gnome-bluetooth" "gnome-browser-connector"
+              "gnome-calendar" "gnome-contacts" "gnome-disk-utility" "gnome-music"
+              "gnome-online-accounts" "gnome-session" "grilo-plugins" "libmsgraph"
+              "localsearch" "nautilus" "papers" "sushi"
+            ] (name: self.nixosConfigurations.aurora-gnome.pkgs.${name}) // {
+              gvfs = config.services.gvfs.package;
+            };
+          in
+          packageFarm "aurora-gnome-desktop" packages;
+        # Small packages that every installed system uses. cpupower alone would
+        # make a Mac download and unpack the whole kernel source.
+        system-tools =
+          let inherit (self.nixosConfigurations.aurora-kde) config;
+          in packageFarm "aurora-system-tools" {
+            inherit (config.boot.kernelPackages) cpupower;
+            inherit (self.nixosConfigurations.aurora-kde.pkgs)
+              aurora-m5-platform-config aurora-touchid-rearm tiny-dfr;
+            upower = config.services.upower.package;
+            xwayland = config.programs.xwayland.package;
+          };
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;

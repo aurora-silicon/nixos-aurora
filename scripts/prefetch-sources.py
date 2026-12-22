@@ -82,6 +82,8 @@ NEEDS = {
     'gnome-topbar': [],  # vendored in this Git source
     'fwupd': [],  # nixpkgs' pinned release, with the local patch
     'kde-desktop': [],  # nixpkgs' pinned Plasma releases, with the local patches
+    'gnome-desktop': [],  # nixpkgs' pinned releases, rebuilt against Aurora overlay deps
+    'system-tools': ['kernel-aurora', 'aurora-touchid-rearm', 'upower-aurora'],
     'udisks': [],  # nixpkgs' pinned release, with the local patch
     'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
