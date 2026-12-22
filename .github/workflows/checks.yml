@@ -364,9 +364,9 @@ jobs:
           github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm') ||
+          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || contains(fromJSON('["kde-desktop","gnome-desktop"]'), matrix.package) && 'ubicloud-standard-16-arm') ||
           vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
-          matrix.package != 'firefox' && matrix.package != 'kde-desktop' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+          matrix.package != 'firefox' && !endsWith(matrix.package, '-desktop') && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'nscloud-ubuntu-24.04-arm64-32x64' || 'namespace-profile-linux-arm64-8x16') || 'ubuntu-24.04-arm' }}
     # Firefox needs the hosted swap setup on every event.
