@@ -26,6 +26,7 @@ PATCHES = [
     '1019-module-rtp-fix-the-sender-timestamp-alignment.patch',
     '1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch',
     '1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch',
+    '1022-module-raop-sink-always-start-the-session-of-a-running-s.patch',
 ]
 
 

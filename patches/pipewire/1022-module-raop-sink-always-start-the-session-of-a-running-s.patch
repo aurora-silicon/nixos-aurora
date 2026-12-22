@@ -1,0 +1,254 @@
+From 76f28bd1ce20f6c99fb530b2aeba40d9c178788e Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 22 Dec 2026 14:18:37 +1100
+Subject: [PATCH] module-raop-sink: always start the session of a running
+ stream
+
+RECORD was only sent from the SETUP reply, and only when the stream was
+running at that moment. A receiver that answered earlier never got one:
+the session was up, no audio was sent and nothing was logged until the
+sink was suspended and resumed.
+
+The same silence came from a restart before the receiver had answered
+TEARDOWN: the old session still counted as ready, so no new one was
+announced, and the TEARDOWN reply then cleaned up the only session.
+
+Send RECORD when the session is set up and the stream runs, whichever is
+last, and open the new session after a pending TEARDOWN is answered.
+
+Also wait, for at most 1 s, until the driver has run a cycle. Before that
+the announced rtptime was 0 or the time the driver last ran.
+
+With a receiver that takes 96 ms to answer TEARDOWN, 6 of 12 quick
+restarts went silent before this change and 0 of 12 after it.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-sink.c  | 65 +++++++++++++++++++++++++++++++--
+ src/modules/module-rtp/stream.c | 25 +++++++++++--
+ src/modules/module-rtp/stream.h |  4 ++
+ 3 files changed, 88 insertions(+), 6 deletions(-)
+
+diff --git a/src/modules/module-raop-sink.c b/src/modules/module-raop-sink.c
+index d5ac528..2c47f55 100644
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -155,6 +155,9 @@ PW_LOG_TOPIC(mod_topic, "mod." NAME);
+ #define RAOP_LATENCY_MS		250
+ /* OPTIONS .. RECORD must complete within this time */
+ #define SETUP_TIMEOUT_SEC	10
++/* how long RECORD waits for the audio clock to start: 100 * 10 ms */
++#define RECORD_WAIT_MSEC	10
++#define RECORD_WAIT_MAX		100
+ #define DEFAULT_LATENCY_MS	1500
+ 
+ #define MAX_CHANNELS		SPA_AUDIO_MAX_CHANNELS
+@@ -248,6 +251,8 @@ struct impl {
+ 	struct spa_source *control_source;
+ 	struct pw_timer feedback_timer;
+ 	struct pw_timer setup_timer;
++	struct pw_timer record_timer;
++	uint32_t record_waits;
+ 	const char *last_request;
+ 
+ 	uint16_t timing_port;
+@@ -270,6 +275,9 @@ struct impl {
+ 	unsigned int connected:1;
+ 	unsigned int ready:1;
+ 	unsigned int recording:1;
++	unsigned int record_sent:1;	/* RECORD sent in this session */
++	unsigned int teardown_sent:1;	/* waiting for the TEARDOWN reply */
++	unsigned int reconnect:1;	/* start a new session after it */
+ 
+ 	bool mute;
+ 	float volume;
+@@ -942,14 +950,38 @@ static int rtsp_record_reply(void *data, int status, const struct spa_dict *head
+ 	return rtsp_send(impl, "SET_PARAMETER", "text/parameters", progress, rtsp_log_reply_status);
+ }
+ 
++static int rtsp_do_record(struct impl *impl);
++
++static void on_record_timer(void *data)
++{
++	struct impl *impl = data;
++	rtsp_do_record(impl);
++}
++
++/* Start the session once it is set up, the stream runs and its clock has a
++ * time to announce, whichever comes last. */
+ static int rtsp_do_record(struct impl *impl)
+ {
+ 	int res;
+ 	uint16_t seq;
+ 	uint32_t rtptime;
+ 
+-	if (!impl->ready || impl->recording)
++	if (!impl->ready || impl->record_sent || impl->teardown_sent)
+ 		return 0;
++	/* stream_open_connection() tries again when the stream starts */
++	if (rtp_stream_get_state(impl->stream, NULL) != PW_STREAM_STATE_STREAMING)
++		return 0;
++
++	pw_timer_queue_cancel(&impl->record_timer);
++	if (!rtp_stream_has_time(impl->stream) &&
++	    impl->record_waits < RECORD_WAIT_MAX) {
++		impl->record_waits++;
++		return pw_timer_queue_add(impl->timer_queue, &impl->record_timer,
++				NULL, RECORD_WAIT_MSEC * SPA_NSEC_PER_MSEC,
++				on_record_timer, impl);
++	}
++	impl->record_waits = 0;
++	impl->record_sent = true;
+ 
+ 	seq = rtp_stream_get_seq(impl->stream);
+ 	rtptime = rtp_stream_get_time(impl->stream, &impl->rate);
+@@ -1502,6 +1534,10 @@ static void rtsp_connected(void *data)
+ static void connection_cleanup(struct impl *impl)
+ {
+ 	impl->ready = false;
++	impl->recording = false;
++	impl->record_sent = false;
++	impl->teardown_sent = false;
++	impl->record_waits = 0;
+ 	if (impl->server_source != NULL) {
+ 		pw_loop_destroy_source(impl->loop, impl->server_source);
+ 		impl->server_source = NULL;
+@@ -1528,6 +1564,7 @@ static void connection_cleanup(struct impl *impl)
+ 	}
+ 	pw_timer_queue_cancel(&impl->feedback_timer);
+ 	pw_timer_queue_cancel(&impl->setup_timer);
++	pw_timer_queue_cancel(&impl->record_timer);
+ 
+ 	free(impl->auth_method);
+ 	impl->auth_method = NULL;
+@@ -1611,6 +1648,13 @@ static int rtsp_do_connect(struct impl *impl)
+ 	uint32_t session_id;
+ 	int res;
+ 
++	/* The old session is still being closed. Its reply cleans up, start the
++	 * new one after that. */
++	if (impl->teardown_sent) {
++		impl->reconnect = true;
++		return 0;
++	}
++
+ 	/* the session has to reach RECORD within SETUP_TIMEOUT_SEC */
+ 	if (!impl->ready) {
+ 		pw_timer_queue_cancel(&impl->setup_timer);
+@@ -1642,25 +1686,30 @@ static int rtsp_teardown_reply(void *data, int status, const struct spa_dict *he
+ {
+ 	struct impl *impl = data;
+ 	const char *str;
++	bool reconnect = impl->reconnect;
+ 
+ 	pw_log_info("teardown status: %d", status);
+ 
++	impl->reconnect = false;
+ 	connection_cleanup(impl);
+ 
+ 	if ((str = spa_dict_lookup(headers, "Connection")) != NULL) {
+ 		if (spa_streq(str, "close"))
+ 			pw_rtsp_client_disconnect(impl->rtsp);
+ 	}
+-	return 0;
++	return reconnect ? rtsp_do_connect(impl) : 0;
+ }
+ 
+ static int rtsp_do_teardown(struct impl *impl)
+ {
+ 	impl->recording = false;
++	impl->reconnect = false;
++	pw_timer_queue_cancel(&impl->record_timer);
+ 
+-	if (!impl->ready)
++	if (!impl->ready || impl->teardown_sent)
+ 		return 0;
+ 
++	impl->teardown_sent = true;
+ 	return rtsp_send(impl, "TEARDOWN", NULL, NULL, rtsp_teardown_reply);
+ }
+ 
+@@ -1748,10 +1797,19 @@ static void stream_param_changed(void *data, uint32_t id, const struct spa_pod *
+ 	}
+ }
+ 
++static void stream_open_connection(void *data, int *result)
++{
++	struct impl *impl = data;
++	/* The receiver can have answered SETUP before the stream was running,
++	 * without this nothing would start the session. */
++	rtsp_do_record(impl);
++}
++
+ static const struct rtp_stream_events stream_events = {
+ 	RTP_VERSION_STREAM_EVENTS,
+ 	.destroy = stream_destroy,
+ 	.report_error = stream_report_error,
++	.open_connection = stream_open_connection,
+ 	.param_changed = stream_param_changed,
+ 	.send_packet = stream_send_packet
+ };
+@@ -1787,6 +1845,7 @@ static const struct pw_proxy_events core_proxy_events = {
+ static void impl_destroy(struct impl *impl)
+ {
+ 	pw_timer_queue_cancel(&impl->setup_timer);
++	pw_timer_queue_cancel(&impl->record_timer);
+ 
+ 	if (impl->stream)
+ 		rtp_stream_destroy(impl->stream);
+diff --git a/src/modules/module-rtp/stream.c b/src/modules/module-rtp/stream.c
+index b55b76f..ae8c1aa 100644
+--- a/src/modules/module-rtp/stream.c
++++ b/src/modules/module-rtp/stream.c
+@@ -1076,14 +1076,33 @@ uint64_t rtp_stream_get_time(struct rtp_stream *s, uint32_t *rate)
+ 	struct impl *impl = (struct impl*)s;
+ 	struct spa_io_position *pos = impl->io_position;
+ 
+-	if (pos == NULL)
+-		return -EIO;
+-
+ 	*rate = impl->rate;
++	if (pos == NULL || pos->clock.rate.denom == 0)
++		return 0;
++
+ 	return pos->clock.position * impl->rate *
+ 		pos->clock.rate.num / pos->clock.rate.denom + impl->ts_align;
+ }
+ 
++bool rtp_stream_has_time(struct rtp_stream *s)
++{
++	struct impl *impl = (struct impl*)s;
++	struct spa_io_position *pos = impl->io_position;
++
++	uint64_t cycle, now;
++
++	if (pos == NULL || pos->clock.rate.denom == 0 || pos->clock.nsec == 0)
++		return false;
++
++	/* A driver that was idle still has the time of its last cycle here, that
++	 * can be long ago. */
++	cycle = pos->clock.duration * SPA_NSEC_PER_SEC *
++		pos->clock.rate.num / pos->clock.rate.denom;
++	now = pw_stream_get_nsec(impl->stream);
++
++	return now < pos->clock.nsec + 2 * cycle;
++}
++
+ uint16_t rtp_stream_get_seq(struct rtp_stream *s)
+ {
+ 	struct impl *impl = (struct impl*)s;
+diff --git a/src/modules/module-rtp/stream.h b/src/modules/module-rtp/stream.h
+index 2c6e6de..0befdba 100644
+--- a/src/modules/module-rtp/stream.h
++++ b/src/modules/module-rtp/stream.h
+@@ -70,6 +70,10 @@ uint64_t rtp_stream_get_nsec(struct rtp_stream *s);
+ 
+ uint64_t rtp_stream_get_time(struct rtp_stream *s, uint32_t *rate);
+ 
++/* false while the driver is not running, rtp_stream_get_time() is 0 or the
++ * time of an earlier cycle then */
++bool rtp_stream_has_time(struct rtp_stream *s);
++
+ uint16_t rtp_stream_get_seq(struct rtp_stream *s);
+ 
+ size_t rtp_stream_get_mtu(struct rtp_stream *s);
