@@ -30,7 +30,7 @@ in
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
-    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./m5-platform.nix
+    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./control.nix ./m5-platform.nix
     ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
@@ -158,8 +158,11 @@ in
     systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
       serviceConfig.ExecStartPre = lib.mkAfter [
         "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          # A saved 'aurora-control notch on' wins. Every write is a display
+          # commit, so a notch that is hidden already is left alone.
+          if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi
           for f in /sys/class/drm/card*-eDP-*/notch; do
-            if [ -e "$f" ]; then echo hidden > "$f"; fi
+            if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi
           done
         ''}"
       ];
