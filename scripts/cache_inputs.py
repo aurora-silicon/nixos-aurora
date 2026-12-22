@@ -32,10 +32,10 @@ def ubicloud_label(package):
 # Namespace runners auto-disable Nix sandboxing, which leaks Ubuntu's
 # /etc/os-release into plasma-workspace's CMake (tripping UBUNTU_PACKAGEKIT
 # alongside GLIBC_LOCALE_PREGENERATED) and stalls udisks's build. So udisks
-# stays on hosted runners, and checks.yml sends kde-desktop only to Ubicloud,
-# which keeps the sandbox, or to a hosted runner.
+# stays on hosted runners, and checks.yml sends kde-desktop and gnome-desktop only
+# to Ubicloud, which keeps the sandbox, or to a hosted runner.
 GCP_PACKAGES = frozenset({
-    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-shell',
+    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-desktop', 'gnome-shell',
     'kde-desktop', 'kernel', 'lavapipe', 'libfprint',
     'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
     'networkmanager', 'pipewire', 'plymouth', 'rusticl',
