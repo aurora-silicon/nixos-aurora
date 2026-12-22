@@ -224,6 +224,20 @@ in
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
+    # Use Fedora's zram sizing on desktops that have no configured disk swap.
+    zramSwap = lib.mkIf (config.aurora.desktop != "minimal" && config.swapDevices == [ ]) {
+      enable = lib.mkDefault true;
+      memoryPercent = lib.mkDefault 100;
+      memoryMax = lib.mkDefault (8 * 1024 * 1024 * 1024);
+    };
+    # NixOS runs systemd-oomd but gives it nothing to watch. Let it end the app
+    # that fills swap or stalls the system, and only apps: the compositor runs
+    # in session.slice. Same settings as Fedora's aurora-platform and ALARM's
+    # aurora-system-fixes.
+    systemd.user.slices.app.sliceConfig = lib.mkIf (config.aurora.desktop != "minimal") {
+      ManagedOOMMemoryPressure = lib.mkDefault "kill";
+      ManagedOOMSwap = lib.mkDefault "kill";
+    };
     # Desktop images can print, as the stock NixOS graphical installer's
     # configuration does (services.printing for every desktop choice): without
     # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
