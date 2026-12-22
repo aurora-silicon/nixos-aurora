@@ -1,6 +1,33 @@
-{ lib, callPackage, path, writeText, llvmPackages, openssl, binutils, aurora-bindgen
+{ lib, callPackage, path, writeText, writeShellScriptBin, ccache, llvmPackages, openssl, binutils, aurora-bindgen, apfsEngine
 , src, pin, kernelCtxrExecmem, kernelDtbAbi, kernelPatches ? [ ], configDir ? ../kernel }:
 let
+  # Single-word compiler wrapper so Kbuild and rust/Makefile see one CC token.
+  # Uses the CI ccache directory when the Nix sandbox exposes it and it is
+  # writable; otherwise (user builds, Hydra-style builders) it execs clang
+  # directly, so the compiled objects are the same either way.
+  #
+  # nixpkgs compiles from inside the dev output, whose store path changes with
+  # every pin and would change every cache key. Name the sources by a fixed
+  # link instead (configurePhase), with or without a cache. CCACHE_BASEDIR
+  # would make these paths relative, which -fmacro-prefix-map does not strip,
+  # and a cached kernel would differ from an uncached one.
+  auroraKernelCc = writeShellScriptBin "aurora-kernel-cc" ''
+    if [ -n "''${AURORA_KERNEL_SOURCE:-}" ]; then
+      set -- "''${@//"$AURORA_KERNEL_SOURCE"/"$AURORA_KERNEL_SOURCE_LINK"}"
+    fi
+    if [ -d /var/cache/aurora-ccache ] && [ -w /var/cache/aurora-ccache ]; then
+      export CCACHE_DIR=/var/cache/aurora-ccache
+      export CCACHE_MAXSIZE=5G
+      export CCACHE_COMPRESSION=true
+      export CCACHE_COMPRESSIONLEVEL=6
+      export CCACHE_COMPILERCHECK=content
+      export CCACHE_NOHASHDIR=true
+      export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed
+      export CCACHE_UMASK=000
+      exec ${ccache}/bin/ccache ${llvmPackages.clang-unwrapped}/bin/clang "$@"
+    fi
+    exec ${llvmPackages.clang-unwrapped}/bin/clang "$@"
+  '';
   releaseSuffix = "-${builtins.substring 0 12 pin.commit}";
   kernelRelease = pin.version + releaseSuffix;
   stableFile = path: writeText (builtins.baseNameOf path) (builtins.readFile path);
@@ -47,6 +74,7 @@ let
         # Installed generations check Aura compatibility and record the DT ABI.
         auroraCtxrExecmem = kernelCtxrExecmem;
         auroraDtbAbi = kernelDtbAbi;
+        auroraModuleCertificates = true;
         # The oldest aurora-avd-firmware this kernel's device trees work with
         # (modules/platform.nix checks it). The T8122 (M3) tree maps the CM3
         # SRAM at +0x90000 (linux#2586), which only the 64 KiB v4 image of
@@ -67,6 +95,8 @@ let
       # alarm-aurora. NixOS policy and owner overrides take precedence.
       configurePhase = ''
         runHook preConfigure
+        export AURORA_KERNEL_SOURCE="$PWD" AURORA_KERNEL_SOURCE_LINK="$NIX_BUILD_TOP/source"
+        ln -s -- "$PWD" "$AURORA_KERNEL_SOURCE_LINK"
         # nixpkgs retains this tree beside source/ in the development output.
         # Its postInstall move must not target the build directory itself.
         export buildRoot="$NIX_BUILD_TOP/build"
@@ -78,7 +108,7 @@ let
           ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
-        make "''${makeFlags[@]}" prepare
+        make -j"$NIX_BUILD_CORES" "''${makeFlags[@]}" prepare
         test "$(cat "$buildRoot/include/config/kernel.release")" = ${kernelRelease}
         buildFlags+=("KBUILD_BUILD_TIMESTAMP=$(date -u -d @$SOURCE_DATE_EPOCH)")
       '';
@@ -105,56 +135,30 @@ let
         make "''${makeFlags[@]}" certs/
         "$buildRoot/certs/extract-cert" "" "$TMPDIR/aurora-empty-cert"
       '';
-      # Kbuild signs the modules with the key this build puts in the kernel, as on
-      # ALARM and Fedora. nixpkgs' kmodigest signatures need CRYPTO_ECDSA and their
-      # certificates in the image, which this configuration doesn't have.
-      makeFlags = lib.filter (flag: !lib.hasPrefix "cmd_sign=" flag) old.makeFlags;
-      # INSTALL_MOD_STRIP strips each module before it's signed; stripping it again
-      # would drop the signature.
+      # apfs (aurora-silicon/apfs kmod/): the engine is pkgs/apfs-engine.nix; the
+      # C glue is built and linked against this tree, like the in-tree modules.
+      postBuild = (old.postBuild or "") + ''
+        cp -r ${apfsEngine}/share/kmod "$TMPDIR/apfs-kmod"
+        chmod -R u+w "$TMPDIR/apfs-kmod"
+        cp ${apfsEngine}/lib/libapfs_kmod.a "$TMPDIR/apfs-kmod/"
+        make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" -j"$NIX_BUILD_CORES" modules
+      '';
+      # Keep commonMakeFlags' kmodigest rule for both builds. Kbuild strips
+      # before signing. A second strip during fixup truncates the PKCS#7 trailer.
       stripExclude = old.stripExclude ++ [ "*.ko" ];
-      # nixpkgs folds each module's kmodigest certificate into modules.cer, so give
-      # it empty ones. The signatures are checked here, before nixpkgs' make clean
-      # removes the build's certificate (and its key) from the build tree.
       postInstall = ''
         if [[ -v modules ]]; then
           moddir="$modules/lib/modules/${old.passthru.modDirVersion}"
-          (cd -- "$moddir" && sed 's/$/.cer/' modules.order | xargs -r -d'\n' touch --)
-          if [[ -n $(find "$moddir" -name '*.ko' -print -quit) ]] &&
-              grep -qx 'CONFIG_MODULE_SIG=y' "$buildRoot/.config"; then
-            # Every module's signature verifies against the certificate built into
-            # this kernel. sign-file appends a PKCS#7 blob, its 12-byte
-            # module_signature (sig_len big-endian in the last 4) and a 28-byte marker.
-            # modinfo can't read the signer: nixpkgs' kmod has no OpenSSL.
-            cert="$buildRoot/certs/signing_key.x509"
-            if [[ ! -f $cert ]]; then
-              echo "no module signing certificate at $cert" >&2
-              exit 1
-            fi
-            openssl=${lib.getBin openssl}/bin/openssl
-            "$openssl" x509 -inform DER -in "$cert" -out "$TMPDIR/aurora-module-cert.pem"
-            serial=$("$openssl" x509 -inform DER -in "$cert" -noout -serial | cut -d= -f2)
-            signed=0 bad=0
-            while IFS= read -r -d "" ko; do
-              if [[ "$(tail -c 28 "$ko")" == "~Module signature appended~" ]]; then
-                size=$(stat -c %s "$ko")
-                siglen=$(tail -c 32 "$ko" | head -c 4 | od -An -tu4 --endian=big | tr -d ' ')
-                tail -c $((siglen + 40)) "$ko" | head -c "$siglen" > "$TMPDIR/aurora-module-sig"
-                head -c $((size - siglen - 40)) "$ko" > "$TMPDIR/aurora-module-body"
-                if "$openssl" cms -verify -binary -inform DER -in "$TMPDIR/aurora-module-sig" \
-                    -content "$TMPDIR/aurora-module-body" -certfile "$TMPDIR/aurora-module-cert.pem" \
-                    -nointern -noverify -out /dev/null 2>/dev/null; then
-                  signed=$((signed + 1))
-                  continue
-                fi
-              fi
-              echo "module not signed by the built-in certificate: $ko" >&2
-              bad=$((bad + 1))
-            done < <(find "$moddir" -name '*.ko' -print0)
-            rm -f -- "$TMPDIR"/aurora-module-{cert.pem,sig,body}
-            echo "modules signed by the built-in certificate (serial $serial): $signed, other: $bad"
-            if (( bad > 0 )); then
-              exit 1
-            fi
+          make "''${makeFlags[@]}" M="$TMPDIR/apfs-kmod" INSTALL_MOD_PATH="$modules" \
+            INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
+          test -s "$moddir/extra/apfs.ko"
+          test -s "$moddir/extra/apfs.ko.cer"
+          # External modules_install leaves modules.order unchanged. Include
+          # APFS in nixpkgs' ordered modules.cer and depmod's in-tree count.
+          echo extra/apfs.ko >> "$moddir/modules.order"
+          if [[ -r "$buildRoot/System.map" ]]; then
+            depmod -ae -F "$buildRoot/System.map" -b "$modules" "${old.passthru.modDirVersion}"
+            grep -qE '(^|/)extra/apfs\.ko:' "$moddir/modules.dep"
           fi
         fi
       '' + (old.postInstall or "") + ''
@@ -172,7 +176,7 @@ in lib.makeOverridable buildKernel {
   # Keep the native wrapped host compiler for host tools/RPATHs;
   # compile the Apple kernel and Rust bindings with pinned LLVM.
   extraMakeFlags = [ "LLVM=1" "LOCALVERSION=${releaseSuffix}" "HOSTLDFLAGS=-fuse-ld=bfd -Wl,-rpath,${lib.getLib openssl}/lib"
-    "CC=${llvmPackages.clang-unwrapped}/bin/clang"
+    "CC=${auroraKernelCc}/bin/aurora-kernel-cc"
     "LD=${llvmPackages.lld}/bin/ld.lld"
     "AR=${llvmPackages.llvm}/bin/llvm-ar"
     "NM=${llvmPackages.llvm}/bin/llvm-nm"
@@ -184,6 +188,12 @@ in lib.makeOverridable buildKernel {
     "CFLAGS_KERNEL=-I${lib.getLib llvmPackages.clang-unwrapped}/lib/clang/${lib.versions.major llvmPackages.clang-unwrapped.version}/include"
   ];
   extraMeta.branch = lib.versions.majorMinor pin.version;
-  features.rust = true;
+  # nixpkgs' generic kernel builder sets efiBootStub; this builder does not.
+  # NixOS's systemd-boot module refuses kernels without it, so declare it
+  # from the config (passthru only: the kernel's output does not change).
+  features = {
+    rust = true;
+    efiBootStub = (baseConfig.CONFIG_EFI_STUB or "n") == "y";
+  };
   inherit kernelPatches;
 }

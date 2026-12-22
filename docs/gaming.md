@@ -10,7 +10,7 @@ programs.steam.enable = true;
 
 The overlay replaces `pkgs.steam` with Aurora's native ARM64 client launcher inside the Steam FHS environment. Its first run downloads Valve's client into the user's home. The module removes the unsupported x86-only 32-bit graphics/audio setup on ARM64. `programs.steam.extest.enable` is unsupported.
 
-The Steam package includes both `steam` and `aurora-play`. Aurora Play lists installed games, launches them through Steam and manages MangoHud settings for discovered native Proton tools. There is no separate Aurora Play package.
+The Steam package includes `steam`, `aurora-play`, `aurora-fex-vk` and `aurora-core-pin`. Aurora Play lists installed games, launches them through Steam and manages MangoHud settings for discovered native Proton tools. `aurora-fex-vk` exposes the host ARM64 Borealis Vulkan ICD for FEX Vulkan thunks inside `SteamLinuxRuntime_4`, and `aurora-core-pin` pins latency-critical game/render threads on heterogeneous Apple Silicon CPUs. There is no separate Aurora Play package.
 
 ## GameMode
 
@@ -18,7 +18,7 @@ Games that Steam starts run under GameMode: Aurora's `steam` starts a watcher th
 
 ## Native Proton
 
-Steam includes `pkgs.aurora-proton`, also available as `packages.aarch64-linux.proton`. This is pinned ARM64 GE-Proton with Aurora's Wine SME signal-frame fix. Its ARM64EC and WOW64 DLLs and Unix libraries are built from the same FEX revision as `pkgs.fex`. Select `Aurora-Proton11-9` in a game's Steam Compatibility settings.
+Steam includes `pkgs.aurora-proton`, also available as `packages.aarch64-linux.proton`. This is pinned ARM64 GE-Proton with Aurora's Wine SME signal-frame fix, Borealis `vkd3d-proton` (`d3d12.dll` and `d3d12core.dll`) patches, and ARM64EC/WOW64 DLLs and Unix libraries built from the same FEX revision as `pkgs.fex`. Select `Aurora-Proton11-9` in a game's Steam Compatibility settings.
 
 The launcher creates a writable copy under `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<package-revision>`. Updates retain older copies and user settings. A nonempty `STEAM_EXTRA_COMPAT_TOOLS_PATHS` environment value takes precedence. To disable the bundled tool:
 

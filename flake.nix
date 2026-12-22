@@ -26,7 +26,7 @@
       makeSystem = desktop: nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [ apple-silicon.nixosModules.default self.nixosModules.default self.nixosModules.installed
-          { nixpkgs.overlays = overlays; aurora.desktop = desktop; }
+          { nixpkgs.overlays = overlays; aurora.desktop = desktop; nix.registry.nixpkgs.flake = nixpkgs.lib.mkDefault nixpkgs; }
           ./modules/image.nix ];
       };
       makeEdgeSystem = desktop: (makeSystem desktop).extendModules {
@@ -58,9 +58,11 @@
       packages.${system} = {
         inherit (pkgs)
           plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
-          fex steam mesa mutter aurora-bless power-profiles-daemon
+          fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
-          gnome-settings-daemon gnome-control-center fwupd;
+          gnome-settings-daemon gnome-shell gnome-initial-setup
+          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp;
+        gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
@@ -104,7 +106,30 @@
         fex-mesa-edge = pkgs.auroraEdgePackages.aurora-fex-mesa;
         flatpak-gl = pkgs.aurora-flatpak-gl;
         flatpak-gl-edge = pkgs.auroraEdgePackages.aurora-flatpak-gl;
-        kwin = pkgs.kdePackages.kwin;
+        # The desktop profiles patch their own shell (trackpad-kde,
+        # trackpad-gnome). Export what they install, not the plain overlay's
+        # build, or images and installed systems compile these from source.
+        # checks/desktop-cache.nix compares the two.
+        networkmanager = self.nixosConfigurations.aurora-kde.config.networking.networkmanager.package;
+        inherit (self.nixosConfigurations.aurora-gnome.pkgs) gnome-control-center;
+        # One output, so one job builds kwin and plasma-workspace once for all
+        # the packages that need them. The cache still serves each on its own.
+        kde-desktop =
+          let
+            packages = nixpkgs.lib.genAttrs [
+              "bluedevil" "discover" "kdeplasma-addons" "kinfocenter" "ksystemstats" "kwin"
+              "plasma-browser-integration" "plasma-desktop" "plasma-login-manager" "plasma-pa"
+              "plasma-setup" "plasma-workspace" "powerdevil" "print-manager" "xdg-desktop-portal-kde"
+            ] (name: self.nixosConfigurations.aurora-kde.pkgs.kdePackages.${name});
+          in
+          # Every output, so a change to one package can reuse the others' headers.
+          (pkgs.linkFarm "aurora-kde-desktop" (nixpkgs.lib.concatMapAttrs
+            (name: package: nixpkgs.lib.listToAttrs (map
+              (output: { name = "${name}-${output}"; value = package.${output}; })
+              package.outputs))
+            packages)).overrideAttrs (old: {
+            passthru = (old.passthru or { }) // { inherit packages; };
+          });
         bankstown = pkgs.bankstown-lv2;
         neo-platform = pkgs.aurora-neo-platform-config;
         camera-denoise = pkgs.aurora-camera-denoise;

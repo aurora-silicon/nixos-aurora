@@ -182,9 +182,9 @@ class R2CacheMirrorTests(unittest.TestCase):
             def key(self, name):
                 return f'{self.prefix}/{name}'
 
-            def existing(self, folder):
+            def existing(self):
                 # Same size as planned entry, but head_sha256 returns a mismatch so it must be replaced.
-                return {f'{self.prefix}/nar/{FILE_HASH}.nar.zst': 599}
+                return {f'{self.prefix}/nar/{FILE_HASH}.nar.zst': (599, 'e')}
 
             def head_sha256(self, name):
                 head_calls.append(name)
@@ -211,28 +211,97 @@ class R2CacheMirrorTests(unittest.TestCase):
         self.assertEqual(head_calls, [f'nar/{FILE_HASH}.nar.zst'])
         self.assertEqual(put_order, [f'nar/{FILE_HASH}.nar.zst', NAME, 'nix-cache-info'])
 
+    def run_upload(self, present, heads=None, **options):
+        """Upload the planned cache to a bucket holding `present`; return (head calls, copies and puts)."""
+        calls, writes = [], []
+
+        class FakeBucket:
+            def __init__(self, account, bucket, prefix):
+                self.prefix = prefix
+
+            def key(self, name):
+                return f'{self.prefix}/{name}'
+
+            def existing(self):
+                return {self.key(name): value for name, value in present.items()}
+
+            def head_sha256(self, name):
+                calls.append(name)
+                return (heads or {}).get(name, (None, None))
+
+            def put(self, name, path, content_type, cache_control, sha256):
+                writes.append(name)
+
+        def fake_copy(bucket, entry, work):
+            writes.append(entry['key'])
+            return entry['size']
+
+        env = {
+            'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's',
+            'R2_ACCOUNT_ID': 'a' * 32, 'R2_BUCKET': 'aurora-pkgs', 'GH_TOKEN': 'tok',
+        }
+        with mock.patch.dict(module.os.environ, env), mock.patch.object(module, 'Bucket', FakeBucket), \
+                mock.patch.object(module, 'copy_nar', side_effect=fake_copy):
+            module.upload(self.root / 'out/plan.json', self.root / 'out/cache', self.root / 'work', 1, **options)
+        return calls, writes
+
+    def test_upload_skips_what_the_bucket_already_holds(self):
+        module.plan(self.cache, self.root / 'out')
+        nar = f'nar/{FILE_HASH}.nar.zst'
+        content = (self.root / 'out/cache' / NAME).read_bytes()
+        same = (len(content), module.hashlib.md5(content).hexdigest())
+        good = {nar: (599, FILE_SHA256)}
+        everything = [NAME, 'nix-cache-info']
+        cases = {
+            'nothing changed': ({NAME: same, nar: (599, 'e')}, {}, [], ['nix-cache-info']),
+            'new narinfo, NAR verified by its metadata': ({nar: (599, 'e')}, {}, [nar], everything),
+            'narinfo with other content': ({NAME: (same[0], '0' * 32), nar: (599, 'e')}, {}, [nar], everything),
+            'narinfo with another size': ({NAME: (1, same[1]), nar: (599, 'e')}, {}, [nar], everything),
+            'NAR gone': ({NAME: same}, {}, [], [nar, 'nix-cache-info']),
+            'NAR with another size': ({NAME: same, nar: (598, 'e')}, {}, [], [nar, 'nix-cache-info']),
+            'empty bucket': ({}, {}, [], [nar, *everything]),
+            'verify all': ({NAME: same, nar: (599, 'e')}, {'verify_all': True}, [nar], everything),
+        }
+        for label, (present, options, heads, writes) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.run_upload(present, good, **options), (heads, writes))
+
     def test_bucket_pagination_and_retry(self):
         bucket = module.Bucket('a' * 32, 'aurora-pkgs', 'nixos-aurora/cache')
         pages = [
             subprocess.CalledProcessError(1, ['aws']),
             subprocess.CompletedProcess(['aws'], 0, stdout=json.dumps({
-                'Contents': [{'Key': 'nixos-aurora/cache/nar/a', 'Size': 10}],
+                'Contents': [{'Key': 'nixos-aurora/cache/a.narinfo', 'Size': 10, 'ETag': '"0a"'}],
                 'IsTruncated': True,
                 'NextContinuationToken': 'tok2',
             })),
             subprocess.CompletedProcess(['aws'], 0, stdout=json.dumps({
-                'Contents': [{'Key': 'nixos-aurora/cache/nar/b', 'Size': 20}],
+                'Contents': [{'Key': 'nixos-aurora/cache/nar/b', 'Size': 20, 'ETag': '"0b"'}],
                 'IsTruncated': False,
             })),
         ]
         with mock.patch.object(module.time, 'sleep'):
             with mock.patch.object(module.subprocess, 'run', side_effect=pages):
-                found = bucket.existing('nar')
-        self.assertEqual(found, {'nixos-aurora/cache/nar/a': 10, 'nixos-aurora/cache/nar/b': 20})
+                found = bucket.existing()
+        self.assertEqual(found, {
+            'nixos-aurora/cache/a.narinfo': (10, '0a'), 'nixos-aurora/cache/nar/b': (20, '0b')})
 
     def test_publish_cache_inherits_secrets_for_deploy_cache_r2_mirror(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/publish-cache.yml').read_text()
         self.assertIn('uses: ./.github/workflows/deploy-cache.yml\n    secrets: inherit\n', workflow)
+
+    def test_plan_normalizes_bare_nix_cache_info_with_priority_50(self):
+        (self.cache / 'nix-cache-info').write_text('StoreDir: /nix/store\n')
+        module.plan(self.cache, self.root / 'out-norm')
+        self.assertEqual(
+            (self.root / 'out-norm/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 50\n',
+        )
+
+    def test_plan_rejects_nix_cache_info_without_store_dir(self):
+        (self.cache / 'nix-cache-info').write_text('Priority: 50\n')
+        with self.assertRaisesRegex(ValueError, 'StoreDir: /nix/store'):
+            module.plan(self.cache, self.root / 'out-bad')
 
 
 if __name__ == '__main__':

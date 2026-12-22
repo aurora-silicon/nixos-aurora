@@ -37,8 +37,19 @@ let
     text = builtins.readFile ./99-aurora-mthp-2m.conf;
   };
   udevadm = "${config.systemd.package}/bin/udevadm";
+  gpuReady = pkgs.writeShellScript "aurora-gpu-ready" (''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.kmod config.systemd.package ]}
+  '' + lib.removePrefix "#!/bin/bash\n" (builtins.readFile ./aurora-gpu-ready.sh));
+  plasmaLogin = config.services.displayManager.plasma-login-manager.enable or false;
+  dmEnabled = config.services.displayManager.enable or false;
+  greetdEnabled = config.services.greetd.enable or false;
+  gpuReadyGate = {
+    wants = [ "aurora-gpu-ready.service" ];
+    after = [ "aurora-gpu-ready.service" ];
+  };
 in
 {
+  imports = [ ./kernel-image.nix ];
   options.aurora.hardware = {
     edge = lib.mkOption {
       type = lib.types.bool;
@@ -168,6 +179,8 @@ in
     (lib.mkIf cfg.substituter.enable {
       nix.settings.extra-substituters = [ "https://pkgs.aurorasilicon.org/nixos-aurora/cache" ];
       nix.settings.extra-trusted-public-keys = [ (lib.removeSuffix "\n" (builtins.readFile ../keys/cache.pub)) ];
+      nix.settings.http-connections = lib.mkDefault 8;
+      nix.settings.trusted-users = [ "@wheel" ];
     })
 
     (lib.mkIf cfg.kernel.enable {
@@ -187,6 +200,15 @@ in
         "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic" "hid-apple"
         "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat"
         "nls_cp437" "nls_iso8859-1" "snd-seq"
+        # The display chain, its PMP, its display audio DMA controller
+        # (apple-admac) and every external display's Type-C and DP PHY. An
+        # external DCP whose PHY or PMP only reaches it from the root gives up
+        # at the deferred probe timeout (before a LUKS passphrase is typed, or
+        # while the initrd still runs) and leaves its display off; an unbound
+        # display ADMAC holds T8152's isochronous DART in RPM_ACTIVE and fails
+        # dcp_iboot_wait_audio_dma_idle() with -EBUSY.
+        "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm" "phy-ti-cd2e22"
+        "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2"
       ];
       # nixpkgs always lists atkbd and cpufreq_schedutil; this kernel has no
       # PS/2 driver and builds schedutil in, so leaving them degrades
@@ -219,6 +241,28 @@ in
           text = builtins.readFile ./62-aurora-gpu-render-only.rules;
         })
       ];
+      systemd.services.aurora-gpu-ready = {
+        description = "Wait for Apple GPU render node";
+        unitConfig.DefaultDependencies = false;
+        after = [ "systemd-udevd.service" "local-fs.target" "aurora-vendor-firmware.service" ];
+        before = [ "display-manager.service" "plasmalogin.service" "greetd.service" "plymouth-quit.service" "shutdown.target" ];
+        conflicts = [ "shutdown.target" ];
+        wantedBy = [ "graphical.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${gpuReady}";
+          StandardInput = "null";
+          StandardOutput = "journal";
+          StandardError = "journal";
+        };
+      };
+      systemd.services.plasmalogin = lib.mkIf plasmaLogin gpuReadyGate;
+      systemd.services.display-manager = lib.mkIf (dmEnabled && !plasmaLogin) gpuReadyGate;
+      systemd.services.greetd = lib.mkIf greetdEnabled gpuReadyGate;
+      systemd.services.plymouth-quit = lib.mkIf (config.boot.plymouth.enable or false) {
+        after = [ "aurora-gpu-ready.service" ];
+      };
     })
 
     (lib.mkIf cfg.audio.enable {
@@ -232,6 +276,10 @@ in
         extraLv2Packages = [ auroraSpeakerPkgs.speakerguardd-v2 ];
       };
       environment.variables.ALSA_CONFIG_UCM2 = lib.mkDefault ucmDir;
+      # As in audio.nix: libpulse waits for pipewire-pulse.
+      environment.etc."pulse/client.conf" = lib.mkIf
+        (config.services.pipewire.pulse.enable && !config.services.pulseaudio.enable)
+        { text = lib.mkDefault "autospawn = no\n"; };
       environment.pathsToLink = [ "/lib/lv2" ];
       environment.systemPackages = [
         auroraPkgs.aurora-alsa-utils
@@ -305,14 +353,19 @@ in
       environment.systemPackages = [
         auroraPkgs.aurora-bless
         auroraPkgs.aurora-nvram
+        auroraPkgs.aurora-stub-tools
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits
       ];
+      environment.etc."aurora/channel".text = lib.mkDefault "beta\n";
+      environment.loginShellInit = builtins.readFile ./upgrade-offer-snippet.sh;
       systemd.packages = [
+        auroraPkgs.aurora-stub-tools
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits
         auroraPkgs.aurora-m5-platform-config
       ];
+      systemd.services.aurora-stub-finish.wantedBy = [ "multi-user.target" ];
       services.udev.packages = [
         auroraPkgs.aurora-kbd-light
         auroraPkgs.aurora-panel-nits

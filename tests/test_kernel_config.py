@@ -112,6 +112,11 @@ class SharedDistributionConfig(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_drm_aurora_coexists_with_drm_asahi(self):
+        config = config_values(ROOT / "kernel/config")
+        self.assertEqual(config.get("CONFIG_DRM_AURORA"), "m")
+        self.assertEqual(config.get("CONFIG_DRM_ASAHI"), "m")
+
     def test_nixos_changes_only_the_release_suffix(self):
         nixos = config_values(ROOT / "kernel/nixos.config")
         # On in alarm-aurora too; a vendored config resolved earlier has it off.
@@ -120,7 +125,9 @@ class SharedDistributionConfig(unittest.TestCase):
             with self.subTest(name=name):
                 base = config_values(ROOT / name)
                 changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
-                self.assertEqual(changed - pending, {"CONFIG_LOCALVERSION"})
+                signing = {"CONFIG_MODULE_SIG_KEY", "CONFIG_CRYPTO_ECDSA",
+                           "CONFIG_SYSTEM_EXTRA_CERTIFICATE", "CONFIG_SYSTEM_EXTRA_CERTIFICATE_SIZE"}
+                self.assertEqual(changed - pending - signing, {"CONFIG_LOCALVERSION"})
                 self.assertEqual(nixos["CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"], "y")
 
 

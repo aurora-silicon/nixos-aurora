@@ -103,6 +103,11 @@ let
         "the external displays' Type-C chain comes up with the display" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x" ];
+        "every external display's DP PHY comes up with the display, as on Fedora and ALARM" =
+          lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+            [ "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
+        "the display audio DMA controller comes up with the display so isochronous DARTs can runtime-suspend" =
+          lib.elem "apple-admac" config.boot.initrd.availableKernelModules;
         "the PipeWire daemon carries the filter-graph volume and latency fixes" = let
           package = config.services.pipewire.package;
           patched = suffix: lib.any (patch: lib.hasSuffix suffix (toString patch)) (package.patches or [ ]);
@@ -115,6 +120,9 @@ let
           lib.elem value.pkgs.asahi-audio config.services.pipewire.configPackages
           && lib.elem value.pkgs.asahi-audio config.services.pipewire.wireplumber.configPackages
           && config.environment.variables.ALSA_CONFIG_UCM2 == "${value.pkgs.alsa-ucm-conf-asahi}/share/alsa/ucm2";
+        "PulseAudio clients wait for pipewire-pulse instead of launching a daemon" =
+          config.services.pipewire.pulse.enable
+          && (config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n";
         "Mesa development and OpenCL interfaces match the native pin" =
           value.pkgs.mesa ? dev
           && value.pkgs.mesa.opencl.outPath == value.pkgs.aurora-rusticl.outPath

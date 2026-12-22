@@ -20,7 +20,7 @@ out=$root/out/$profile-installer
 [[ ! -e $out ]]
 mkdir -p "$out" "$root/out/$profile-build"
 image=$root/out/$profile-build/aurora.raw
-size=8G;[[ $desktop == minimal ]] || size=24G
+size=12G;[[ $desktop == minimal ]] || size=24G
 truncate -s "$size" "$image"
 loop='';loop_lock='';target=$(mktemp -d /tmp/aurora-nixos-image.XXXXXX);chmod 0755 "$target"
 cleanup() {
@@ -86,8 +86,17 @@ chroot "$target" "$system/sw/bin/test" -x "$system/sw/bin/aurora-install-stage2"
 [[ $(blkid -s UUID -o value "${loop}p2") == "$boot_uuid" ]]
 [[ -x $grub/bin/grub-mkimage ]]
 grep -qF 'Aurora: look for this installation only on the disk GRUB started from.' "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "probe --set=aurora_uuid" "$target/boot/efi/EFI/BOOT/grub.cfg"
-grep -qF "\"$boot_uuid\"" "$target/boot/efi/EFI/BOOT/grub.cfg"
+# aurora-platform's stub finds Boot either by probing each slot's UUID or, when
+# /boot is its own filesystem (as here), by a marker file named for the Boot
+# UUID (aurora-platform 82d5940, #123), which survives first-boot UUID changes.
+stub_cfg=$target/boot/efi/EFI/BOOT/grub.cfg
+marker=aurora-boot-${boot_uuid,,}
+if grep -qF "probe --set=aurora_uuid" "$stub_cfg"; then
+  grep -qF "\"$boot_uuid\"" "$stub_cfg"
+else
+  grep -qF "/$marker" "$stub_cfg"
+  [[ -f $target/boot/grub/$marker ]] || { echo "the GRUB stub looks for $marker, which Boot does not carry" >&2; exit 1; }
+fi
 grep -aqF '/EFI/BOOT' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 nomatch -aE '\(,gpt[0-9]+\)/grub' "$target/boot/efi/EFI/BOOT/BOOTAA64.EFI"
 # Every image ships the basics (locale, terminal, wallpapers, network, lid
@@ -157,6 +166,7 @@ edge = '  aurora.edge.enable = true;\n' if sys.argv[5] == 'edge' else ''
               aurora.inputs.apple-silicon.overlays.default
               aurora.overlays.default
             ];
+            nix.registry.nixpkgs.flake = aurora.inputs.nixpkgs.lib.mkDefault aurora.inputs.nixpkgs;
           }
           # Hardware and installer layout (keep this import).
           ./machine.nix
@@ -200,7 +210,7 @@ if [[ $channel == edge ]]; then
   # profile outputs evaluated from the same checkout that builds the image.
   expected=$(nix eval --json "$root#nixosConfigurations.aurora-$desktop-edge" --apply '
     s: { system = s.config.system.build.toplevel.outPath;
-         kernel = s.pkgs.auroraEdgePackages.linux-asahi.kernel.outPath;
+         kernel = s.config.system.build.auroraKernelImage.outPath;
          mesa = s.pkgs.auroraEdgePackages.mesa.outPath; }')
   python3 "$root/scripts/edge-image-proof.py" --root "$target" --system "$system" \
     --profile "$profile" --snapshot "$revision" --expected "$expected" \

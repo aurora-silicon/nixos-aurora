@@ -52,7 +52,9 @@ def boot_kernel(image, package):
     config = image.text('/boot/grub/grub.cfg') or ''
     # With a separate /boot, NixOS GRUB names the file on the drive its search
     # found: ($drive1)//kernels/HASH-linux-Image (check-basics resolves that search).
-    drives = set(re.findall(r'--set=(drive\d+)\b', config))
+    # aurora-harden-grub replaces the search for /boot with set drive1="$aurora_boot".
+    drives = set(re.findall(r'--set=(drive\d+)\b', config)
+                 + re.findall(r'^\s*set (drive\d+)="\$aurora_boot"$', config, re.MULTILINE))
 
     def boot_file(word):
         match = re.fullmatch(r'\(\$(drive\d+)\)(/.*)', word)
