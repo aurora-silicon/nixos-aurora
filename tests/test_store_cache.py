@@ -140,7 +140,7 @@ class WorkflowTests(unittest.TestCase):
         download = self.step('hardware', 'Download the Mesa build of this run')
         self.assertIn('pattern: nix-mesa-closure\n', download)
         self.assertNotIn('run-id', download)
-        self.assertIn("|| matrix.package == 'mesa'\n", self.step('hardware', 'Export an unsigned candidate cache'))
+        self.assertIn("|| matrix.package == 'mesa')\n", self.step('hardware', 'Export an unsigned candidate cache'))
         self.assertIn('scripts/verify-closure closure.json mesa-build/closure.json\n',
                       self.step('hardware', 'Record output identity and closure'))
         order = [self.jobs['hardware'].index(f'name: {name}\n') for name in (

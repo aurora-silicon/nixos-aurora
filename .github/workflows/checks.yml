@@ -37,6 +37,7 @@ jobs:
       pool: ${{ steps.plan.outputs.pool }}
       mesa: ${{ steps.plan.outputs.mesa }}
       graphics: ${{ steps.plan.outputs.graphics }}
+      reuse-source: ${{ steps.reuse-source.outputs.source }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -56,6 +57,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
+      - name: Find the merged pull request's build
+        id: reuse-source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse-pr-build.py --find >> "$GITHUB_OUTPUT"
 
   evaluate:
     # The two evaluations run side by side only with 28 GB of memory or more.
@@ -276,8 +284,23 @@ jobs:
         with:
           path: flatpak-sdks
           key: flatpak-sdks-v1-${{ hashFiles('flatpak-gl/sdk-lock.json', 'flatpak-gl/sdk.nix') }}
+      # The pull request built the same derivations with the workflow that is now
+      # main's: take its outputs over instead of building them again. Anything in
+      # doubt builds, and so does flatpak-gl until main has saved the SDKs.
+      - name: Reuse the pull request's build
+        id: reuse
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          (!startsWith(matrix.package, 'flatpak-gl') || steps.flatpak-sdks.outputs.cache-hit == 'true')
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+          REUSE_SOURCE: ${{ needs.plan.outputs.reuse-source }}
+        run: python3 scripts/reuse-pr-build.py --package "$PACKAGE" >> "$GITHUB_OUTPUT"
       - name: Load the Flatpak SDKs into the Nix store
-        if: startsWith(matrix.package, 'flatpak-gl')
+        if: steps.reuse.outputs.reused != 'true' && startsWith(matrix.package, 'flatpak-gl')
         # They are fixed-output paths, so Nix checks them against sdk-lock.json here as it does after a download.
         run: bash scripts/store-cache load flatpak-sdks
       # Without a mesa job in this run there is nothing to download, and Nix substitutes or builds Mesa.
@@ -292,7 +315,7 @@ jobs:
         if: matrix.package == 'graphics'
         run: bash scripts/store-cache load mesa-build/cache --no-check-sigs
       - name: Prepare build capacity for Firefox
-        if: matrix.package == 'firefox'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           # gkrust's rustc needs >10 GB next to the C++ jobs; keep the kernel OOM killer as the only
@@ -303,6 +326,7 @@ jobs:
           free -g
           df -h /nix "$GITHUB_WORKSPACE" || df -h
       - name: Fetch pinned sources with verification and rate-limit backoff
+        if: steps.reuse.outputs.reused != 'true'
         env:
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
@@ -324,6 +348,7 @@ jobs:
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
         run: sudo chmod -R a+rwX /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
       - name: Build the pinned Aurora hardware package
+        if: steps.reuse.outputs.reused != 'true'
         env:
           PACKAGE: ${{ matrix.package }}
         run: |
@@ -369,6 +394,7 @@ jobs:
           git fetch origin main
           nix shell --inputs-from . nixpkgs#clinfo nixpkgs#vulkan-tools -c bash scripts/test-graphics-generation "$(git rev-parse origin/main)"
       - name: Record output identity and closure
+        if: steps.reuse.outputs.reused != 'true'
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           nix path-info --json --recursive "${outputs[@]}" > closure.json
@@ -379,9 +405,13 @@ jobs:
           fi
       # Build jobs never see the cache key: the export is unsigned, and the
       # publisher signs only metadata it has verified (publish-cache.yml), never
-      # a pull request's. There, only the graphics job reads the Mesa export.
+      # a pull request's. There, the graphics job reads the Mesa export, and main
+      # takes over the others (scripts/reuse-pr-build.py).
       - name: Export an unsigned candidate cache
-        if: github.event_name != 'pull_request' || matrix.package == 'mesa'
+        if: >-
+          steps.reuse.outputs.reused != 'true' && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !contains(fromJSON('["graphics","kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) || matrix.package == 'mesa')
         run: |
           mapfile -t outputs < <(jq -r '.[].outputs[]' build.json)
           bash scripts/export-cache "$PWD/cache" "${outputs[@]}"
@@ -398,9 +428,15 @@ jobs:
             graphics-generation/*.txt
             graphics-generation/*.sha256
             cache/
-      # Provenance for the exact artifact bytes; publication verifies it.
+      # Provenance for the exact artifact bytes; publication verifies it. A pull
+      # request's own lets main take the build over. A fork's run cannot sign.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: success() && github.event_name != 'pull_request'
+        if: >-
+          success() && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !contains(fromJSON('["graphics","kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package))
+        # Without one, main builds the package itself. That must not fail the pull request.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           subject-name: nix-${{ matrix.package }}-closure.zip
           subject-digest: sha256:${{ steps.upload.outputs.artifact-digest }}
