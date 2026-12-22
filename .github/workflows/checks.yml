@@ -281,6 +281,9 @@ jobs:
         name: Restore the pinned Flatpak SDKs
         if: startsWith(matrix.package, 'flatpak-gl')
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        # A stalled download gives up after 2 minutes instead of 10; the job then goes on without the cache.
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2
         with:
           path: flatpak-sdks
           key: flatpak-sdks-v1-${{ hashFiles('flatpak-gl/sdk-lock.json', 'flatpak-gl/sdk.nix') }}
@@ -338,6 +341,8 @@ jobs:
       - name: Restore persistent kernel ccache
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2
         with:
           path: /var/cache/aurora-ccache
           key: nix-kernel-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('kernel/config', 'kernel/nixos.config', 'flake.lock') }}-${{ github.run_id }}
