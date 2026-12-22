@@ -46,7 +46,7 @@ index 12f4c90c7..ff28e0df8 100644
            int64_t min_update_time_estimate_us;
  
 -          if (!throttle &&
-+          if (frame_clock->hold_max_refresh_rate)
++          if (frame_clock->hold_max_refresh_rate && !throttle)
 +            {
 +              next_update_time_us = now_us;
 +            }
@@ -176,15 +176,15 @@ index b90a9396e..cb1832ee0 100644
                           flags,
                           sequence);
 +
-+  /* Throttled, so that the next frame is prepared as late as possible and
-+   * includes what clients commit until then. */
++  /* Right after a flip this waits until the next frame has to be prepared, so
++   * that it includes what clients commit until then. */
 +  if (onscreen_native->hold_max_refresh_rate && onscreen_native->view)
 +    {
 +      ClutterStageView *stage_view = CLUTTER_STAGE_VIEW (onscreen_native->view);
 +      ClutterFrameClock *frame_clock =
 +        clutter_stage_view_get_frame_clock (stage_view);
 +
-+      clutter_frame_clock_schedule_update_throttled (frame_clock);
++      clutter_frame_clock_schedule_update (frame_clock);
 +    }
  }
  
