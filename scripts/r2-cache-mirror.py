@@ -13,29 +13,45 @@ file://` writes.
           every file under `cache/`.
   upload  verify the cross-job manifest digest (when provided) and re-validate
           every field of `plan.json`, copy every missing or mismatched NAR
-          (checked against FileHash and FileSize), then upload the narinfo
-          files, then `nix-cache-info` strictly last so a client never sees an
-          entry whose NAR is not present yet.
+          (checked against FileHash and FileSize), then upload the new or
+          changed narinfo files, then `nix-cache-info` strictly last so a
+          client never sees an entry whose NAR is not present yet.
 
-`upload` uses the AWS CLI with R2's S3 endpoint. It reads AWS_ACCESS_KEY_ID,
+`upload` signs requests to R2's S3 endpoint itself and reuses its connections:
+a full check makes about two requests for every cache entry, and one AWS CLI
+process for each took over half an hour. It reads AWS_ACCESS_KEY_ID,
 AWS_SECRET_ACCESS_KEY, R2_ACCOUNT_ID, R2_BUCKET and R2_PREFIX from the
 environment and GH_TOKEN for authenticated release downloads (passed to curl
-via stdin config, never argv). The bucket is treated as single-writer, and
-existing NARs are skipped only when both listed size and object `sha256`
-metadata match the planned entry.
+via stdin config, never argv). The bucket is treated as single-writer.
+
+One bucket listing decides what is left to do. A narinfo whose listed size and
+MD5 (its ETag) equal the planned file is not uploaded again. It was uploaded
+only after its NAR had been verified, so that NAR is skipped when its listed
+size matches; every other existing NAR also needs matching `sha256` metadata.
+`upload --verify-all` trusts no earlier run: it checks every NAR's metadata and
+uploads every narinfo again (needed after a change of the metadata headers).
 """
 import argparse
+import collections
 import concurrent.futures
+import contextlib
+import datetime
 import hashlib
+import hmac
+import http.client
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import quote, urlencode
+import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cache_inputs import normalize_cache_info
@@ -63,6 +79,11 @@ ALLOWED_METADATA_TYPES = {
     'text/x-nix-cache-info': CACHE_INFO,
 }
 S3_RETRIES = 5
+S3_TIMEOUT = 60
+# Replace a connection idle for longer than this: the runner's NAT forgets idle
+# connections without closing them, and the next request would wait for S3_TIMEOUT.
+S3_IDLE = 30
+EMPTY_SHA256 = hashlib.sha256().hexdigest()
 
 
 def nix32_decode(text):
@@ -277,8 +298,35 @@ def validate_plan(data, cache):
         raise ValueError('nix-cache-info must be the final metadata entry in plan')
 
 
+def sign(method, host, path, query, headers, payload_sha256, credentials, region, now):
+    """Return `headers` with AWS Signature Version 4 for S3; `path` and `query` are already encoded."""
+    access_key, secret_key = credentials
+    stamp = now.strftime('%Y%m%dT%H%M%SZ')
+    scope = f'{stamp[:8]}/{region}/s3/aws4_request'
+    signed = dict(headers, host=host)
+    signed['x-amz-content-sha256'] = payload_sha256
+    signed['x-amz-date'] = stamp
+    names = sorted(signed)
+    canonical = '\n'.join([
+        method, path, query, *(f'{name}:{signed[name]}' for name in names), '', ';'.join(names), payload_sha256,
+    ])
+    text = '\n'.join(['AWS4-HMAC-SHA256', stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = f'AWS4{secret_key}'.encode()
+    for part in scope.split('/'):
+        key = hmac.digest(key, part.encode(), 'sha256')
+    signature = hmac.digest(key, text.encode(), 'sha256').hex()
+    signed['authorization'] = (
+        f'AWS4-HMAC-SHA256 Credential={access_key}/{scope},SignedHeaders={";".join(names)},Signature={signature}'
+    )
+    return signed
+
+
+class S3Error(Exception):
+    """A request that failed after its retries."""
+
+
 class Bucket:
-    """The few S3 calls the mirror needs, through the AWS CLI."""
+    """The few S3 calls the mirror needs, over pooled connections shared by all threads."""
 
     def __init__(self, account, bucket, prefix):
         if not ACCOUNT_ID.fullmatch(account):
@@ -287,71 +335,107 @@ class Bucket:
             raise SystemExit(f'invalid R2_BUCKET name: {bucket!r}')
         self.bucket = bucket
         self.prefix = validate_prefix(prefix)
-        self.base = [
-            'aws', 's3api', '--endpoint-url', f'https://{account}.r2.cloudflarestorage.com',
-            '--region', 'auto', '--output', 'json',
-        ]
-        # R2 rejects the CRC checksums newer AWS CLI releases send by default.
-        self.env = dict(
-            os.environ,
-            AWS_REQUEST_CHECKSUM_CALCULATION='when_required',
-            AWS_RESPONSE_CHECKSUM_VALIDATION='when_required',
-        )
+        self.host = f'{account}.r2.cloudflarestorage.com'
+        self.tls = ssl.create_default_context()
+        self.idle = collections.deque()
 
     def key(self, name):
         return f'{self.prefix}/{name}' if self.prefix else name
 
-    def _run_retry(self, args, *, retries=S3_RETRIES, base_delay=2.0):
-        for attempt in range(1, retries + 1):
-            try:
-                return subprocess.run(
-                    self.base + args,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=self.env,
-                )
-            except subprocess.CalledProcessError:
-                if attempt == retries:
-                    raise
-                time.sleep(base_delay * (2 ** (attempt - 1)))
+    def connect(self):
+        return http.client.HTTPSConnection(self.host, timeout=S3_TIMEOUT, context=self.tls, blocksize=1 << 20)
 
-    def existing(self, folder):
-        present = {}
-        token = None
-        prefix = self.key(folder) + '/'
+    def _idle_connection(self):
         while True:
-            args = ['list-objects-v2', '--no-paginate', '--bucket', self.bucket, '--prefix', prefix]
-            if token:
-                args += ['--continuation-token', token]
-            listed = self._run_retry(args).stdout
-            page = json.loads(listed or '{}')
-            for item in page.get('Contents', []):
-                present[item['Key']] = int(item['Size'])
-            if not page.get('IsTruncated'):
+            try:
+                used, connection = self.idle.pop()
+            except IndexError:
+                return None
+            if time.monotonic() - used < S3_IDLE:
+                return connection
+            connection.close()
+
+    def _send(self, connection, method, path, query, headers, body, sha256):
+        """Send one request and return (status, headers, content); the connection is then reusable."""
+        credentials = os.environ['AWS_ACCESS_KEY_ID'], os.environ['AWS_SECRET_ACCESS_KEY']
+        headers = sign(method, self.host, path, query, headers, sha256, credentials, 'auto',
+                       datetime.datetime.now(datetime.timezone.utc))
+        headers['user-agent'] = 'r2-cache-mirror'
+        try:
+            with open(body, 'rb') if body else contextlib.nullcontext() as stream:
+                if stream:
+                    headers['content-length'] = str(os.fstat(stream.fileno()).st_size)
+                connection.request(method, f'{path}?{query}' if query else path, body=stream, headers=headers)
+                response = connection.getresponse()
+                content = response.read()
+        except BaseException:
+            connection.close()
+            raise
+        self.idle.append((time.monotonic(), connection))
+        return response.status, response.headers, content
+
+    def _request(self, method, key='', *, query='', headers=None, body=None, sha256=EMPTY_SHA256):
+        """Return (headers, content) of a successful request, retrying all failures except a 404."""
+        path = '/' + quote(f'{self.bucket}/{key}' if key else self.bucket)
+        request = (method, path, query, headers or {}, body, sha256)
+        for attempt in range(1, S3_RETRIES + 1):
+            status = None
+            try:
+                connection = self._idle_connection()
+                try:
+                    status, reply, content = self._send(connection or self.connect(), *request)
+                except (OSError, http.client.HTTPException):
+                    if connection is None:
+                        raise
+                    # The server may close an idle connection at any time; that is not a failure.
+                    status, reply, content = self._send(self.connect(), *request)
+            except (OSError, http.client.HTTPException) as error:
+                detail = repr(error)
+            else:
+                if 200 <= status < 300:
+                    return reply, content
+                # Only the code and message: the rest of an S3 error can echo the signed request.
+                found = re.findall(r'<(?:Code|Message)>([^<]*)<', content.decode(errors='replace'))
+                detail = ': '.join([f'HTTP {status}', *found])
+            if status == 404 or attempt == S3_RETRIES:
+                raise S3Error(f'{method} {path}: {detail}')
+            # Spread the retries, or every thread would come back at the same moment.
+            time.sleep(2.0 ** attempt * random.uniform(1, 1.5))
+
+    def existing(self):
+        """{key: (size, ETag)} of every object below the prefix."""
+        present = {}
+        query = {'list-type': '2', 'prefix': self.key('')}
+        while True:
+            # Signature Version 4 wants the parameters sorted and spaces as %20.
+            _, content = self._request('GET', query=urlencode(sorted(query.items()), quote_via=quote, safe=''))
+            page = ElementTree.fromstring(content)
+            if page.tag.rpartition('}')[2] != 'ListBucketResult':
+                raise S3Error(f'unexpected answer to a bucket listing: {page.tag}')
+            for item in page.iterfind('{*}Contents'):
+                etag = item.findtext('{*}ETag', '').strip('"')
+                present[item.findtext('{*}Key')] = (int(item.findtext('{*}Size')), etag)
+            if page.findtext('{*}IsTruncated') != 'true':
                 break
-            token = page.get('NextContinuationToken')
+            token = page.findtext('{*}NextContinuationToken')
             if not token:
                 break
+            query['continuation-token'] = token
         return present
 
     def head_sha256(self, name):
         """Return (content_length, sha256_metadata) for an existing object, or (None, None)."""
         try:
-            out = self._run_retry(['head-object', '--bucket', self.bucket, '--key', self.key(name)]).stdout
-        except subprocess.CalledProcessError:
+            reply, _ = self._request('HEAD', self.key(name))
+        except S3Error:
             return None, None
-        meta = json.loads(out or '{}')
-        length = meta.get('ContentLength')
-        sha256 = (meta.get('Metadata') or {}).get('sha256')
-        return (int(length) if length is not None else None), sha256
+        length = reply.get('content-length')
+        return (int(length) if length is not None else None), reply.get('x-amz-meta-sha256')
 
     def put(self, name, path, content_type, cache_control, sha256):
-        self._run_retry([
-            'put-object', '--bucket', self.bucket, '--key', self.key(name),
-            '--body', str(path), '--content-type', content_type,
-            '--cache-control', cache_control, '--metadata', f'sha256={sha256}',
-        ])
+        self._request('PUT', self.key(name), body=path, sha256=sha256, headers={
+            'cache-control': cache_control, 'content-type': content_type, 'x-amz-meta-sha256': sha256,
+        })
 
 
 def copy_nar(bucket, entry, work):
@@ -380,7 +464,18 @@ def copy_nar(bucket, entry, work):
     return entry['size']
 
 
-def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None):
+def unchanged_metadata(bucket, cache, narinfos, present):
+    """Names of the narinfo files the bucket already holds byte for byte."""
+    unchanged = set()
+    for item in narinfos:
+        content = (cache / item['key']).read_bytes()
+        planned = (len(content), hashlib.md5(content, usedforsecurity=False).hexdigest())
+        if present.get(bucket.key(item['key'])) == planned:
+            unchanged.add(item['key'])
+    return unchanged
+
+
+def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None, verify_all=False, request_jobs=64):
     if expected_manifest_sha256 is not None:
         if not HEX64.fullmatch(expected_manifest_sha256):
             raise SystemExit('invalid --manifest-sha256')
@@ -397,43 +492,48 @@ def upload(plan_path, cache, work, jobs, expected_manifest_sha256=None):
     if missing:
         raise SystemExit('upload needs ' + ', '.join(missing))
     bucket = Bucket(env['R2_ACCOUNT_ID'], env['R2_BUCKET'], env.get('R2_PREFIX', 'nixos-aurora/cache'))
-    present = bucket.existing('nar')
+    present = bucket.existing()
+    narinfos = data['metadata'][:-1]
+    cache_info = data['metadata'][-1]
+    unchanged = set() if verify_all else unchanged_metadata(bucket, cache, narinfos, present)
+    # NARs an earlier run verified before it uploaded the narinfo that names them.
+    verified = {parse((cache / name).read_text())[0]['URL'] for name in unchanged}
 
-    # Verify both listed size and stored sha256 metadata before skipping an existing NAR.
+    # Before skipping any other existing NAR, verify listed size and stored sha256 metadata.
     candidates = []
     todo = []
     for entry in data['nars']:
-        if present.get(bucket.key(entry['key'])) == entry['size']:
-            candidates.append(entry)
-        else:
+        if present.get(bucket.key(entry['key']), (None,))[0] != entry['size']:
             todo.append(entry)
+        elif entry['key'] not in verified:
+            candidates.append(entry)
     if candidates:
         def needs_replace(entry):
             length, stored_sha = bucket.head_sha256(entry['key'])
             return (length, stored_sha) != (entry['size'], entry['sha256'])
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=request_jobs) as pool:
             mismatched = [entry for entry, bad in zip(candidates, pool.map(needs_replace, candidates)) if bad]
         todo.extend(mismatched)
 
     print(f'{len(data["nars"]) - len(todo)} NARs verified in the bucket; copying {len(todo)} '
-          f'({sum(entry["size"] for entry in todo) / 1e9:.2f} GB)')
+          f'({sum(entry["size"] for entry in todo) / 1e9:.2f} GB)', flush=True)
     work.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         copied = sum(pool.map(lambda entry: copy_nar(bucket, entry, work), todo))
 
-    # Upload all narinfo files after every NAR succeeded, then nix-cache-info strictly last.
-    narinfos = data['metadata'][:-1]
-    cache_info = data['metadata'][-1]
+    # Upload the narinfo files after every NAR succeeded, then nix-cache-info strictly last.
+    changed = [item for item in narinfos if item['key'] not in unchanged]
 
     def put_meta(item):
         path = cache / item['key']
         bucket.put(item['key'], path, item['content_type'], item['cache_control'], sha256_file(path))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(put_meta, narinfos))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=request_jobs) as pool:
+        list(pool.map(put_meta, changed))
     put_meta(cache_info)
-    print(f'Copied {copied / 1e9:.2f} GB of NARs and {len(data["metadata"])} metadata files to '
+    print(f'Copied {copied / 1e9:.2f} GB of NARs and {len(changed) + 1} metadata files '
+          f'({len(unchanged)} unchanged) to '
           f'{env["R2_BUCKET"]}/{bucket.prefix}')
 
 
@@ -448,8 +548,12 @@ def main():
     uploading.add_argument('--plan', type=Path, required=True)
     uploading.add_argument('--cache', type=Path, required=True, help='the planned (rewritten) cache directory')
     uploading.add_argument('--work', type=Path, required=True)
-    uploading.add_argument('--jobs', type=int, default=6)
+    uploading.add_argument('--jobs', type=int, default=6, help='NARs to copy at a time')
+    uploading.add_argument('--request-jobs', type=int, default=64,
+                           help='object checks and narinfo uploads to run at a time')
     uploading.add_argument('--manifest-sha256', help='expected SHA-256 digest of plan.json and cache/ from plan')
+    uploading.add_argument('--verify-all', action='store_true',
+                           help='check every NAR and upload every narinfo again, whatever an earlier run did')
     args = parser.parse_args()
     if args.command == 'plan':
         result = plan(args.cache, args.output)
@@ -458,7 +562,7 @@ def main():
         print(f'{len(result["metadata"]) - 1} narinfo files, {len(result["nars"])} NARs '
               f'({result["nar_bytes"] / 1e9:.2f} GB), manifest {result["manifest_sha256"][:12]}')
     else:
-        upload(args.plan, args.cache, args.work, args.jobs, args.manifest_sha256)
+        upload(args.plan, args.cache, args.work, args.jobs, args.manifest_sha256, args.verify_all, args.request_jobs)
 
 
 if __name__ == '__main__':

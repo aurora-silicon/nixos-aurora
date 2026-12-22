@@ -270,6 +270,12 @@ class NativeCacheInputsTests(unittest.TestCase):
             'runner_group_name': 'Default', 'runner_group_id': 1, 'runner_name': 'nsc-runner-example',
             'labels': ['namespace-profile-linux-arm64-8x16'],
         }
+        # The kernel may also come from the 32-core size, lavapipe may not.
+        large = managed | {'labels': [module.NAMESPACE_LARGE_LABEL]}
+        self.assertEqual(verify(jobs=[large]), {uri: 73})
+        self.assertFalse(verify(jobs=[large | {'runner_name': 'unrecognized'}]))
+        self.assertFalse(module.gcp_build_invocations(
+            meta, 'lavapipe', jobs=[large | {'name': 'hardware (lavapipe)'}]))
         self.assertTrue(verify(jobs=[managed]))
         for delta in ({'labels': ['self-hosted']}, {'runner_group_id': 2}, {'runner_group_name': 'other'},
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
@@ -590,16 +596,20 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
         # Ubicloud is opt-in and uses the label the cache verifier expects per package.
         self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
-        # The kernel, Mesa and the KDE set go there; the rest build on Namespace.
-        self.assertEqual(workflow.count("matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm'"), 1)
+        # The kernel, Mesa and the KDE and GNOME sets go there; the rest build on Namespace.
+        self.assertEqual(workflow.count(
+            """contains(fromJSON('["kde-desktop","gnome-desktop"]'), matrix.package) && 'ubicloud-standard-16-arm'"""), 1)
         self.assertEqual(workflow.count('ubicloud-standard-16-arm'), 1)
-        for package in module.UBICLOUD_LARGE_PACKAGES:
+        for package in module.LARGE_PACKAGES:
             self.assertIn(module.ubicloud_label(package), pool)
             self.assertIn(f'"{package}"', pool)
+        packages = ','.join(f'"{name}"' for name in sorted(module.LARGE_PACKAGES))
+        self.assertIn(f"(contains(fromJSON('[{packages}]'), matrix.package) && "
+                      f"'{module.NAMESPACE_LARGE_LABEL}' || ", pool)
         self.assertIn("matrix.package != 'firefox'", pool)
         # Namespace disables the Nix sandbox, which plasma-workspace needs.
         namespace = pool.split("vars.AURORA_NAMESPACE_CI == 'on'")[1].split('namespace-profile-linux-arm64-8x16')[0]
-        self.assertIn("matrix.package != 'kde-desktop'", namespace)
+        self.assertIn("!endsWith(matrix.package, '-desktop')", namespace)
         self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
         self.assertNotIn('if: runner.environment', hardware)
