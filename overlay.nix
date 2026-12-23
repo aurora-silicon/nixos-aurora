@@ -520,7 +520,9 @@ in {
   # speaker graph's input and makes its filters ring. 1016: an async node
   # moving to another driver keeps its buffer slot parity, so the first quantum
   # of a stream that starts the speaker graph is neither silence nor dropped
-  # (speakerguardd#417).
+  # (speakerguardd#417). 1017: a stream without a buffer for one cycle plays
+  # silence; the plugins used to read the previous buffer, which may be freed
+  # (crash in the speaker graph).
   # 1000-1004: AirPlay (RAOP)
   # sender fixes. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
@@ -542,6 +544,7 @@ in {
       ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
       ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
+      ./patches/pipewire/1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch
       ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
     ];
     doCheck = true;
