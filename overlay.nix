@@ -546,6 +546,21 @@ in {
     ];
     doCheck = true;
   });
+  # GStreamer's V4L2 plugin with the patches fedora-aurora, alarm-aurora and
+  # debian-aurora carry: ProRes, a supported capture format before allocation,
+  # timestamps with B-frames, and the encoder crash at heights that are not a
+  # multiple of 16, such as 1080 (aurora-silicon/linux#7297). A separate
+  # attribute, not a replacement: Qt Multimedia links gst-plugins-good, so
+  # replacing it would rebuild most of the desktop instead of using nixpkgs'
+  # cached builds. modules/video.nix puts its video4linux2 plugin in front.
+  aurora-gst-plugins-good = prev.gst_all_1.gst-plugins-good.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/gst-plugins-good/0001-v4l2-add-ProRes-decoder-and-encoder.patch
+      ./patches/gst-plugins-good/0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch
+      ./patches/gst-plugins-good/0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch
+      ./patches/gst-plugins-good/0004-v4l2-preserve-mplane-output-plane-offsets.patch
+    ];
+  });
   # AirPlay 2 receivers (services.shairport-sync with nqptp): nqptp's main loop
   # polled with a 10 ms select() timeout, so its SCHED_FIFO thread woke 100
   # times a second with no AirPlay session and held a CPU cluster at its top
