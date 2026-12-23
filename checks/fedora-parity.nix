@@ -23,7 +23,8 @@ let
         "shutdown and user-session stop timeouts are bounded, as on Fedora, ALARM, and Debian" =
           config.systemd.settings.Manager.DefaultTimeoutStopSec == "15s"
           && config.systemd.settings.Manager.DefaultTimeoutAbortSec == "10s"
-          && config.systemd.settings.Manager.DefaultDeviceTimeoutSec == "30s"
+          # Device waits only bound boot; a short one fails slow disks and VMs.
+          && !(config.systemd.settings.Manager ? DefaultDeviceTimeoutSec)
           && lib.hasInfix "DefaultTimeoutStopSec=10s"
             config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
           && lib.hasInfix "DefaultTimeoutAbortSec=5s"
