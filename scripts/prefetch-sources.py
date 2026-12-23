@@ -52,6 +52,7 @@ NEEDS = {
     'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
+    'gst-plugins-good': [],  # nixpkgs' pinned release, with the V4L2 patches
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
     'audio': ['aurora-audio'],
     'ucm': ['alsa-ucm-conf-aurora'],
@@ -74,6 +75,7 @@ NEEDS = {
     'speaker-stack': [],  # vendored in this Git source
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
+    'hyprland': [],  # nixpkgs' pinned release, with the local alpha scanout fallback patch
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch

@@ -71,7 +71,7 @@
           fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-shell gnome-initial-setup
-          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp;
+          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp hyprland;
         gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
@@ -111,6 +111,7 @@
         };
         alsa-utils = pkgs.aurora-alsa-utils;
         pipewire = pkgs.aurora-pipewire;
+        gst-plugins-good = pkgs.aurora-gst-plugins-good;
         audio = pkgs.asahi-audio;
         ucm = pkgs.alsa-ucm-conf-asahi;
         fex-mesa = pkgs.aurora-fex-mesa;
