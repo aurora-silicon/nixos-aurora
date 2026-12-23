@@ -1,12 +1,12 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "6567236d630cf1dc0ca2cc1080766107368c70b5",
+    "commit": "2da6454c36e98be189f29fcc0728a1083b5e942e",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/6567236d630cf1dc0ca2cc1080766107368c70b5",
-    "archive_root": "linux-6567236d630cf1dc0ca2cc1080766107368c70b5",
-    "sha256": "05143b7d70ea65d19ec491c16b1621aebca6ea7d03eb20c54b1d8ce398d62a03",
-    "nix_hash": "sha256-BRQ7fXDqZdGexJHBaxYhrrym6n0D6yDFSx2M45jWKgM="
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/2da6454c36e98be189f29fcc0728a1083b5e942e",
+    "archive_root": "linux-2da6454c36e98be189f29fcc0728a1083b5e942e",
+    "sha256": "6cf0d034ef623c28d518091acd933d33f6cf01747181f9e70e90c3f9827217e9",
+    "nix_hash": "sha256-bPDQNO9iPCjVGAkazZM9M/bPAXRxgfnnDpDD+YJyF+k="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
