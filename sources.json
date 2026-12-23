@@ -71,12 +71,12 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "11abc4b304605eb657f14f1a1c08cbd7a99950a8",
+    "commit": "942032b99c4689c5161edbda54a825269631133a",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/11abc4b304605eb657f14f1a1c08cbd7a99950a8",
-    "archive_root": "mesa-11abc4b304605eb657f14f1a1c08cbd7a99950a8",
-    "sha256": "6b8ac0913eb1aad7ae3ada820ce16705b9171e0d6848e5a35b7c79b70870b8a1",
-    "nix_hash": "sha256-a4rAkT6xqteuOtqCDOFnBbkXHg1oSOWjW3x5twhwuKE=",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/942032b99c4689c5161edbda54a825269631133a",
+    "archive_root": "mesa-942032b99c4689c5161edbda54a825269631133a",
+    "sha256": "0f0f1029065f2ae07153883eec986a35e4c126e3a83efa48fbeaec21dccae730",
+    "nix_hash": "sha256-Dw8QKQZfKuBxU4g+7JhqNeTBJuOoPvpI++rsIdzK5zA=",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
