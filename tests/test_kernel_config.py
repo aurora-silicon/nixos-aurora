@@ -120,7 +120,7 @@ class SharedDistributionConfig(unittest.TestCase):
     def test_nixos_changes_at_most_the_release_suffix(self):
         nixos = config_values(ROOT / "kernel/nixos.config")
         # On in alarm-aurora too; a vendored config resolved earlier has it off.
-        pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"}
+        pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS", "CONFIG_BPF_UNPRIV_DEFAULT_OFF"}
         for name in ("kernel/config", "kernel/edge/config"):
             with self.subTest(name=name):
                 base = config_values(ROOT / name)

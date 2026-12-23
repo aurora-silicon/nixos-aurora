@@ -36,15 +36,22 @@ concurrency:
   # publication for a successful build.
   group: >-
     ${{ (github.event_name == 'workflow_dispatch' && inputs.dry-run) && format('nix-cache-dry-run-{0}', github.run_id) ||
-        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success') && format('nix-cache-skip-{0}', github.run_id) ||
+        (github.event_name == 'workflow_run' &&
+         (github.event.workflow_run.conclusion != 'success' ||
+          github.event.workflow_run.head_repository.full_name != github.repository ||
+          github.event.workflow_run.event == 'pull_request')) && format('nix-cache-skip-{0}', github.run_id) ||
         'nix-cache-release' }}
   cancel-in-progress: false
 jobs:
   plan:
+    # The repository and the event of the finished run count, not only its branch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (vars.AUTO_PUBLISH_TESTING == 'true' &&
-       (github.event_name == 'schedule' || github.event.workflow_run.conclusion == 'success'))
+       (github.event_name == 'schedule' ||
+        (github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.event != 'pull_request' &&
+         github.event.workflow_run.conclusion == 'success')))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:

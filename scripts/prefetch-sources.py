@@ -60,6 +60,7 @@ NEEDS = {
     'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
     'cec': ['aurora-cec'],
+    'control': ['aurora-control'],
     'libinput': [],  # overlay.nix pins both the release and patch archive directly
     'libfprint': ['libfprint'],
     'fprintd': [],  # nixpkgs' pinned release, with the local companion patch

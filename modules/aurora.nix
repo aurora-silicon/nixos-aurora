@@ -30,7 +30,7 @@ in
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
-    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./m5-platform.nix
+    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./control.nix ./m5-platform.nix
     ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
@@ -103,10 +103,10 @@ in
       "apple-mailbox" "apple_nvmem_spmi" "nvme_apple" "pinctrl-apple-gpio"
       "macsmc" "macsmc-power" "macsmc-input" "macsmc-hwmon" "macsmc-reboot"
       "i2c-pasemi-platform" "tps6598x" "sn201202x" "thunderbolt_apple" "apple-dart" "dwc3"
-      "dwc3-of-simple" "xhci-pci" "pcie-apple" "gpio_macsmc" "phy-apple-atc"
+      "dwc3-apple" "dwc3-of-simple" "xhci-pci" "pcie-apple" "gpio_macsmc" "phy-apple-atc"
       "nvmem_apple_efuses" "spi-apple" "spi-hid-apple" "spi-hid-apple-of"
       "rtc-macsmc" "spmi-apple-controller" "apple-dockchannel" "dockchannel-hid"
-      "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
+      "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic" "hid-apple"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
       # The display chain, its PMP and the display audio DMA controller
@@ -158,8 +158,11 @@ in
     systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
       serviceConfig.ExecStartPre = lib.mkAfter [
         "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          # A saved 'aurora-control notch on' wins. Every write is a display
+          # commit, so a notch that is hidden already is left alone.
+          if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi
           for f in /sys/class/drm/card*-eDP-*/notch; do
-            if [ -e "$f" ]; then echo hidden > "$f"; fi
+            if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi
           done
         ''}"
       ];
@@ -221,6 +224,20 @@ in
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
+    # Use Fedora's zram sizing on desktops that have no configured disk swap.
+    zramSwap = lib.mkIf (config.aurora.desktop != "minimal" && config.swapDevices == [ ]) {
+      enable = lib.mkDefault true;
+      memoryPercent = lib.mkDefault 100;
+      memoryMax = lib.mkDefault (8 * 1024 * 1024 * 1024);
+    };
+    # NixOS runs systemd-oomd but gives it nothing to watch. Let it end the app
+    # that fills swap or stalls the system, and only apps: the compositor runs
+    # in session.slice. Same settings as Fedora's aurora-platform and ALARM's
+    # aurora-system-fixes.
+    systemd.user.slices.app.sliceConfig = lib.mkIf (config.aurora.desktop != "minimal") {
+      ManagedOOMMemoryPressure = lib.mkDefault "kill";
+      ManagedOOMSwap = lib.mkDefault "kill";
+    };
     # Desktop images can print, as the stock NixOS graphical installer's
     # configuration does (services.printing for every desktop choice): without
     # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
