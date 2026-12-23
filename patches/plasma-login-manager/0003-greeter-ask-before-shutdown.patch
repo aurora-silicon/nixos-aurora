@@ -1,0 +1,168 @@
+Subject: [PATCH] greeter: ask before Restart and Shut Down, typing goes to the password
+
+A button keeps the focus once it has it, for example after a few Tabs. The
+password that follows goes nowhere, and the Enter after it restarts or shuts
+down the computer.
+
+Ask before both, with Cancel focused, so that Enter only closes the question.
+Send typed characters to the password field when a button has the focus, and
+give the field the focus back after the question and after Escape.
+
+--- a/src/frontend/greeter/qml/Main.qml
++++ b/src/frontend/greeter/qml/Main.qml
+@@ -11,6 +11,7 @@
+ import Qt5Compat.GraphicalEffects
+ 
+ import org.kde.kirigami as Kirigami
++import org.kde.plasma.components as PlasmaComponents
+ import org.kde.breeze.components as BreezeComponents
+ import org.kde.plasma.private.keyboardindicator as KeyboardIndicator
+ import org.kde.plasma.workspace.keyboardlayout as Keyboards
+@@ -59,6 +60,7 @@
+                 Keyboards.KWinVirtualKeyboard.active = false;
+             }
+             PlasmaLogin.GreeterState.clearPasswords();
++            root.focusPassword();
+         }
+     }
+ 
+@@ -72,6 +74,9 @@
+ 
+         cursorShape: uiVisible ? Qt.ArrowCursor : Qt.BlankCursor
+ 
++        // Reached only when the focused item has no use for the key.
++        Keys.onPressed: event => root.typeIntoPassword(event)
++
+         onPressed: PlasmaLogin.GreeterState.activateWindow(Window.window);
+         onPositionChanged: PlasmaLogin.GreeterState.activateWindow(Window.window);
+ 
+@@ -198,14 +203,14 @@
+                         icon.name: "system-reboot"
+                         text: i18nd("plasma_login", "Restart")
+                         visible: PlasmaLogin.SessionManagement.canReboot
+-                        onClicked: PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
++                        onClicked: confirmation.ask(this, () => PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip))
+                     },
+                     BreezeComponents.ActionButton {
+                         Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-shutdown"
+                         text: i18nd("plasma_login", "Shut Down")
+                         visible: PlasmaLogin.SessionManagement.canShutdown
+-                        onClicked: PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
++                        onClicked: confirmation.ask(this, () => PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip))
+                     },
+                     BreezeComponents.ActionButton {
+                         Kirigami.MnemonicData.enabled: false
+@@ -342,14 +347,14 @@
+                         icon.name: "system-reboot"
+                         text: i18nd("plasma_login", "Restart")
+                         visible: PlasmaLogin.SessionManagement.canReboot
+-                        onClicked: PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
++                        onClicked: confirmation.ask(this, () => PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip))
+                     },
+                     BreezeComponents.ActionButton {
+                         Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-shutdown"
+                         text: i18nd("plasma_login", "Shut Down")
+                         visible: PlasmaLogin.SessionManagement.canShutdown
+-                        onClicked: PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
++                        onClicked: confirmation.ask(this, () => PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip))
+                     },
+                     BreezeComponents.ActionButton {
+                         Kirigami.MnemonicData.enabled: false
+@@ -370,6 +375,95 @@
+         }
+     }
+ 
++    // Restart and Shut Down ask first. With the focus on one of them, the Enter
++    // that ends a password would run it. Cancel has the focus, so another Enter
++    // only closes the question.
++    PlasmaComponents.Popup {
++        id: confirmation
++
++        property string text
++        property string iconName
++        property var action
++
++        function ask(button, action) {
++            text = button.text;
++            iconName = button.icon.name;
++            confirmation.action = action;
++            open();
++        }
++
++        parent: root
++        anchors.centerIn: parent
++        padding: Kirigami.Units.gridUnit
++        modal: true
++        focus: true
++
++        onOpened: buttons.standardButton(QQC2.DialogButtonBox.Cancel).forceActiveFocus(Qt.TabFocusReason)
++        onClosed: root.focusPassword()
++
++        contentItem: ColumnLayout {
++            spacing: Kirigami.Units.gridUnit
++
++            Keys.onPressed: event => root.typeIntoPassword(event)
++            Keys.onEnterPressed: confirmation.close()
++            Keys.onReturnPressed: confirmation.close()
++
++            Kirigami.Heading {
++                Layout.alignment: Qt.AlignHCenter
++                text: confirmation.text
++            }
++
++            PlasmaComponents.DialogButtonBox {
++                id: buttons
++                Layout.alignment: Qt.AlignHCenter
++                standardButtons: QQC2.DialogButtonBox.Cancel
++
++                onRejected: confirmation.close()
++                onAccepted: {
++                    confirmation.close();
++                    confirmation.action();
++                }
++
++                PlasmaComponents.Button {
++                    text: confirmation.text
++                    icon.name: confirmation.iconName
++                    QQC2.DialogButtonBox.buttonRole: QQC2.DialogButtonBox.AcceptRole
++                    Keys.onEnterPressed: clicked()
++                    Keys.onReturnPressed: clicked()
++                }
++            }
++        }
++    }
++
++    Connections {
++        target: loginScreenRoot
++
++        function onUiVisibleChanged() {
++            if (!loginScreenRoot.uiVisible) {
++                confirmation.close();
++            }
++        }
++    }
++
++    function focusPassword() {
++        (mainStack.currentItem as Login)?.focusFirstVisibleFormControl();
++    }
++
++    // Somebody who types wants to log in, also when a button has the focus.
++    function typeIntoPassword(event) {
++        if (!/^[^\x00-\x20\x7f]+$/.test(event.text) || (event.modifiers & Qt.ControlModifier) || !mainStack.enabled) {
++            return;
++        }
++        confirmation.close();
++        root.focusPassword();
++        const field = root.Window.window.activeFocusItem;
++        if (field instanceof TextInput) {
++            field.remove(field.selectionStart, field.selectionEnd);
++            field.insert(field.cursorPosition, event.text);
++            event.accepted = true;
++        }
++    }
++
+     function handleLoginRequest(username, password) {
+         root.notificationMessage = "";
+         // GreeterState handles updating stateconfig with user/session of successful login

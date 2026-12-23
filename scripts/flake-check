@@ -1,40 +1,116 @@
 #!/usr/bin/env python3
-"""Run "nix flake check --no-build" and build the named checks.
+"""Check every flake output and build the named checks.
 
-  scripts/flake-check NAME...
+  scripts/flake-check [--passed FILE] NAME...
 
-Each command evaluates the flake for minutes on one core. "nix flake check"
-does not write the derivations it evaluates, so the build cannot reuse them;
-instead both run at the same time where memory allows (together they peak at
-about 18 GB). On a smaller machine the build follows the check.
+Covers what "nix flake check --no-build" covers and then builds the named
+checks from the derivations it evaluated. That command evaluates everything on
+one core, and "nix build" would evaluate the named checks once more, so
+nix-eval-jobs evaluates the packages and checks, on every core.
+"nix flake check" itself still checks all other outputs.
+
+A check is a derivation, so the hash in its .drv path covers everything it
+tests. --passed FILE lists the derivations that passed in earlier runs: those
+are not built again, and the ones that pass now are added. Every check is
+always evaluated.
 """
+import argparse
+import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
-PARALLEL_BYTES = 28 << 30
+ROOT = Path(__file__).resolve().parents[1]
+FLAKE = 'git+' + ROOT.as_uri()
+PARALLEL = ('packages', 'checks')
+# nix-eval-jobs skips a value that is not a derivation; nix flake check rejects it.
+SELECT = '''flake: let
+  derivations = kind: builtins.mapAttrs (name: value:
+    if value.type or null == "derivation" then value
+    else throw "${kind}.aarch64-linux.${name} is not a derivation") flake.outputs.${kind}.aarch64-linux
+    // { recurseForDerivations = true; };
+in { packages = derivations "packages"; checks = derivations "checks"; }'''
+OTHER_OUTPUTS = '''{
+  inputs.aurora.url = %s;
+  outputs = { aurora, ... }: removeAttrs aurora.outputs [ %s ];
+}
+''' % (json.dumps(FLAKE), ' '.join(f'"{kind}"' for kind in PARALLEL))
+# The least memory for one evaluator.
+WORKER_MIB = 2560
+# For "nix flake check", which runs at the same time, and the system.
+RESERVED_MIB = 4096
+KEEP = 500
 
 
-def parallel(memory):
-    return memory >= PARALLEL_BYTES
+def workers(cores, memory_mib):
+    """The number of evaluators and the MiB for each. nix-eval-jobs gives all of it to an evaluation that
+    needs more than one share: stage2-trial, which compares nine systems, needs over 6 GB."""
+    memory = memory_mib - RESERVED_MIB
+    count = max(1, min(cores, memory // WORKER_MIB))
+    return count, max(WORKER_MIB, memory // count)
 
 
-def main(names, system='aarch64-linux', memory=None, start=subprocess.Popen):
-    if not names:
-        raise SystemExit(__doc__)
-    if memory is None:
-        memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
-    build = ['nix', 'build', '--no-link', *(f'.#checks.{system}.{name}' for name in names)]
-    check = start(['nix', 'flake', 'check', '--no-build'])
-    if not parallel(memory) and check.wait():
-        return check.returncode
-    built = start(build).wait()
-    checked = check.wait()
-    for name, status in (('nix flake check', checked), ('nix build', built)):
-        if status:
-            print(f'flake-check: {name} failed with status {status}', file=sys.stderr)
-    return checked or built
+def evaluate():
+    """The .drv path of every package and check, or None after an error."""
+    memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') >> 20
+    count, share = workers(len(os.sched_getaffinity(0)), memory)
+    with tempfile.TemporaryDirectory() as other:
+        Path(other, 'flake.nix').write_text(OTHER_OUTPUTS)
+        check = subprocess.Popen(['nix', 'flake', 'check', '--no-build', '--no-write-lock-file', f'path:{other}'])
+        jobs = subprocess.run([
+            'nix-eval-jobs', '--workers', str(count), '--max-memory-size', str(share),
+            '--flake', FLAKE, '--select', SELECT], stdout=subprocess.PIPE, text=True)
+        checked = check.wait()
+    results = [json.loads(line) for line in jobs.stdout.splitlines()]
+    for result in results:
+        if 'drvPath' not in result:
+            print(f'{result["attr"]}: {result.get("error", "no derivation")}', file=sys.stderr)
+    drvs = {result['attr']: result['drvPath'] for result in results if 'drvPath' in result}
+    for name, failed in (('nix flake check', checked), ('nix-eval-jobs', jobs.returncode),
+                         ('evaluation', len(drvs) != len(results) or not drvs)):
+        if failed:
+            print(f'flake-check: {name} failed', file=sys.stderr)
+            drvs = None
+    return drvs
+
+
+def build(names, drvs, passed):
+    """Build the checks whose derivation is not in passed; return (status, derivations built)."""
+    wanted = {name: drvs[f'checks.{name}'] for name in names}
+    todo = [drv for drv in wanted.values() if drv not in passed]
+    for name, drv in wanted.items():
+        print(f'{"build " if drv in todo else "passed"} {name} {drv}', flush=True)
+    if not todo:
+        return 0, []
+    return subprocess.run(['nix', 'build', '--no-link', *(f'{drv}^*' for drv in todo)]).returncode, todo
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument('--passed', type=Path)
+    parser.add_argument('names', nargs='+')
+    options = parser.parse_args(arguments)
+    before = options.passed.read_text().splitlines() if options.passed and options.passed.exists() else []
+    drvs = evaluate()
+    if drvs is None:
+        return 1
+    unknown = [name for name in options.names if f'checks.{name}' not in drvs]
+    if unknown:
+        print('flake-check: no such check: ' + ' '.join(unknown), file=sys.stderr)
+        return 1
+    status, built = build(options.names, drvs, set(before))
+    if status:
+        print(f'flake-check: nix build failed with status {status}', file=sys.stderr)
+        return status
+    if options.passed and built:
+        options.passed.write_text('\n'.join((built + before)[:KEEP]) + '\n')
+        if 'GITHUB_OUTPUT' in os.environ:
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                output.write('built=true\n')
+    return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

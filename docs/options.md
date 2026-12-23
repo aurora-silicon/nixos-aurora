@@ -277,7 +277,9 @@ The aurora-cec package to use.
 The `aurora-control` command, which changes settings of this Mac:
 `aurora-control notch on` uses the whole built-in screen, including
 the area beside the notch, and `aurora-control notch off` keeps the
-desktop below it. The choice is applied before the login screen.
+desktop below it. `aurora-control privacy` does the same for the
+on-screen camera and microphone indicator. The choices are applied
+before the login screen.
 
 **Type:** boolean
 

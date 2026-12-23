@@ -32,13 +32,19 @@ fex.overrideAttrs (_finalAttrs: old: {
   # modules/fex-mesa.nix writes while the guest graphics provider is mounted.
   patches = (old.patches or [ ]) ++ [
     ./patches/fex-runtime-config.patch
-    ./patches/fex-apitests-tune-flags.patch
+    ./patches/fex-apitests-omit-thunkdb.patch
   ];
-  # nixpkgs' postPatch renames CONFIG_THUNK{HOST,GUEST}LIBS to UNUSEDTHUNK* in
-  # Config.json.in and Config.cpp; apply the same rename to SecureExecution.cpp
-  # added in aurora-silicon/fex#42 so APITests keep building with thunks wired
-  # to the Nix store.
-  postPatch = (old.postPatch or "") + ''
+  # Upstream FEX moved vDSO emulation in-tree (VDSO_Image.cpp) and dropped
+  # FEX_CONFIG_OPT(ThunkGuestLibs, THUNKGUESTLIBS) from VDSO_Emulation.cpp.
+  # Strip nixpkgs' obsolete VDSO_Emulation.cpp rewrite, and mirror nixpkgs'
+  # CONFIG_THUNK{HOST,GUEST}LIBS -> UNUSEDTHUNK* rename in SecureExecution.cpp
+  # (aurora-silicon/fex#42) so APITests keep building with Nix-store thunks.
+  postPatch = builtins.replaceStrings [
+    ''
+      substituteInPlace Source/Tools/LinuxEmulation/VDSO_Emulation.cpp \
+        --replace-fail "FEX_CONFIG_OPT(ThunkGuestLibs, THUNKGUESTLIBS);" "auto ThunkGuestLibs = []() { return \"$out/share/fex-emu/GuestThunks/\"; };"
+    ''
+  ] [ "" ] (old.postPatch or "") + ''
     substituteInPlace unittests/APITests/SecureExecution.cpp \
       --replace-fail "FEXCore::Config::CONFIG_THUNKGUESTLIBS" "FEXCore::Config::CONFIG_UNUSEDTHUNKGUESTLIBS" \
       --replace-fail "FEXCore::Config::CONFIG_THUNKHOSTLIBS" "FEXCore::Config::CONFIG_UNUSEDTHUNKHOSTLIBS"
