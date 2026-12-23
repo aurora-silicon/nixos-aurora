@@ -16,18 +16,22 @@ class AuroraAudioIrqConfTests(unittest.TestCase):
         self.assertEqual(len(patterns), 2)
         pcm1_re, pcm0_re = (re.compile(p) for p in patterns)
 
-        # Speakers (PCM 1): MCA Macs + J616
-        for board in ("274", "313", "316", "413", "616"):
+        # Speakers (PCM 1): MCA Macs + J614 + J616
+        for board in ("274", "313", "316", "413", "614", "616"):
             self.assertRegex(f"hw:AppleJ{board},1", pcm1_re)
             self.assertNotRegex(f"hw:AppleJ{board},0", pcm1_re)
 
-        # Headphone playback (PCM 0): MCA Macs + J616 + proven J813/J873
+        # Headphone playback (PCM 0): MCA Macs + J616 + proven J813/J873 + AppleJack
         for board in ("274", "313", "316", "413", "616", "813", "873"):
             self.assertRegex(f"hw:AppleJ{board},0", pcm0_re)
             self.assertNotRegex(f"hw:AppleJ{board},1", pcm0_re)
+        self.assertRegex("hw:AppleJack,0", pcm0_re)
+        self.assertNotRegex("hw:AppleJack,1", pcm0_re)
+        self.assertNotRegex("hw:AppleJack,0", pcm1_re)
+        self.assertNotRegex("hw:AppleJack,1", pcm1_re)
 
         # Unprobed AOP/mic cards stay excluded
-        for path in ("hw:AppleJ700,0", "hw:AppleJ700,1", "hw:AppleJ313Mic,0", "hw:AppleJ813Mic,0"):
+        for path in ("hw:AppleJ700,0", "hw:AppleJ700,1", "hw:AppleJ313Mic,0", "hw:AppleJ614Mic,0", "hw:AppleJ813Mic,0"):
             self.assertNotRegex(path, pcm1_re)
             self.assertNotRegex(path, pcm0_re)
 
