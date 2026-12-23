@@ -543,6 +543,7 @@ in {
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
       ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
       ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
+      ./patches/pipewire/1019-alsa-acp-don-t-keep-a-UCM-verb-active-that-failed-to.patch
     ];
     doCheck = true;
   });
