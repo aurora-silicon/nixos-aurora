@@ -546,6 +546,19 @@ in {
     ];
     doCheck = true;
   });
+  # GStreamer's video4linux2 plugin with the multi-planar OUTPUT plane-offset
+  # fix (aurora-silicon/nixos-aurora#764, linux#7297, same patch as
+  # fedora-aurora, alarm-aurora, and debian-aurora): keep GstVideoInfo plane
+  # offsets aligned to V4L2 plane_fmt[i].sizeimage so hardware H.264/H.265
+  # encoding does not overflow mem[0] on non-mod-16 heights such as 1080p.
+  # Separate attribute rather than replacing gst_all_1.gst-plugins-good
+  # globally, because Qt Multimedia links it and a global override would
+  # rebuild KDE without nixpkgs' binary cache.
+  aurora-gst-plugins-good = prev.gst_all_1.gst-plugins-good.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/gst-plugins-good/0004-v4l2-preserve-mplane-output-plane-offsets.patch
+    ];
+  });
   # AirPlay 2 receivers (services.shairport-sync with nqptp): nqptp's main loop
   # polled with a 10 ms select() timeout, so its SCHED_FIFO thread woke 100
   # times a second with no AirPlay session and held a CPU cluster at its top

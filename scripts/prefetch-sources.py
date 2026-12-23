@@ -52,6 +52,7 @@ NEEDS = {
     'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
+    'gst-plugins-good': [],  # nixpkgs' pinned release, with the local V4L2 mplane patch
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
     'audio': ['aurora-audio'],
     'ucm': ['alsa-ucm-conf-aurora'],

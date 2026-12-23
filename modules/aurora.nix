@@ -24,6 +24,15 @@ let
       [ ''export PATH="''${AURORA_SSHD_FIREWALL_PATH:-/usr/sbin:/usr/bin}"'' ]
       [ "export PATH=${lib.escapeShellArg (lib.makeBinPath ([ pkgs.systemd ] ++ sshdFirewallBackendPkg))}" ]
       (builtins.readFile ./aurora-sshd-firewall.sh));
+  # Expose only the patched video4linux2 plugin on GST_PLUGIN_PATH_1_0 so
+  # GStreamer loads it before nixpkgs wrappers' GST_PLUGIN_SYSTEM_PATH_1_0
+  # while every other plugin still comes from each application's own closure.
+  gstV4l2Plugin = pkgs.runCommandLocal "aurora-gst-video4linux2" { } ''
+    plugin=${pkgs.aurora-gst-plugins-good}/lib/gstreamer-1.0/libgstvideo4linux2.so
+    test -f "$plugin"
+    mkdir -p "$out/lib/gstreamer-1.0"
+    ln -s "$plugin" "$out/lib/gstreamer-1.0/"
+  '';
 in
 {
   imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
@@ -146,6 +155,7 @@ in
     environment.etc."environment.d/60-aurora-vaapi.conf".text = ''
       GST_VA_ALL_DRIVERS=''${GST_VA_ALL_DRIVERS:-1}
     '';
+    environment.sessionVariables.GST_PLUGIN_PATH_1_0 = [ "${gstV4l2Plugin}/lib/gstreamer-1.0" ];
     services.desktopManager.plasma6.enable = lib.mkDefault (config.aurora.desktop == "kde");
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
