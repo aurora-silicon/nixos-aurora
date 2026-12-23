@@ -84,10 +84,11 @@ def full_device_tree(board, chip, padding=0):
     body = (struct.pack('>I', 1) + b'\0\0\0\0'
             + struct.pack('>III', 3, len(value), 0) + padded
             + struct.pack('>I', 2) + struct.pack('>I', 9))
-    strings_offset = 40 + len(body)
+    # An empty memory reservation block comes first, or fdtput and dtc refuse the tree.
+    strings_offset = 56 + len(body)
     total = strings_offset + len(strings) + padding
-    header = struct.pack('>10I', 0xD00DFEED, total, 40, strings_offset, 40, 17, 16, 0, len(strings), len(body))
-    return header + body + strings + b'\0' * padding
+    header = struct.pack('>10I', 0xD00DFEED, total, 56, strings_offset, 40, 17, 16, 0, len(strings), len(body))
+    return header + b'\0' * 16 + body + strings + b'\0' * padding
 
 
 class CheckStage2Tests(unittest.TestCase):
@@ -757,10 +758,18 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
                   't8015-n841.dtb': ('n841', 't8015')}
         image = self.run_combined(macs | others)
         found = check_stage2.check(image, b'AURA-STAGE2-BINARY', ['j700', 'j616s', 'j614s'])
+        # None of these trees has /__symbols__, like the shared kernel's. Each gets
+        # an empty one: an older generation's kernel needs it for its own overlay.
+        for board, tree in stage2_parser.parse(image, b'AURA-STAGE2-BINARY')['trees']:
+            with self.subTest(board=board):
+                path = Path(self.recipe_dir.name) / 'tree.dtb'
+                path.write_bytes(tree)
+                nodes, symbols = (subprocess.run(['fdtget', option, str(path), node], check=True, capture_output=True,
+                                                 text=True).stdout.split() for option, node in (('-l', '/'), ('-p', '/__symbols__')))
+                self.assertEqual((nodes.count('__symbols__'), symbols), (1, []))
         self.assertEqual(found['boards'], sorted('apple,' + board for board, _ in macs.values()))
-        self.assertEqual(image, b'AURA-STAGE2-BINARY'
-                         + b''.join(full_device_tree(*macs[name]) for name in sorted(macs))
-                         + gzip.compress(b'u-boot', mtime=0))
+        self.assertTrue(image.startswith(b'AURA-STAGE2-BINARY'))
+        self.assertTrue(image.endswith(gzip.compress(b'u-boot', mtime=0)))
         self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
 
     def test_the_combined_stage2_strips_dtb_symbols_and_keeps_trees_valid(self):
