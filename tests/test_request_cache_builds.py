@@ -249,6 +249,17 @@ class WorkflowReliabilityTests(unittest.TestCase):
         self.assertIn("nix-cache-skip-{0}", text)
         self.assertIn('scripts/request-cache-builds.py', text)
 
+    def test_only_runs_of_this_repository_start_or_queue_a_publication(self):
+        # The repository and the event of the finished run count, not only its branch.
+        # The group matters too: a waiting run is cancelled when another one arrives.
+        text = (ROOT / '.github/workflows/publish-cache.yml').read_text()
+        queue, plan = text.split('\nconcurrency:\n', 1)[1].split('\njobs:\n', 1)
+        plan = plan.split('runs-on:', 1)[0]
+        self.assertIn('github.event.workflow_run.head_repository.full_name != github.repository', queue)
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", queue)
+        self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', plan)
+        self.assertIn("github.event.workflow_run.event != 'pull_request'", plan)
+
     def test_no_workflow_references_removed_gcp_arm64_variable(self):
         for workflow in sorted((ROOT / '.github/workflows').glob('*.yml')):
             self.assertNotIn('AURORA_NIXOS_GCP_ARM64', workflow.read_text(), workflow.name)

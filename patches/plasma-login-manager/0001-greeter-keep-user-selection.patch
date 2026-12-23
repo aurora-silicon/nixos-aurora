@@ -1,0 +1,70 @@
+Subject: [PATCH] greeter: keep a transient empty selection local to its view
+
+A ListView with no current item reports index -1 and an empty user.
+Publishing that index clears the selection on every screen. Preserve
+the last selection, keep the password field focusable while its delegate
+is missing and refuse to start a login without a username.
+
+--- a/src/frontend/greeter/qml/Login.qml
++++ b/src/frontend/greeter/qml/Login.qml
+@@ -62,6 +62,9 @@
+      */
+     function startLogin() {
+         const username = showUsernamePrompt ? userNameInput.text : userList.selectedUser
++        if (!username) {
++            return;
++        }
+         const password = passwordBox.text
+ 
+         footer.enabled = false
+@@ -111,7 +114,7 @@
+                 }
+             }
+ 
+-            visible: root.showUsernamePrompt || userList.currentItem.needsPassword
++            visible: root.showUsernamePrompt || (userList.currentItem?.needsPassword ?? true)
+ 
+             Keys.onEscapePressed: {
+                 mainStack.currentItem.forceActiveFocus();
+@@ -148,7 +151,7 @@
+ 
+             icon.name: text.length === 0 ? (root.LayoutMirroring.enabled ? "go-previous" : "go-next") : ""
+ 
+-            text: root.showUsernamePrompt || userList.currentItem.needsPassword ? "" : i18n("Log In")
++            text: root.showUsernamePrompt || (userList.currentItem?.needsPassword ?? true) ? "" : i18n("Log In")
+             onClicked: startLogin()
+             Keys.onEnterPressed: clicked()
+             Keys.onReturnPressed: clicked()
+@@ -179,12 +182,32 @@
+             passwordBox.showPassword = PlasmaLogin.GreeterState.showPassword;
+         }
+ 
++        // A view may briefly lose its delegate during setup or a model reset.
++        // Restore the shared selection once the view has finished changing.
++        function restoreSelection() {
++            const index = PlasmaLogin.GreeterState.userListIndex;
++            const count = root.userList.count;
++            if (sync.isUserList && index >= 0 && index < count
++                    && (root.userList.currentIndex < 0 || root.userList.currentIndex >= count)) {
++                root.userList.currentIndex = index;
++            }
++        }
++
+         // Login -> GreeterState
+         Connections {
+             target: root.userList
+ 
++            function onCountChanged() {
++                sync.restoreSelection();
++            }
++
+             function onCurrentIndexChanged() {
+                 if (!sync.isUserList) {
++                    return;
++                }
++
++                if (root.userList.currentIndex < 0 || root.userList.currentIndex >= root.userList.count) {
++                    Qt.callLater(sync.restoreSelection);
+                     return;
+                 }
+ 

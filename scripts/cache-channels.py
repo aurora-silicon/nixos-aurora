@@ -11,6 +11,7 @@ serves, with history.
   assemble   authenticate a cache release for Pages and write the next state
   promote    check that a commit testing served may become stable
   record     commit the state and move the channel refs (after Pages deploy)
+  hold       keep a new main commit on a branch until its channels moved
 """
 import argparse
 import datetime
@@ -33,6 +34,10 @@ import edgelib  # noqa: E402
 TAG = re.compile(r'cache-[A-Za-z0-9._-]+')
 # channel-edge moves only with the adopted aurora-distributions Edge train (edgelib.edge_gate).
 REFS = {'testing': 'channel-testing', 'stable': 'channel-stable', 'edge': 'channel-edge'}
+# The workflow token may move a ref only to a commit whose workflow files exist
+# on some branch. channel-hold.yml keeps each main commit on hold/<commit>.
+HOLD = 'hold/'
+HOLD_SERVED_DAYS = 30
 CACHE_URL = 'https://pkgs.aurorasilicon.org/nixos-aurora/cache'
 
 
@@ -257,14 +262,51 @@ def promote(args):
                      '', '```', '\n'.join(report) or 'no pin changes', '```']))
 
 
-def move_ref(repository, ref, commit):
+def move_ref(repository, ref, commit, force=False):
+    """Point `ref` at `commit`. Without `force` GitHub accepts a fast-forward only."""
     route = f'repos/{repository}/git/refs/heads/{ref}'
     exists = lib.gh('api', route, check=False).returncode == 0
     if exists:
-        lib.gh('api', '--method', 'PATCH', route, '-f', f'sha={commit}', '-F', 'force=true')
+        lib.gh('api', '--method', 'PATCH', route, '-f', f'sha={commit}',
+               '-F', f'force={"true" if force else "false"}')
     else:
         lib.gh('api', '--method', 'POST', f'repos/{repository}/git/refs', '-f', f'ref=refs/heads/{ref}',
                '-f', f'sha={commit}')
+
+
+def hold(args):
+    if not lib.HEX40.fullmatch(args.commit):
+        raise SystemExit(f'not a commit: {args.commit}')
+    move_ref(args.repository, HOLD + args.commit, args.commit)
+    print(f'{HOLD}{args.commit}')
+
+
+def spent_holds(holds, state, is_ancestor, today=None):
+    """The held commits that no channel can move to any more.
+
+    Testing may still reach a commit that is not in its history, and Stable may
+    still take one that Testing served lately.
+    """
+    testing = state['channels'].get('testing', {}).get('commit')
+    if not testing:
+        return []
+    today = today or datetime.datetime.now(datetime.timezone.utc)
+    oldest = (today - datetime.timedelta(days=HOLD_SERVED_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    keep = {item['commit'] for item in state.get('history', [])
+            if item.get('channel') == 'testing' and item.get('deployed_at', '') >= oldest}
+    keep |= {entry['commit'] for entry in state['channels'].values()}
+    return [commit for commit in holds if commit not in keep and is_ancestor(commit, testing)]
+
+
+def drop_spent_holds(repository, state):
+    """Housekeeping after the channels moved: a failure here only leaves a hold behind."""
+    listed = lib.gh('api', '--paginate', f'repos/{repository}/git/matching-refs/heads/{HOLD}', '--jq', '.[].ref',
+                    check=False)
+    holds = [ref.removeprefix('refs/heads/' + HOLD) for ref in listed.stdout.split()]
+    holds = [commit for commit in holds if lib.HEX40.fullmatch(commit)]
+    for commit in spent_holds(holds, state, lambda old, new: lib.is_ancestor(ROOT, old, new)):
+        lib.gh('api', '--method', 'DELETE', f'repos/{repository}/git/refs/heads/{HOLD}{commit}', check=False)
+        print(f'dropped {HOLD}{commit}')
 
 
 def record(args):
@@ -277,10 +319,12 @@ def record(args):
         # history (aurora-update); never point a channel anywhere else.
         if not lib.HEX40.fullmatch(entry['commit']) or not lib.is_ancestor(ROOT, entry['commit'], 'origin/main'):
             raise SystemExit(f'{REFS[channel]} may only name a commit on main, not {entry["commit"]}')
-        move_ref(args.repository, REFS[channel], entry['commit'])
+        # A re-run of an old deployment must not take installed systems back.
+        move_ref(args.repository, REFS[channel], entry['commit'], force=args.allow_downgrade)
         print(f'{REFS[channel]} -> {entry["commit"]}')
     summary = ', '.join(f'{c} {state["channels"][c]["commit"][:12]}' for c in args.channels) or 'cache only'
     lib.commit_channels(ROOT, state, f'Serve {summary}\n\nRun {os.environ.get("GITHUB_RUN_ID", "")}')
+    drop_spent_holds(args.repository, state)
 
 
 def main():
@@ -309,10 +353,14 @@ def main():
     store = commands.add_parser('record')
     store.add_argument('--state', required=True)
     store.add_argument('--channels', nargs='*', choices=sorted(REFS), default=[])
+    store.add_argument('--allow-downgrade', action='store_true')
+    held = commands.add_parser('hold')
+    held.add_argument('--commit', required=True)
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.repository):
         parser.error('--repository owner/name is required')
-    {'authenticate': authenticate, 'assemble': assemble, 'promote': promote, 'record': record}[args.command](args)
+    {'authenticate': authenticate, 'assemble': assemble, 'promote': promote, 'record': record,
+     'hold': hold}[args.command](args)
 
 
 if __name__ == '__main__':

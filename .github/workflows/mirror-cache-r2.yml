@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           aws --version
           python3 scripts/r2-cache-mirror.py upload --plan mirror/plan.json --cache mirror/cache \
-            --work "$RUNNER_TEMP/nars" --jobs 12 --manifest-sha256 "$MANIFEST_SHA256" \
+            --work "$RUNNER_TEMP/nars" --jobs 12 --manifest-sha256 "$MANIFEST_SHA256" --verify-all \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Read the mirror back through the public URL
         if: vars.PKGS_BASE_URL != ''

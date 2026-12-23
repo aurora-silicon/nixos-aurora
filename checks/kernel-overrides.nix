@@ -96,23 +96,18 @@ let
     }
     make() {
       if [[ "''${!#}" == modules_install ]]; then
-        # External module install (apfs): a fixture module signed by a fixture
-        # certificate, so postInstall's signature check passes on the real path.
+        # Exercise the real signer and nixpkgs certificate aggregation.
         echo modules_install >> "$NIX_BUILD_TOP/make-calls"
         extra="$modules/lib/modules/${base.modDirVersion}/extra"
-        mkdir -p "$extra" "$TMPDIR/sign"
-        ${lib.getBin pkgs.openssl}/bin/openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
-          -subj /CN=fixture -keyout "$TMPDIR/sign/key.pem" -out "$TMPDIR/sign/cert.pem" 2>/dev/null
-        ${lib.getBin pkgs.openssl}/bin/openssl x509 -in "$TMPDIR/sign/cert.pem" -outform DER \
-          -out "$buildRoot/certs/signing_key.x509"
-        printf 'fixture apfs module\n' > "$TMPDIR/sign/body"
-        ${lib.getBin pkgs.openssl}/bin/openssl cms -sign -binary -noattr -nocerts -md sha512 \
-          -in "$TMPDIR/sign/body" -signer "$TMPDIR/sign/cert.pem" -inkey "$TMPDIR/sign/key.pem" \
-          -outform DER -out "$TMPDIR/sign/sig"
-        python3 -c 'import struct, sys; b = open(sys.argv[1], "rb").read(); s = open(sys.argv[2], "rb").read(); open(sys.argv[3], "wb").write(b + s + struct.pack(">BBBBBxxxI", 0, 0, 2, 0, 0, len(s)) + b"~Module signature appended~\n")' \
-          "$TMPDIR/sign/body" "$TMPDIR/sign/sig" "$extra/apfs.ko"
+        mkdir -p "$extra"
+        echo 'fixture apfs module' > "$extra/apfs.ko"
+        ${lib.getExe pkgs.kmodigest} "$extra/apfs.ko"
+        cp "$extra/apfs.ko.cer" "$TMPDIR/apfs.cer"
         return 0
       fi
+      while [[ $# -gt 1 && $1 == -* ]]; do
+        shift
+      done
       echo "$1" >> "$NIX_BUILD_TOP/make-calls"
       case "$1" in
         olddefconfig)
@@ -147,8 +142,13 @@ let
     test -f "$dev/lib/modules/${base.modDirVersion}/source/Makefile"
     test "$(readlink "$dev/vmlinux")" = "$dev/lib/modules/${base.modDirVersion}/build/vmlinux"
     grep -qxF "KBUILD_OUTPUT=$dev/lib/modules/${base.modDirVersion}/build" "$dev/lib/modules/${base.modDirVersion}/build/Makefile"
-    test "$(cat "$modules/lib/modules/${base.modDirVersion}/modules.cer")" = 'fixture certificate'
-    test ! -e "$modules/lib/modules/${base.modDirVersion}/fixture.ko.cer"
+    dir="$modules/lib/modules/${base.modDirVersion}"
+    cat "$TMPDIR/fixture.cer" "$TMPDIR/apfs.cer" | cmp - "$dir/modules.cer"
+    test ! -e "$dir/fixture.ko.cer"
+    test ! -e "$dir/extra/apfs.ko.cer"
+    printf 'fixture.ko:\nextra/apfs.ko:\n' > "$dir/modules.dep"
+    cat "$dir/modules.cer" >> "$out/Image"
+    python3 ${../kernel/verify-modules.py} "$out/Image" "$dir" ${lib.getExe pkgs.openssl}
     test ! -L "$modules/lib/modules/${base.modDirVersion}/build"
   '';
   exercise = name: kernel: changes: failure: ''
@@ -166,7 +166,10 @@ let
       touch drivers/firmware/efi/libstub/fixture.h rust/Makefile
       ln -s "$dev/lib/modules/${base.modDirVersion}/build" "$modules/lib/modules/${base.modDirVersion}/build"
       printf 'fixture.ko\n' > "$modules/lib/modules/${base.modDirVersion}/modules.order"
-      printf 'fixture certificate\n' > "$modules/lib/modules/${base.modDirVersion}/fixture.ko.cer"
+      module="$modules/lib/modules/${base.modDirVersion}/fixture.ko"
+      echo 'fixture in-tree module' > "$module"
+      ${lib.getExe pkgs.kmodigest} "$module"
+      cp "$module.cer" "$TMPDIR/fixture.cer"
       ${if failure == null then ''
         ${configureHook name kernel changes}
         test -s "$dev/lib/modules/${base.modDirVersion}/build/include/config/kernel.release"
@@ -184,6 +187,9 @@ let
   '';
 
 in
+assert lib.assertMsg (lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.makeFlags
+  && lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.commonMakeFlags)
+  "In-tree and external modules must use the same deterministic signing command";
 assert lib.assertMsg (base.auroraSourceCommit == base.src.rev
   && (manifest base).kernelCommit == base.src.rev)
   "The default kernel and parity manifest must identify their source";
@@ -231,6 +237,9 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
   ${exercise "inner-structured" inner "" null}
   ${exercise "inner-after-attrs" afterAttrs "" null}
   test -f inner-after-attrs/tmp/aurora-override-attrs
+  for path in fixture.ko extra/apfs.ko modules.cer; do
+    cmp "base/modules/lib/modules/${base.modDirVersion}/$path" "source-override/modules/lib/modules/${base.modDirVersion}/$path"
+  done
   ${exercise "forced" forced "" null}
   ${exercise "legacy" legacy "" null}
   ${exercise "repeated" repeated "" null}

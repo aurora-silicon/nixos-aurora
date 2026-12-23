@@ -270,16 +270,52 @@ class NativeCacheInputsTests(unittest.TestCase):
             'runner_group_name': 'Default', 'runner_group_id': 1, 'runner_name': 'nsc-runner-example',
             'labels': ['namespace-profile-linux-arm64-8x16'],
         }
+        # The kernel may also come from the 32-core size, lavapipe may not.
+        large = managed | {'labels': [module.NAMESPACE_LARGE_LABEL]}
+        self.assertEqual(verify(jobs=[large]), {uri: 73})
+        self.assertFalse(verify(jobs=[large | {'runner_name': 'unrecognized'}]))
+        self.assertFalse(module.gcp_build_invocations(
+            meta, 'lavapipe', jobs=[large | {'name': 'hardware (lavapipe)'}]))
         self.assertTrue(verify(jobs=[managed]))
         for delta in ({'labels': ['self-hosted']}, {'runner_group_id': 2}, {'runner_group_name': 'other'},
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
             self.assertFalse(verify(jobs=[managed | delta]))
 
+        ubicloud = job | {
+            'runner_group_name': 'Default', 'runner_group_id': 1,
+            'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2', 'labels': ['ubicloud-standard-30-arm'],
+        }
+        self.assertEqual(verify(jobs=[ubicloud]), {uri: 73})
+        small = {**ubicloud, 'name': 'hardware (kde-desktop)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'kde-desktop', jobs=[small]), {uri: 73})
+        firefox = {**ubicloud, 'name': 'hardware (firefox)', 'labels': ['ubicloud-standard-16-arm']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'firefox', jobs=[firefox]), {})
+        for delta in ({'labels': ['ubicloud-standard-16-arm']}, {'labels': ['ubicloud-standard-30-arm', 'self-hosted']},
+                      {'labels': ['namespace-profile-linux-arm64-8x16']}, {'runner_group_id': 2},
+                      {'runner_group_name': 'GitHub Actions'}, {'runner_name': 'nsc-runner-example'},
+                      {'runner_name': 'gr' + 'A1b2c3d4e5f6g7h8i9j0k1l2'}, {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l'},
+                      {'runner_name': 'gr' + 'a1b2c3d4e5f6g7h8i9j0k1l2x'}, {'runner_name': None},
+                      {'conclusion': 'failure'}, {'run_id': 41}):
+            with self.subTest(ubicloud_delta=delta):
+                self.assertFalse(verify(jobs=[ubicloud | delta]))
+
+        guest = {**managed, 'name': 'hardware (fex-mesa)', 'labels': ['namespace-profile-linux-amd64-build']}
+        self.assertEqual(module.gcp_build_invocations(meta, 'fex-mesa', jobs=[guest]), {uri: 73})
+        for delta in ({'labels': ['namespace-profile-linux-arm64-8x16']}, {'labels': ['ubuntu-24.04']},
+                      {'labels': ['namespace-profile-linux-amd64-build', 'self-hosted']},
+                      {'runner_group_name': 'aurora-gcp-arm64', 'labels': ['aurora-gcp-arm64']},
+                      {'runner_group_id': 2}, {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}):
+            with self.subTest(guest_delta=delta):
+                self.assertFalse(module.gcp_build_invocations(meta, 'fex-mesa', jobs=[guest | delta]))
+        # The x86 label counts only for the guest Mesa.
+        self.assertFalse(verify(jobs=[{**guest, 'name': 'hardware (kernel)'}]))
+        self.assertFalse(module.GCP_PACKAGES & module.X86_PACKAGES)
+
         self.assertEqual(
             module.gcp_build_invocations({**meta, 'event': 'workflow_dispatch'}, 'kernel', jobs=[job]),
             {uri: 73},
         )
-        for pkg in ('mesa', 'aura', 'rusticl', 'kwin', 'firefox'):
+        for pkg in ('mesa', 'aura', 'rusticl', 'kde-desktop', 'firefox'):
             self.assertEqual(
                 module.gcp_build_invocations(meta, pkg, jobs=[{**job, 'name': f'hardware ({pkg})'}]),
                 {uri: 73},
@@ -558,7 +594,22 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertNotIn('aurora-gcp-arm64', workflow)
         hardware, pool = workflow.split('  hardware:\n')[1].split('  pool:\n')
         self.assertIn('namespace-profile-linux-arm64-8x16', pool)
+        # Ubicloud is opt-in and uses the label the cache verifier expects per package.
+        self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", pool)
+        # The kernel, Mesa and the KDE and GNOME sets go there; the rest build on Namespace.
+        self.assertEqual(workflow.count(
+            """contains(fromJSON('["kde-desktop","gnome-desktop"]'), matrix.package) && 'ubicloud-standard-16-arm'"""), 1)
+        self.assertEqual(workflow.count('ubicloud-standard-16-arm'), 1)
+        for package in module.LARGE_PACKAGES:
+            self.assertIn(module.ubicloud_label(package), pool)
+            self.assertIn(f'"{package}"', pool)
+        packages = ','.join(f'"{name}"' for name in sorted(module.LARGE_PACKAGES))
+        self.assertIn(f"(contains(fromJSON('[{packages}]'), matrix.package) && "
+                      f"'{module.NAMESPACE_LARGE_LABEL}' || ", pool)
         self.assertIn("matrix.package != 'firefox'", pool)
+        # Namespace disables the Nix sandbox, which plasma-workspace needs.
+        namespace = pool.split("vars.AURORA_NAMESPACE_CI == 'on'")[1].split('namespace-profile-linux-arm64-8x16')[0]
+        self.assertIn("!endsWith(matrix.package, '-desktop')", namespace)
         self.assertIn('steps: *package-steps', pool)
         self.assertIn('name: hardware (${{ matrix.package }})', pool)
         self.assertNotIn('if: runner.environment', hardware)

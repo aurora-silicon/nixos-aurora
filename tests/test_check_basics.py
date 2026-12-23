@@ -262,6 +262,33 @@ class CheckBasicsTests(unittest.TestCase):
         self.assert_fails('minimal', lambda root: link(root / 'etc/systemd/system/suspend.target', '/dev/null'),
                           'suspend.target is masked')
 
+    def test_private_key_in_the_image_fails(self):
+        pem = '-----BEGIN {}PRIVATE KEY-----\nAAAA\n-----END {}PRIVATE KEY-----\n'
+        for name, text in (('etc/brlapi.key', '0123456789abcdef0123456789abcdef\n'),
+                           ('etc/ssl/private/ssl-cert-snakeoil.key', pem.format('', '')),
+                           ('etc/ssh/ssh_host_ed25519_key', pem.format('OPENSSH ', 'OPENSSH ')),
+                           ('var/lib/example/server.pem', 'text first\n' + pem.format('RSA ', 'RSA ')),
+                           ('root/key', pem.format('ENCRYPTED ', 'ENCRYPTED ')),
+                           ('var/lib/NetworkManager/secret_key', b'nm-v2:\0\1')):
+            with self.subTest(name=name):
+                self.temporary.cleanup()
+                self.setUp()
+                self.assert_fails('minimal', lambda root: write(root / name, text),
+                                  f'private keys made during the build: /{name}')
+
+    def test_public_files_and_the_magic_table_pass(self):
+        def mutate(root):
+            write(root / 'etc/ImageMagick-7/mime.xml', '<mime magic="-----BEGIN PRIVATE KEY-----" />\n')
+            write(root / 'etc/ssl/certs/example.pem', '-----BEGIN CERTIFICATE-----\nAAAA\n')
+            write(root / 'etc/ssh/ssh_host_ed25519_key.pub', 'ssh-ed25519 AAAA\n')
+            write(root / 'var/lib/flatpak/runtime/x/test.pem', '-----BEGIN PRIVATE KEY-----\n')
+            link(root / 'etc/example.key', '/usr/share/missing')
+        root = self.desktop_root('minimal')
+        mutate(root)
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('keys: ok', result.stdout)
+
     def test_core_with_an_early_uuid_search_fails(self):
         self.assert_fails('minimal', lambda root: write(self.base / 'esp/EFI/BOOT/BOOTAA64.EFI',
                                                          f'MZ\0/EFI/BOOT\0search.fs_uuid {BOOT} root\0'.encode()),
@@ -340,6 +367,30 @@ class CheckBasicsTests(unittest.TestCase):
         self.assert_grub_fails('no filesystem in the image has the UUID 0bad-c0de',
                                'search --no-floppy --fs-uuid --set=esp --hint="${aurora_disk}," 0bad-c0de\n')
         self.assert_grub_passes('search --no-floppy --fs-uuid --set=esp --hint="${aurora_disk}," 1E08-14ED\n')
+
+    # aurora-platform 82d5940/#123: with /boot on its own filesystem the EFI stub
+    # finds Boot by a marker file (which survives first-boot UUID changes) and
+    # exports it; /boot/grub/grub.cfg then uses "$aurora_boot".
+    MARKER_STUB = '# Aurora: look for this installation only on the disk GRUB started from.\n# $root starts on that disk; the EFI partition is where GRUB was loaded from\n# ($cmdpath upstream, $fw_path in Fedora\'s GRUB).\nregexp --set=1:aurora_esp \'^\\(([^)]+)\\)\' "$cmdpath"\nif [ -z "$aurora_esp" ]; then regexp --set=1:aurora_esp \'^\\(([^)]+)\\)\' "$fw_path"; fi\nregexp --set=1:aurora_disk \'^([^,]+),\' "$root"\nif [ -z "$aurora_disk" ]; then regexp --set=1:aurora_disk \'^([^,]+),\' "$aurora_esp"; fi\nset aurora_boot=\nset aurora_marker=/grub/aurora-boot-2025cecd-807c-5835-9ad4-e547cfdeb279\nset aurora_env="($aurora_esp)/aurora/grub-2025cecd-807c-5835-9ad4-e547cfdeb279.env"\nif [ -n "$aurora_esp" ]; then\n  if test -f "$aurora_env"; then\n    set aurora_install_boot=\n    load_env --file="$aurora_env" aurora_install_boot\n    if regexp \'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$\' "$aurora_install_boot"; then\n      set aurora_marker=/grub/aurora-boot-$aurora_install_boot\n    else\n      set aurora_disk=\n    fi\n  fi\nfi\nif [ -n "$aurora_disk" ]; then\n  for aurora_number in 1 2 3 4; do\n    if test -f "($aurora_disk,gpt$aurora_number)$aurora_marker"; then\n      if [ -n "$aurora_boot" ]; then\n        echo "Multiple Boot partitions have the same Aurora marker."\n        set aurora_boot=\n        break\n      fi\n      set aurora_boot="$aurora_disk,gpt$aurora_number"\n    fi\n  done\nfi\nif [ -n "$aurora_boot" ]; then\n  set root="$aurora_boot"\n  export aurora_boot\n  set prefix=($root)/grub\n  export prefix\n  configfile ($root)/grub/grub.cfg\nelse\n  echo "Aurora cannot find its boot filesystem (2025cecd-807c-5835-9ad4-e547cfdeb279) on the disk it started from."\n  echo "Other disks are not searched. Reinstall Aurora or repair its boot partition."\nfi\n'
+
+    def marker_boot(self, marker=True):
+        esp, boot = self.base / 'esp', self.base / 'boot'
+        write(esp / 'EFI/BOOT/BOOTAA64.EFI', grub_core('normal', 'regexp', 'test', 'loadenv', 'configfile'))
+        write(esp / 'EFI/BOOT/grub.cfg', self.MARKER_STUB)
+        write(boot / 'grub/grub.cfg', 'menuentry "NixOS" {\n  set drive1="$aurora_boot"\n'
+              '  linux ($drive1)//kernels/a-Image init=/nix/store/b/init\n  initrd ($drive1)//kernels/c-initrd\n}\n')
+        write(boot / 'kernels/a-Image')
+        write(boot / 'kernels/c-initrd')
+        if marker:
+            write(boot / 'grub/aurora-boot-2025cecd-807c-5835-9ad4-e547cfdeb279')
+        return ['--esp', str(esp), '--boot-dir', str(boot), '--boot-uuid', BOOT]
+
+    def test_grub_marker_stub_resolves_boot_through_its_marker(self):
+        result = self.check('--profile', 'minimal', *self.marker_boot(), '--efi-uuid', '1E08-14ED')
+        self.assertNotIn('boot: FAIL', result.stdout)
+        self.fresh()
+        result = self.check('--profile', 'minimal', *self.marker_boot(marker=False), '--efi-uuid', '1E08-14ED')
+        self.assertIn('configfile: cannot resolve ($root)/grub/grub.cfg', result.stdout)
 
     def test_grub_environment_block_must_exist_unless_tested(self):
         self.assert_grub_passes('if [ -s $prefix/grubenv ]; then\n  load_env\nfi\n')

@@ -73,10 +73,14 @@ stdenv.mkDerivation {
     cd "$wineSource"
     patch -Np1 < ${./wine-sve-guard.patch}
     patch -Np1 < ${./wine-pulse-cap-8ch.patch}
-    tar -xzOf ${steamNativeArchive} \
-      "aurora-steam-native-${steamNativePin.commit}/proton/wine-win32u-vulkan-vr-ext-null-guard.patch" \
-      > "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
+    patchDir="aurora-steam-native-${steamNativePin.commit}/proton"
+    tar -xzf ${steamNativeArchive} -C "$TMPDIR" --strip-components=2 \
+      "$patchDir/wine-win32u-vulkan-vr-ext-null-guard.patch" \
+      "$patchDir/wine-arm64-yield-spin-backoff.patch" \
+      "$patchDir/test-yield-spin-backoff.sh" "$patchDir/yield-spin-backoff-test.c"
     patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
+    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-arm64-yield-spin-backoff.patch"
+    bash "$TMPDIR/test-yield-spin-backoff.sh" "$wineSource"
     perl tools/make_requests
     perl tools/make_specfiles
     (cd dlls/winevulkan && python3 make_vulkan -x ${vkXml} -X ${videoXml})
@@ -112,6 +116,8 @@ stdenv.mkDerivation {
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
     install -Dm644 "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch" \
       "$out/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch"
+    install -Dm644 "$TMPDIR/wine-arm64-yield-spin-backoff.patch" \
+      "$out/share/doc/wine-arm64-yield-spin-backoff.patch"
     patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so" "$out/lib/win32u.so"
     # Nix glibc links -pthread to a compatibility DSO. GE and our glibc
     # resolve the pthread symbols in libc. Keep GE's exact dependency set.

@@ -54,12 +54,12 @@ in {
       systemd.settings.Manager = {
         RebootWatchdogSec = lib.mkDefault "2min";
         KExecWatchdogSec = lib.mkDefault "2min";
-        # Bound shutdown/reboot stop and device timeouts (same policy as
+        # Bound shutdown/reboot stop timeouts (same policy as
         # Fedora, ALARM, and Debian). Units needing longer override
-        # TimeoutStopSec= in their own unit.
+        # TimeoutStopSec= in their own unit. The device timeout stays at the
+        # systemd default: it only bounds how long boot waits for a device.
         DefaultTimeoutStopSec = lib.mkDefault "15s";
         DefaultTimeoutAbortSec = lib.mkDefault "10s";
-        DefaultDeviceTimeoutSec = lib.mkDefault "30s";
       };
       environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text = lib.mkDefault ''
         [Manager]
@@ -124,15 +124,19 @@ in {
     {
       # Same policy script and udev triggers as fedora-aurora's aurora-platform.
       environment.etc."aurora/wake-for-network".text = config.aurora.systemFixes.wakeForNetwork + "\n";
+      # extraRules lands in 99-local.rules, after the seat ACLs are applied.
+      services.udev.packages = [
+        (pkgs.writeTextFile {
+          name = "aurora-ddc-i2c-rules";
+          destination = "/lib/udev/rules.d/66-aurora-ddc-i2c.rules";
+          text = builtins.readFile ./66-aurora-ddc-i2c.rules;
+        })
+      ];
       services.udev.extraRules = ''
         SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="net", ACTION=="add", ENV{DEVTYPE}!="wlan", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="ieee80211", ACTION=="add", RUN+="${wakeForNetwork}/bin/aurora-wake-for-network"
         SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", RUN+="/bin/sh -c 'test -w \"$$1\" && echo enabled > \"$$1\" || true' -- /sys%p/../power/wakeup"
-        # Grant active-session uaccess on Apple DCP external display DDC I2C buses
-        # (upstream 60-ddcutil-i2c.rules only matches PCI 0x03* adapters); keep
-        # internal i2c-apple SMBus buses restricted to root.
-        SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", SUBSYSTEMS=="platform", DRIVERS=="apple-drm", TAG+="uaccess"
       '';
     }
     {
@@ -146,5 +150,21 @@ in {
         '';
       };
     }
+    (lib.mkIf config.services.fwupd.enable {
+      # On first boot, fwupd-refresh.timer can trigger while systemd-timesyncd
+      # is still correcting the system clock; TLS certificate and LVFS metadata
+      # signature checks fail against a skewed or stepping clock, leaving the
+      # oneshot unit failed until the next hourly tick. Order after
+      # time-sync.target and retry transient failures briefly.
+      systemd.services.fwupd-refresh = {
+        after = [ "time-sync.target" ];
+        startLimitIntervalSec = lib.mkDefault 600;
+        startLimitBurst = lib.mkDefault 3;
+        serviceConfig = {
+          Restart = lib.mkDefault "on-failure";
+          RestartSec = lib.mkDefault "15s";
+        };
+      };
+    })
   ];
 }

@@ -21,6 +21,7 @@ let
   cfg = config.aurora.gnomeInitialSetup;
   marker = "/run/gdm/gdm.ran-initial-setup";
 in {
+  imports = [ ../trackpad-gnome ];
   options.aurora.gnomeInitialSetup.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.aurora.desktop == "gnome" && config.aurora.imageLayout != null;

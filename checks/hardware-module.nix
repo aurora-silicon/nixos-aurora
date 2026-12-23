@@ -37,6 +37,9 @@ let
       "nixosModules.hardware must not add global nixpkgs overlays";
     assert lib.assertMsg (baseHost.config.boot.kernelPackages.kernel.drvPath == pkgs.linux-asahi.kernel.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing kernel directly";
+    assert lib.assertMsg (lib.all (host:
+      lib.hasPrefix "${host.config.system.modulesTree}/" host.config.system.build.auroraKernelImage.moduleCertificates
+    ) [ baseHost edgeHost ]) "Hardware-only hosts must rebuild the kernel with their module certificates";
     assert lib.assertMsg (baseHost.config.hardware.graphics.package.drvPath == pkgs.mesa.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing Mesa directly";
     assert lib.assertMsg (baseHost.config.aurora.hardware.packages.aura.drvPath == pkgs.m1n1.drvPath)
@@ -61,14 +64,23 @@ let
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
     assert lib.assertMsg (!(baseHost.config.systemd.services.speakersafetyd.enable or true))
       "nixosModules.hardware must keep speakersafetyd masked";
+    assert lib.assertMsg ((baseHost.config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n")
+      "nixosModules.hardware must stop libpulse launching a PulseAudio daemon";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
-    assert lib.assertMsg (lib.elem "@wheel" (baseHost.config.nix.settings.trusted-users or []))
-      "nixosModules.hardware must include @wheel in trusted-users by default";
+    assert lib.assertMsg (lib.all (host:
+      lib.all (user: user == "root") (host.config.nix.settings.trusted-users or [])
+    ) [ baseHost edgeHost ])
+      "nixosModules.hardware must leave trusted-users at root";
     assert lib.assertMsg ((baseHost.options.boot.initrd.systemd.enable.type.name or null) != "bool" || baseHost.config.boot.initrd.systemd.enable)
       "nixosModules.hardware must ensure systemd stage-1 initrd is enabled so aurora-vendor-firmware runs";
     assert lib.assertMsg (baseHost.config.boot.initrd.systemd.services ? aurora-vendor-firmware)
       "nixosModules.hardware must register aurora-vendor-firmware in stage-1 initrd";
+    assert lib.assertMsg (lib.all (host:
+      lib.all (m: lib.elem m host.config.boot.initrd.availableKernelModules)
+        [ "dwc3-apple" "phy-apple-atc" "tps6598x" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ]
+    ) [ baseHost edgeHost ])
+      "nixosModules.hardware must include the USB-C keyboard chain for early root unlock";
     assert lib.assertMsg (!baseHost.config.boot.initrd.systemd.tpm2.enable)
       "nixosModules.hardware must default boot.initrd.systemd.tpm2.enable to false on Apple Silicon";
     assert lib.assertMsg (lib.all (m: lib.elem m baseHost.config.boot.initrd.availableKernelModules)

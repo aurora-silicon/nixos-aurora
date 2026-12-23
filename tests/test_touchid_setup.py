@@ -1234,9 +1234,9 @@ class ReadyRepairTests(unittest.TestCase):
             (self.bin / tool).chmod(0o755)
         self.kmsg = self.root / 'kmsg'
 
-    def ready(self, attach, kmsg=''):
+    def ready(self, attach, kmsg='', restore='restored'):
         for name, value in {'touchid': 'ready', 'sensor_attach': attach,
-                            'restore': 'restored', 'matching': 'usable', 'sensor': 'online'}.items():
+                            'restore': restore, 'matching': 'usable', 'sensor': 'online'}.items():
             (self.diag / name).write_text(value + '\n')
         self.kmsg.write_text(kmsg)
         done = subprocess.run(['sh', str(self.READY)], capture_output=True, text=True, env={
@@ -1262,6 +1262,15 @@ class ReadyRepairTests(unittest.TestCase):
         status, calls, err = self.ready('not-ready', self.REFUSAL + '\n')
         self.assertNotIn('systemctl', calls)
         self.assertIn('already ran this boot', err)
+
+    def test_a_refused_restore_names_the_identity_mirror_not_re_enrolment(self):
+        status, calls, err = self.ready('attached', restore='refused')
+        self.assertEqual(status, 1)
+        self.assertIn('refused the stored enrolment', err)
+        self.assertIn('aurora-sep-identity-mirror.service', err)
+        self.assertIn('do NOT re-enrol', err)
+        self.assertNotIn('did not run', err)
+        self.assertNotIn('systemctl', calls)
 
     def test_an_attach_failure_without_a_refusal_starts_nothing(self):
         status, calls, _ = self.ready('not-ready', 'apple_sep: sensor: the power cycle failed\n')

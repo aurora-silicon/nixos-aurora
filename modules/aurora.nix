@@ -1,11 +1,37 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
+let
+  sshCfg = config.services.openssh;
+  fwCfg = config.networking.firewall;
+  sshPortsArgs = lib.concatMapStringsSep " " toString sshCfg.ports;
+  dynamicSshFirewall = sshCfg.enable
+    && !sshCfg.startWhenNeeded
+    && !config.aurora.openssh.startAtBoot
+    && fwCfg.enable
+    && !sshCfg.openFirewall
+    && sshCfg.ports != [ ]
+    # Respect an explicit services.openssh.openFirewall = false; only manage
+    # firewall rules dynamically when openFirewall stays at mkDefault or below.
+    && options.services.openssh.openFirewall.highestPrio >= (lib.mkDefault false).priority;
+  fwUnit =
+    if fwCfg.backend == "nftables" then "nftables.service"
+    else if fwCfg.backend == "firewalld" then "firewalld.service"
+    else "firewall.service";
+  sshdFirewallBackendPkg =
+    if fwCfg.backend == "firewalld" then [ config.services.firewalld.package ]
+    else [ fwCfg.package ];
+  sshdFirewall = pkgs.writeShellScriptBin "aurora-sshd-firewall"
+    (builtins.replaceStrings
+      [ ''export PATH="''${AURORA_SSHD_FIREWALL_PATH:-/usr/sbin:/usr/bin}"'' ]
+      [ "export PATH=${lib.escapeShellArg (lib.makeBinPath ([ pkgs.systemd ] ++ sshdFirewallBackendPkg))}" ]
+      (builtins.readFile ./aurora-sshd-firewall.sh));
+in
 {
-  imports = [ ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
+  imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
-    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./m5-platform.nix
-    ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ];
+    ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./control.nix ./m5-platform.nix
+    ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ./video.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
     default = "kde";
@@ -19,9 +45,11 @@
     type = lib.types.bool;
     default = false;
     description = ''
-      Start the OpenSSH server and generate its host keys at boot. When false,
-      manual or socket activation remains available. This does not open port
-      22; configure `services.openssh.openFirewall` separately.
+      Start the OpenSSH server and generate its host keys at boot, and open
+      its configured firewall ports by default. When false, manual or socket
+      activation remains available and the firewall opens the SSH ports only
+      while `sshd.service` is running unless `services.openssh.openFirewall`
+      is set explicitly.
     '';
   };
   config = {
@@ -37,7 +65,6 @@
     # Limit concurrent HTTP connections to avoid burst rate-limiting (HTTP 429)
     # against the binary cache while staying overridable.
     nix.settings.http-connections = lib.mkDefault 8;
-    nix.settings.trusted-users = [ "@wheel" ];
     nix.channel.enable = lib.mkDefault false;
     nix.nixPath = lib.mkDefault [ "nixpkgs=${pkgs.path}" ];
     networking.hostName = lib.mkDefault "aurora";
@@ -75,10 +102,10 @@
       "apple-mailbox" "apple_nvmem_spmi" "nvme_apple" "pinctrl-apple-gpio"
       "macsmc" "macsmc-power" "macsmc-input" "macsmc-hwmon" "macsmc-reboot"
       "i2c-pasemi-platform" "tps6598x" "sn201202x" "thunderbolt_apple" "apple-dart" "dwc3"
-      "dwc3-of-simple" "xhci-pci" "pcie-apple" "gpio_macsmc" "phy-apple-atc"
+      "dwc3-apple" "dwc3-of-simple" "xhci-pci" "pcie-apple" "gpio_macsmc" "phy-apple-atc"
       "nvmem_apple_efuses" "spi-apple" "spi-hid-apple" "spi-hid-apple-of"
       "rtc-macsmc" "spmi-apple-controller" "apple-dockchannel" "dockchannel-hid"
-      "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic"
+      "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic" "hid-apple"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
       # The display chain, its PMP and the display audio DMA controller
@@ -122,6 +149,23 @@
     # Plasma Login Manager, as on Fedora 44 and Aurora Alarm: its greeter runs
     # on KWin Wayland at the display's scale.
     services.displayManager.plasma-login-manager.enable = lib.mkDefault (config.aurora.desktop == "kde");
+    # KWin does not know about the camera notch: title bars and fullscreen
+    # windows would end up behind it and the rounded corners. Give Plasma the
+    # picture that starts below the notch, as aurora-platform's
+    # plasmalogin.service drop-in does on the other distributions. Last, so
+    # that the boot splash (boot-splash.nix) has already left the display.
+    systemd.services.plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
+      serviceConfig.ExecStartPre = lib.mkAfter [
+        "-+${pkgs.writeShellScript "aurora-plasma-notch" ''
+          # A saved 'aurora-control notch on' wins. Every write is a display
+          # commit, so a notch that is hidden already is left alone.
+          if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi
+          for f in /sys/class/drm/card*-eDP-*/notch; do
+            if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi
+          done
+        ''}"
+      ];
+    };
     services.fwupd.enable = lib.mkIf (config.aurora.desktop == "gnome") (lib.mkDefault true);
     services.desktopManager.gnome.enable = lib.mkDefault (config.aurora.desktop == "gnome");
     services.displayManager.gdm.enable = lib.mkDefault (config.aurora.desktop == "gnome");
@@ -179,19 +223,58 @@
     # Every Aurora desktop image comes with a web browser, as Fedora and ALARM do.
     programs.firefox.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
-    # Every image has the OpenSSH server, but nothing starts it: no unit at
-    # boot wants sshd or its host key generation, and the firewall keeps
-    # port 22 closed. `sudo systemctl start sshd` starts it without a rebuild
-    # and makes the host keys on first use. Remote clients also need the
-    # port: `sudo nixos-firewall-tool open tcp 22` until the next firewall
-    # reload, or services.openssh.openFirewall. aurora.openssh.startAtBoot
-    # starts it at every boot.
+    # Use Fedora's zram sizing on desktops that have no configured disk swap.
+    zramSwap = lib.mkIf (config.aurora.desktop != "minimal" && config.swapDevices == [ ]) {
+      enable = lib.mkDefault true;
+      memoryPercent = lib.mkDefault 100;
+      memoryMax = lib.mkDefault (8 * 1024 * 1024 * 1024);
+    };
+    # NixOS runs systemd-oomd but gives it nothing to watch. Let it end the app
+    # that fills swap or stalls the system, and only apps: the compositor runs
+    # in session.slice. Same settings as Fedora's aurora-platform and ALARM's
+    # aurora-system-fixes.
+    systemd.user.slices.app.sliceConfig = lib.mkIf (config.aurora.desktop != "minimal") {
+      ManagedOOMMemoryPressure = lib.mkDefault "kill";
+      ManagedOOMSwap = lib.mkDefault "kill";
+    };
+    # Desktop images can print, as the stock NixOS graphical installer's
+    # configuration does (services.printing for every desktop choice): without
+    # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
+    # printing service and print dialogs offer only "Print to File". Minimal
+    # images, like the installer's "No desktop" choice, leave it off.
+    services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    # Every image has the OpenSSH server, but nothing starts it at boot: no
+    # unit at boot wants sshd or its host key generation, and port 22 stays
+    # closed while sshd is off. Starting sshd (`sudo systemctl start sshd` or
+    # GNOME Settings) generates host keys on first use and opens its ports in
+    # the active firewall via aurora-sshd-firewall.service, closing them again
+    # when sshd stops (unless services.openssh.openFirewall is explicitly
+    # configured). aurora.openssh.startAtBoot starts sshd at every boot and
+    # opens the firewall ports declaratively by default.
     services.openssh.enable = lib.mkDefault true;
-    services.openssh.openFirewall = lib.mkDefault false;
-    systemd.services.sshd = lib.mkIf (config.services.openssh.enable && !config.services.openssh.startWhenNeeded
+    services.openssh.openFirewall = lib.mkDefault (config.aurora.openssh.startAtBoot || sshCfg.startWhenNeeded);
+    systemd.services.sshd = lib.mkIf (sshCfg.enable && !sshCfg.startWhenNeeded
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
-    systemd.services.sshd-keygen = lib.mkIf (config.services.openssh.enable && config.services.openssh.generateHostKeys
+    systemd.services.sshd-keygen = lib.mkIf (sshCfg.enable && sshCfg.generateHostKeys
       && !config.aurora.openssh.startAtBoot) { wantedBy = lib.mkForce [ ]; };
+    systemd.services.aurora-sshd-firewall = lib.mkIf dynamicSshFirewall {
+      description = "Open firewall ports while OpenSSH server is running";
+      bindsTo = [ "sshd.service" ];
+      partOf = [ fwUnit ];
+      after = [ "sshd.service" fwUnit ];
+      wantedBy = [ "sshd.service" ];
+      unitConfig.ReloadPropagatedFrom = fwUnit;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecReload = "${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} open ${sshPortsArgs}";
+        ExecStop = "-${sshdFirewall}/bin/aurora-sshd-firewall --backend ${fwCfg.backend} close ${sshPortsArgs}";
+      };
+    };
+    networking.firewall.extraCommands = lib.mkIf (dynamicSshFirewall && fwCfg.backend == "iptables") ''
+      ${sshdFirewall}/bin/aurora-sshd-firewall --backend iptables sync ${sshPortsArgs}
+    '';
     environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+

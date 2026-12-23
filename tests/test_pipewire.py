@@ -22,6 +22,7 @@ PATCHES = [
     '1014-impl-node-remove-pending-from-peers-of-inactive-node.patch',
     '1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch',
     '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
+    '1018-gst-report-incompatible-source-caps.patch',
 ]
 
 
@@ -36,7 +37,8 @@ class PipeWireTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (ROOT / 'patches/pipewire').glob('*.patch')), PATCHES)
         self.assertIn('(old.patches or [ ]) ++ map stableFile [', block[1])
         self.assertIn('doCheck = true;', block[1])
-        # Clients keep nixpkgs' PipeWire; only the daemon is replaced.
+        # Shell needs the fixed GStreamer plugin even when the daemon is patched.
+        self.assertRegex(overlay, r'gnome-shell = \(prev\.gnome-shell\.override \{\s+pipewire = final\.aurora-pipewire;')
         self.assertNotRegex(overlay, re.compile(r'^  pipewire = ', re.M))
 
     def test_daemon_uses_it_and_ci_builds_it(self):
@@ -51,7 +53,8 @@ class PipeWireTests(unittest.TestCase):
         parity = (ROOT / 'checks/fedora-parity.nix').read_text()
         self.assertIn('-1006-filter-graph-keep-the-software-volume-at-unity-on-ev.patch', parity)
         workflow = (ROOT / '.github/workflows/checks.yml').read_text()
-        self.assertIn('.#checks.aarch64-linux.fedora-parity', workflow)
+        built = workflow.split('scripts/flake-check', 1)[1].split('- name:', 1)[0]
+        self.assertIn('fedora-parity', built.split())
 
 
 if __name__ == '__main__':
