@@ -132,7 +132,7 @@ def published_kernel(slug, branch=None, api=lib.gh_api):
         raise ValueError(f'{slug} {tag} has no {name} with a SHA-256 digest')
     commit = api(f'repos/{slug}/commits/{sha}')
     return {'sha': commit['sha'], 'date': commit['commit']['committer']['date'],
-            'subject': commit['commit']['message'].splitlines()[0],
+            'subject': commit['commit']['message'].splitlines()[0], 'ref': f'refs/tags/{tag}',
             'payload': {'payload_release': release, 'payload_url': assets[0]['browser_download_url'],
                         'payload_sha256': assets[0]['digest'].removeprefix('sha256:')}}
 
@@ -163,7 +163,7 @@ def plan(root, tracking, pins, resolve=lib.branch_tip, compare=lib.compare, publ
         if tip['sha'] == pin['commit']:
             items.append({**item, 'status': 'current'})
             continue
-        relation = compare(entry['repository'], pin['commit'], tip['sha'], branch=entry['branch'])
+        relation = compare(entry['repository'], pin['commit'], tip['sha'], branch=tip.get('ref', entry['branch']))
         item['compare'] = relation
         if relation['status'] == 'ahead':
             items.append({**item, 'status': 'update'})
