@@ -789,6 +789,17 @@ in {
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
     ];
   });
+  # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose
+  # alpha-only primary planes (ARGB/ABGR without XRGB8888/XRGB2101010). Fall
+  # back to supported alpha scanout formats when XRGB is missing so Hyprland
+  # can modeset those outputs instead of looping on XR24 swapchain errors.
+  # Same fix as omarchy-pkgs's pkgbuilds/hyprland/alpha-format-fallback.patch,
+  # in its v0.57.2 form (formatToString moved to src/ipc/s1/Commands.cpp).
+  hyprland = prev.hyprland.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/hyprland-alpha-format-fallback.patch
+    ];
+  });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
   # decoder and the four media/request ioctls libva-v4l2-request needs, so
   # VA-API decodes on the AVD with the sandbox on (Mozilla bug 2080696; the
