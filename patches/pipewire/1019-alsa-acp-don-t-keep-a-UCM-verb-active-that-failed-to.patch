@@ -1,0 +1,38 @@
+From dd3cece09c39ce69633122625af5c3039bfec93c Mon Sep 17 00:00:00 2001
+From: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:13:02 +1100
+Subject: [PATCH] alsa: acp: don't keep a UCM verb active that failed to load
+
+When snd_use_case_set("_verb") fails, pa_alsa_ucm_set_profile() returned an
+error but still recorded the verb as active. The next change to the same
+profile then took the branch for an active verb and walked the mappings of
+the old profile. If that is the "off" profile, it has none, and the session
+manager crashed in pa_idxset_first().
+
+alsa-lib has no active verb after a failed load, so record none and return
+the error. The next change tries to load the verb again.
+
+Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+---
+ spa/plugins/alsa/acp/alsa-ucm.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/spa/plugins/alsa/acp/alsa-ucm.c b/spa/plugins/alsa/acp/alsa-ucm.c
+index d67ac91..1125210 100644
+--- a/spa/plugins/alsa/acp/alsa-ucm.c
++++ b/spa/plugins/alsa/acp/alsa-ucm.c
+@@ -1738,7 +1738,10 @@ int pa_alsa_ucm_set_profile(pa_alsa_ucm_config *ucm, pa_card *card, pa_alsa_prof
+         pa_log_info("Set UCM verb to %s", verb_name);
+         if ((snd_use_case_set(ucm->ucm_mgr, "_verb", verb_name)) < 0) {
+             pa_log("Failed to set verb %s", verb_name);
+-            ret = -1;
++            /* alsa-lib leaves no verb active then. Don't take the new one for
++             * active, or the next profile change will not try it again. */
++            ucm->active_verb = NULL;
++            return -1;
+         }
+ 
+     } else if (ucm->active_verb && old_profile) {
+-- 
+2.98.0
+
