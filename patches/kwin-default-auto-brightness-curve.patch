@@ -1,0 +1,104 @@
+Subject: [PATCH] core/backendoutput: give automatic brightness a default curve
+
+A curve the user has not taught yet is a single point, full brightness at
+0 lux, so automatic brightness puts the screen at 100% whatever the light
+and only starts to follow it after the user has picked a brightness at
+several light levels.
+
+Start from a curve that follows the light instead. On a 500 nits laptop
+panel it gives 25 nits in the dark, 60 at 10 lux, 170 at 100 lux, 320 at
+500 lux and 500 from 2000 lux. Picking a brightness changes it from there
+as before.
+
+KWin saves the curve with the other output settings even when automatic
+brightness was never on, so existing configurations hold the old starting
+point: [[0, 1]], or all zeros from 6.6 and 6.7. Take those as no curve.
+The only choice that looks the same is 100% in complete darkness with
+nothing dimmer above it, which is as flat.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+diff --git a/autotests/integration/outputchanges_test.cpp b/autotests/integration/outputchanges_test.cpp
+index 4ad7bd3..1571cb1 100644
+--- a/autotests/integration/outputchanges_test.cpp
++++ b/autotests/integration/outputchanges_test.cpp
+@@ -21,6 +21,8 @@
+ 
+ #include <KWayland/Client/surface.h>
+ 
++#include <QJsonArray>
++
+ #if KWIN_BUILD_X11
+ #include "x11window.h"
+ 
+@@ -153,6 +155,7 @@ private Q_SLOTS:
+     void testMirroring();
+ 
+     void testAutoBrightness();
++    void testDefaultAutoBrightness();
+     void testPerOutputDesktopsOutputToggle();
+     void testTemporaryDpmsHotplug();
+     void testDpmsWakeDuringSleep();
+@@ -2435,6 +2438,34 @@ void OutputChangesTest::testAutoBrightness()
+     COMPARE_RANGE(curve.sample(101), 0.4, laxEta);
+ }
+ 
++void OutputChangesTest::testDefaultAutoBrightness()
++{
++    // without any input from the user, brightness should follow the light
++    const AutoBrightnessCurve curve;
++    COMPARE_RANGE(curve.sample(0), 0.05, 0.001);
++    double last = curve.sample(0);
++    for (const double lux : {10, 100, 500, 2000}) {
++        QCOMPARE_GT(curve.sample(lux), last);
++        last = curve.sample(lux);
++    }
++    QCOMPARE(curve.sample(2000), 1.0);
++    QCOMPARE(curve.sample(100'000), 1.0);
++
++    // the default curve and what the user made of it are restored as they were
++    AutoBrightnessCurve taught;
++    taught.adjust(0.5, 100);
++    for (const auto &saved : {curve, taught}) {
++        const auto restored = AutoBrightnessCurve::fromArray(saved.toArray());
++        QVERIFY(restored.has_value());
++        QCOMPARE(restored->toArray(), saved.toArray());
++    }
++
++    // what older versions saved without the user ever picking a brightness has to be replaced
++    QVERIFY(!AutoBrightnessCurve::fromArray({QJsonValue(QJsonArray{0, 1})}).has_value());
++    QVERIFY(!AutoBrightnessCurve::fromArray({0, 0, 0, 0, 0, 0}).has_value());
++    QVERIFY(!AutoBrightnessCurve::fromArray({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}).has_value());
++}
++
+ void OutputChangesTest::testPerOutputDesktopsOutputToggle()
+ {
+     // This test verifies per-output desktops work with output hotplugging/unplugging.
+diff --git a/src/core/backendoutput.cpp b/src/core/backendoutput.cpp
+index de02ad6..089fd03 100644
+--- a/src/core/backendoutput.cpp
++++ b/src/core/backendoutput.cpp
+@@ -20,7 +20,9 @@ namespace KWin
+ {
+ 
+ AutoBrightnessCurve::AutoBrightnessCurve()
+-    : m_luxToBrightness({{0, 1}})
++    // Until the user picks a brightness: on a 500 nits laptop panel, that's 25 nits in the dark,
++    // 170 nits in an evenly lit room and full brightness in daylight
++    : m_luxToBrightness({{0, 0.05}, {10, 0.12}, {100, 0.34}, {500, 0.64}, {2000, 1}})
+ {
+ }
+ 
+@@ -105,6 +107,12 @@ std::optional<AutoBrightnessCurve> AutoBrightnessCurve::fromArray(const QJsonArr
+         index++;
+     }
+ 
++    // Before there was a default curve, KWin started with full brightness at every light level
++    // (all zeros in the obsolete format) and saved that, even if the user never picked a brightness
++    if (ret.m_luxToBrightness == std::map<double, double>{{0, 1}}) {
++        return std::nullopt;
++    }
++
+     return ret;
+ }
+ 
