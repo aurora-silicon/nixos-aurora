@@ -71,13 +71,14 @@
           fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-shell gnome-initial-setup
-          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp;
+          fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp hyprland;
         gnome-topbar = pkgs.aurora-gnome-topbar;
         logos = pkgs.aurora-logos;
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
         secboot = pkgs.aurora-secboot;
         cec = pkgs.aurora-cec;
+        control = pkgs.aurora-control;
         sep = pkgs.aurora-sep;
         avd-fw = pkgs.aurora-avd-firmware;
         inherit (speakerPkgs) speakerguardd-v2;
@@ -110,6 +111,7 @@
         };
         alsa-utils = pkgs.aurora-alsa-utils;
         pipewire = pkgs.aurora-pipewire;
+        gst-plugins-good = pkgs.aurora-gst-plugins-good;
         audio = pkgs.asahi-audio;
         ucm = pkgs.alsa-ucm-conf-asahi;
         fex-mesa = pkgs.aurora-fex-mesa;

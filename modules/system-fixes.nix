@@ -54,12 +54,12 @@ in {
       systemd.settings.Manager = {
         RebootWatchdogSec = lib.mkDefault "2min";
         KExecWatchdogSec = lib.mkDefault "2min";
-        # Bound shutdown/reboot stop and device timeouts (same policy as
+        # Bound shutdown/reboot stop timeouts (same policy as
         # Fedora, ALARM, and Debian). Units needing longer override
-        # TimeoutStopSec= in their own unit.
+        # TimeoutStopSec= in their own unit. The device timeout stays at the
+        # systemd default: it only bounds how long boot waits for a device.
         DefaultTimeoutStopSec = lib.mkDefault "15s";
         DefaultTimeoutAbortSec = lib.mkDefault "10s";
-        DefaultDeviceTimeoutSec = lib.mkDefault "30s";
       };
       environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text = lib.mkDefault ''
         [Manager]

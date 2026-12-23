@@ -23,7 +23,8 @@ let
         "shutdown and user-session stop timeouts are bounded, as on Fedora, ALARM, and Debian" =
           config.systemd.settings.Manager.DefaultTimeoutStopSec == "15s"
           && config.systemd.settings.Manager.DefaultTimeoutAbortSec == "10s"
-          && config.systemd.settings.Manager.DefaultDeviceTimeoutSec == "30s"
+          # Device waits only bound boot; a short one fails slow disks and VMs.
+          && !(config.systemd.settings.Manager ? DefaultDeviceTimeoutSec)
           && lib.hasInfix "DefaultTimeoutStopSec=10s"
             config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
           && lib.hasInfix "DefaultTimeoutAbortSec=5s"
@@ -86,6 +87,9 @@ let
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
+        "USB-C keyboards have their controller and HID drivers before root unlock" =
+          lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+            [ "dwc3-apple" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ];
         "the Type-C port controllers find their USB4 router in the initrd" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules) [ "tps6598x" "thunderbolt_apple" ];
         "bolt authorizes USB4 and Thunderbolt PCIe tunnels on every profile, with Plasma's Thunderbolt settings on KDE, as on Fedora and ALARM" =

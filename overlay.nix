@@ -297,11 +297,11 @@ in {
   # Use the same libinput release and ordered patches as alarm-aurora.
   libinput = prev.libinput.overrideAttrs (old: let
     version = "1.32.0";
-    revision = "e6f68066b6ec52df195ec6c8cb1dfb26c45ea1e0";
+    revision = "be012da2ee6d1a734b73100db87d07a0ed69a33e";
     series = final.fetchurl {
       name = "alarm-aurora-${revision}.tar.gz";
       url = "https://codeload.github.com/aurora-silicon/alarm-aurora/tar.gz/${revision}";
-      hash = "sha256-yyFGjl4Q8HlyXUprynG+8iQefviUe/VS6YcOhpg6mr8=";
+      hash = "sha256-cJHyDXGiZHqgZXq4HPVwsPXjqYNuFcoDXVhnBLCSVOk=";
     };
   in {
     inherit version;
@@ -446,6 +446,7 @@ in {
   aurora-power-budget = final.callPackage ./power-budget.nix { };
   aurora-secboot = final.callPackage ./secboot.nix { };
   aurora-cec = final.callPackage ./cec.nix { };
+  aurora-control = final.callPackage ./control.nix { };
   # The installed macOS's Wi-Fi firmware onto the ESP (modules/wifi-firmware.nix).
   aurora-wifi-firmware = final.callPackage ./aurora-wifi-firmware.nix {
     src = source "aurora-wifi-firmware";
@@ -544,6 +545,21 @@ in {
       ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
     ];
     doCheck = true;
+  });
+  # GStreamer's V4L2 plugin with the patches fedora-aurora, alarm-aurora and
+  # debian-aurora carry: ProRes, a supported capture format before allocation,
+  # timestamps with B-frames, and the encoder crash at heights that are not a
+  # multiple of 16, such as 1080 (aurora-silicon/linux#7297). A separate
+  # attribute, not a replacement: Qt Multimedia links gst-plugins-good, so
+  # replacing it would rebuild most of the desktop instead of using nixpkgs'
+  # cached builds. modules/video.nix puts its video4linux2 plugin in front.
+  aurora-gst-plugins-good = prev.gst_all_1.gst-plugins-good.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/gst-plugins-good/0001-v4l2-add-ProRes-decoder-and-encoder.patch
+      ./patches/gst-plugins-good/0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch
+      ./patches/gst-plugins-good/0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch
+      ./patches/gst-plugins-good/0004-v4l2-preserve-mplane-output-plane-offsets.patch
+    ];
   });
   # AirPlay 2 receivers (services.shairport-sync with nqptp): nqptp's main loop
   # polled with a 10 ms select() timeout, so its SCHED_FIFO thread woke 100
@@ -651,7 +667,7 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora27";
+    version = "${pins.aurora-audio.version}-aurora29";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
@@ -771,6 +787,17 @@ in {
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+    ];
+  });
+  # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose
+  # alpha-only primary planes (ARGB/ABGR without XRGB8888/XRGB2101010). Fall
+  # back to supported alpha scanout formats when XRGB is missing so Hyprland
+  # can modeset those outputs instead of looping on XR24 swapchain errors.
+  # Same fix as omarchy-pkgs's pkgbuilds/hyprland/alpha-format-fallback.patch,
+  # in its v0.57.2 form (formatToString moved to src/ipc/s1/Commands.cpp).
+  hyprland = prev.hyprland.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/hyprland-alpha-format-fallback.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
