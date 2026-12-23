@@ -9,7 +9,7 @@ let
   package = pkgs.aurora-control;
 in assert lib.assertMsg (lib.all (c: lib.elem package c.environment.systemPackages
        && lib.elem package c.systemd.packages
-       && c.systemd.services.aurora-control-restore.wantedBy == [ "graphical.target" ]) systems)
+       && c.systemd.services.aurora-control-restore.wantedBy == [ "multi-user.target" ]) systems)
      "aurora-control and its restore unit must be on in all profiles";
    assert lib.assertMsg (!(lib.elem package off.environment.systemPackages)
        && !(off.systemd.services ? aurora-control-restore))
@@ -22,7 +22,7 @@ in assert lib.assertMsg (lib.all (c: lib.elem package c.environment.systemPackag
      grep -Fx "HELPER = '$helper'" ${package}/bin/aurora-control
      grep -F ">$helper<" ${package}/share/polkit-1/actions/org.aurorasilicon.control.policy
      grep -Fx "ExecStart=$helper restore" "$units/aurora-control-restore.service"
-     test -e "$units/graphical.target.wants/aurora-control-restore.service"
+     test -e "$units/multi-user.target.wants/aurora-control-restore.service"
      # A saved choice is applied after everything else that sets the notch.
      last=$(ls "$units/plasmalogin.service.d" | LC_ALL=C sort | tail -n 1)
      test "$last" = zz-aurora-control.conf

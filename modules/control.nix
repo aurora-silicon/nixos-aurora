@@ -25,6 +25,6 @@ in {
     # one that hides the notch (modules/aurora.nix).
     systemd.packages = [ cfg.package ];
     # NixOS ignores the .wants links of packages.
-    systemd.services.aurora-control-restore.wantedBy = [ "graphical.target" ];
+    systemd.services.aurora-control-restore.wantedBy = [ "multi-user.target" ];
   };
 }
