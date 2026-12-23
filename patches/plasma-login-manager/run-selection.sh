@@ -1,6 +1,9 @@
 #!/bin/sh
 # Keep the greeter logic and Qt controls, substitute the desktop services.
 set -eu
+# Every button at the bottom has its letter shortcut off (0002), new ones too.
+qml=src/frontend/greeter/qml/Main.qml
+[ "$(grep -c 'ActionButton {' "$qml")" -eq "$(grep -c 'Kirigami.MnemonicData.enabled: false' "$qml")" ]
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$1" "$work/SessionManagementScreen.qml"

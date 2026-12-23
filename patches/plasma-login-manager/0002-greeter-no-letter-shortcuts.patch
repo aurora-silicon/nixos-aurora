@@ -1,0 +1,102 @@
+Subject: [PATCH] greeter: no Alt+letter shortcuts on the buttons
+
+Every action button takes Alt plus a letter of its label as a shortcut and
+runs at once, also while the password field has the focus: Alt+R restarts
+the computer, Alt+S shuts it down. The keyboard layout button switches the
+layout the same way. On a Mac, Option is Alt and types characters, so a
+password can hit them. The buttons stay reachable with Tab and Enter.
+
+--- a/src/frontend/greeter/qml/KeyboardButton.qml
++++ b/src/frontend/greeter/qml/KeyboardButton.qml
+@@ -7,10 +7,13 @@
+ 
+ import QtQuick
+ 
++import org.kde.kirigami as Kirigami
+ import org.kde.plasma.components as PlasmaComponents
+ import org.kde.plasma.workspace.components as WorkspaceComponents
+ 
+ PlasmaComponents.ToolButton {
++    // Alt+letter belongs to the password field: on a Mac, Option is Alt.
++    Kirigami.MnemonicData.enabled: false
+     focusPolicy: Qt.TabFocus
+     Accessible.description: i18ndc("plasma_login", "Button to change keyboard layout", "Switch layout")
+     icon.name: "input-keyboard"
+--- a/src/frontend/greeter/qml/Main.qml
++++ b/src/frontend/greeter/qml/Main.qml
+@@ -174,6 +174,7 @@
+                 //actionItemsVisible: !inputPanel.keyboardActive
+                 actionItems: [
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-hibernate"
+                         text: i18ndc("plasma_login", "Suspend to disk", "Hibernate")
+                         visible: PlasmaLogin.SessionManagement.canHibernate
+@@ -183,6 +184,7 @@
+                         }
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-suspend"
+                         text: i18ndc("plasma_login", "Suspend to RAM", "Sleep")
+                         visible: PlasmaLogin.SessionManagement.canSuspend
+@@ -192,18 +194,21 @@
+                         }
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-reboot"
+                         text: i18nd("plasma_login", "Restart")
+                         visible: PlasmaLogin.SessionManagement.canReboot
+                         onClicked: PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-shutdown"
+                         text: i18nd("plasma_login", "Shut Down")
+                         visible: PlasmaLogin.SessionManagement.canShutdown
+                         onClicked: PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-user-prompt"
+                         text: i18ndc("plasma_login", "For switching to a username and password prompt", "Other…")
+                         onClicked: PlasmaLogin.GreeterState.loginState = PlasmaLogin.GreeterState.LoginState.UserPrompt
+@@ -313,6 +318,7 @@
+                 //actionItemsVisible: !inputPanel.keyboardActive
+                 actionItems: [
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-hibernate"
+                         text: i18ndc("plasma_login", "Suspend to disk", "Hibernate")
+                         visible: PlasmaLogin.SessionManagement.canHibernate
+@@ -322,6 +328,7 @@
+                         }
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-suspend"
+                         text: i18ndc("plasma_login", "Suspend to RAM", "Sleep")
+                         visible: PlasmaLogin.SessionManagement.canSuspend
+@@ -331,18 +338,21 @@
+                         }
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-reboot"
+                         text: i18nd("plasma_login", "Restart")
+                         visible: PlasmaLogin.SessionManagement.canReboot
+                         onClicked: PlasmaLogin.SessionManagement.requestReboot(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-shutdown"
+                         text: i18nd("plasma_login", "Shut Down")
+                         visible: PlasmaLogin.SessionManagement.canShutdown
+                         onClicked: PlasmaLogin.SessionManagement.requestShutdown(PlasmaLogin.SessionManagement.ConfirmationMode.Skip)
+                     },
+                     BreezeComponents.ActionButton {
++                        Kirigami.MnemonicData.enabled: false
+                         icon.name: "system-user-list"
+                         text: i18nd("plasma_login", "List Users")
+                         onClicked: PlasmaLogin.GreeterState.loginState = PlasmaLogin.GreeterState.LoginState.UserList
