@@ -1,0 +1,37 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:03:42 -0500
+Subject: [PATCH] ply-utils: check open() result in
+ check_secure_boot_settings()
+
+Previously check_secure_boot_settings() called open() and passed the
+result directly to read() and close() without checking for failure. On
+open() failure (e.g. ENOENT, EACCES) fd is -1, so read(-1, ...) and
+close(-1) were invoked and failed with EBADF. The function still
+returned false by accident, but this is poor hygiene and pollutes errno
+for the caller.
+
+Check the open() result and return false immediately when fd < 0,
+before touching read()/close().
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/ce919136ca5bc54c8dc27b855e66f41ed7b80b12
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/413
+---
+ src/libply/ply-utils.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/libply/ply-utils.c b/src/libply/ply-utils.c
+index 463f61c..d8844b1 100644
+--- a/src/libply/ply-utils.c
++++ b/src/libply/ply-utils.c
+@@ -1258,6 +1258,9 @@ check_secure_boot_settings (const char *filename)
+         uint8_t buf[5];
+ 
+         fd = open (filename, O_RDONLY);
++        if (fd < 0)
++                return false;
++
+         len = read (fd, buf, 5);
+         close (fd);
+ 

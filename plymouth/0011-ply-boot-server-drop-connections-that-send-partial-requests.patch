@@ -1,0 +1,99 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:03:08 -0500
+Subject: [PATCH] ply-boot-server: drop connections that send partial requests
+
+The boot server listens on an abstract AF_UNIX socket, so any local
+uid may connect(). Accepted client fds were created with accept4() and
+only SOCK_CLOEXEC, leaving them in blocking mode. The request-read path
+(ply_boot_connection_read_request()) issues blocking ply_read() calls
+for the 2-byte header, the 1-byte argument length and the N-byte
+argument via ply_read_some_bytes(), which loops on blocking read()
+until satisfied or the peer closes. The SO_PEERCRED root check in
+ply_boot_connection_is_from_root() only happens after those reads.
+
+As a result an unprivileged client could connect, send a single byte
+(the header wants two) and then stall, parking the single-threaded
+root daemon inside read() indefinitely -- a local denial of service
+that freezes the splash and stalls LUKS/systemd-ask-password prompts.
+
+Add SOCK_NONBLOCK to the accept4() flags so accepted connections are
+non-blocking. The fd is already watched for readability by the event
+loop, and ply_read_some_bytes() already handles EAGAIN by returning a
+short read, so the daemon no longer blocks on a slow or partial
+request: ply_read() returns false instead.
+
+A short read leaves the protocol stream desynchronized (the bytes
+consumed so far are gone), so on any read failure tear the connection
+down explicitly instead of leaving the fd watched: stop watching the
+fd, remove the connection from the server's list and drop its
+reference (closing the fd). Previously ply_boot_connection_on_request()
+simply returned on failure, leaving a half-read connection watched
+until hangup.
+
+Well-behaved clients are unaffected: the client writes the whole
+request with a single ply_write(), so the complete request is
+available when the event loop wakes on HAS_DATA.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/1380f879a72179b5ce3546badb857b9f71d16ef3
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/404
+---
+ src/ply-boot-server.c | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/src/ply-boot-server.c b/src/ply-boot-server.c
+index a2c42ab..3072659 100644
+--- a/src/ply-boot-server.c
++++ b/src/ply-boot-server.c
+@@ -402,6 +402,31 @@ print_connection_process_identity (ply_boot_connection_t *connection)
+         free (command_line);
+ }
+ 
++static void
++ply_boot_connection_disconnect (ply_boot_connection_t *connection)
++{
++        ply_boot_server_t *server;
++        ply_list_node_t *node;
++
++        assert (connection != NULL);
++
++        server = connection->server;
++        assert (server != NULL);
++
++        connection->disconnected = true;
++
++        if (connection->watch != NULL) {
++                ply_event_loop_stop_watching_fd (server->loop, connection->watch);
++                connection->watch = NULL;
++        }
++
++        node = ply_list_find_node (server->connections, connection);
++        if (node != NULL)
++                ply_list_remove_node (server->connections, node);
++
++        ply_boot_connection_drop_reference (connection);
++}
++
+ static void
+ ply_boot_connection_on_request (ply_boot_connection_t *connection)
+ {
+@@ -416,7 +441,8 @@ ply_boot_connection_on_request (ply_boot_connection_t *connection)
+ 
+         if (!ply_boot_connection_read_request (connection,
+                                                &command, &argument)) {
+-                ply_trace ("could not read connection request");
++                ply_trace ("could not read connection request; dropping connection");
++                ply_boot_connection_disconnect (connection);
+                 return;
+         }
+ 
+@@ -781,7 +807,7 @@ ply_boot_server_on_new_connection (ply_boot_server_t *server)
+ 
+         assert (server != NULL);
+ 
+-        fd = accept4 (server->socket_fd, NULL, NULL, SOCK_CLOEXEC);
++        fd = accept4 (server->socket_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+ 
+         if (fd < 0)
+                 return;
