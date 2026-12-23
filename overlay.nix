@@ -177,6 +177,9 @@ in {
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
+        # Automatic brightness follows the light before the user has taught it,
+        # instead of staying at 100%.
+        ./patches/kwin-default-auto-brightness-curve.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
