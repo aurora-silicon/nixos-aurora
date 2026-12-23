@@ -32,7 +32,7 @@ fex.overrideAttrs (_finalAttrs: old: {
   # modules/fex-mesa.nix writes while the guest graphics provider is mounted.
   patches = (old.patches or [ ]) ++ [
     ./patches/fex-runtime-config.patch
-    ./patches/fex-apitests-tune-flags.patch
+    ./patches/fex-apitests-omit-thunkdb.patch
   ];
   # nixpkgs' postPatch renames CONFIG_THUNK{HOST,GUEST}LIBS to UNUSEDTHUNK* in
   # Config.json.in and Config.cpp; apply the same rename to SecureExecution.cpp
