@@ -193,6 +193,7 @@ in {
       patches = (old.patches or [ ]) ++ [
         (stableFile ./patches/plasma-login-manager/0001-greeter-keep-user-selection.patch)
         (stableFile ./patches/plasma-login-manager/0002-greeter-no-letter-shortcuts.patch)
+        (stableFile ./patches/plasma-login-manager/0003-greeter-ask-before-shutdown.patch)
       ];
       postPatch = (old.postPatch or "") + ''
         QML_IMPORT_PATH=${final.buildPackages.qt6.qtdeclarative}/${final.buildPackages.qt6.qtbase.qtQmlPrefix} \
