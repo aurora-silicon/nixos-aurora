@@ -6,7 +6,7 @@
     "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/97e6863748acd7516f61c81fd59a2125e1e99534",
     "archive_root": "linux-97e6863748acd7516f61c81fd59a2125e1e99534",
     "sha256": "881995e5cde6465e1ed842e600541958706a14dfa29d393db71becdfa04f28d9",
-    "nix_hash": "sha256-liTk+LLIrdF9xSCpvL5wGdbz/1gJZMK71MtSIY1HVe8="
+    "nix_hash": "sha256-iBmV5c3mRl4e2ELmAFQZWHBqFN+inTk9txvs36BPKNk="
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
