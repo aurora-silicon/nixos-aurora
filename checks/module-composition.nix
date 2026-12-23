@@ -143,6 +143,11 @@ assert lib.assertMsg
     && !kdeWithoutFraming.config.aurora.cameraDenoise.package.enableFraming)
   "aurora.cameraDenoise.framing.enable must toggle between the framing and lean camera-denoise packages";
 assert lib.assertMsg
+  (builtins.match "/nix/store/[^/:]+-aurora-gst-video4linux2/lib/gstreamer-1.0"
+      (toString (installed.config.environment.sessionVariables.GST_PLUGIN_PATH_1_0 or "")) != null
+    && !(installed.config.environment.sessionVariables ? GST_PLUGIN_SYSTEM_PATH_1_0))
+  "Every profile must put only the patched video4linux2 plugin on GST_PLUGIN_PATH_1_0";
+assert lib.assertMsg
   ((awdl.config.environment.etc.${awdlSleepHook}.source or null)
       == "${awdl.pkgs.omdrop-awdl}/lib/systemd/system-sleep/omdrop-awdl"
     && !(installed.config.environment.etc ? ${awdlSleepHook}))
