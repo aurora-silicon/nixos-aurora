@@ -23,6 +23,9 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      "enable = true must install speakerguardd 1.0";
    assert lib.assertMsg (builtins.elem "multi-user.target" (unit "speakerguardd-v2.service").wantedBy)
      "speakerguardd-v2.service must be wanted by multi-user.target when enabled";
+   assert lib.assertMsg (builtins.elem "graphical-session-pre.target"
+     on.systemd.user.units."speakerguardd-v2-ready.service".wantedBy)
+     "the first desktop must wait for first-boot speaker setup (speakerguardd#498)";
    assert lib.assertMsg ((on.systemd.units ? "speakersafetyd.service")
      && !on.systemd.units."speakersafetyd.service".enable
      && !(on.systemd.units ? "speakerguardd.service")
@@ -82,13 +85,13 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      grep -qx "ExecStart=$lx/speakerguardd-provision run" $p/lib/systemd/system/speakerguardd-v2-provision.service
      test -f $p/lib/systemd/system/speakerguardd-v2-seat.path
      test -f $p/lib/systemd/user/speakerguardd-v2-graph.service
-     # The first desktop waits for first-boot setup, and the sound programs get
-     # their real-time limits, in the system as installed (speakerguardd#498).
-     user=${on.environment.etc."systemd/user".source}
-     test -e $user/graphical-session-pre.target.wants/speakerguardd-v2-ready.service
-     grep -qx 'LimitRTPRIO=20' $user/pipewire.service.d/50-speakerguardd-rt.conf
-     grep -qx 'LimitRTPRIO=20' $user/wireplumber.service.d/50-speakerguardd-rt.conf
-     grep -qx 'LimitRTPRIO=0:20' ${on.environment.etc."systemd/system".source}/user@.service.d/50-speakerguardd-rt.conf
+     # Real-time limits for the user manager and the sound programs, read from
+     # the package: the system's own unit tree would pull in every package.
+     for d in pipewire wireplumber; do
+       grep -qx 'LimitRTPRIO=20' $p/lib/systemd/user/$d.service.d/50-speakerguardd-rt.conf
+     done
+     grep -qx 'LimitRTPRIO=0:20' $p/lib/systemd/system/user@.service.d/50-speakerguardd-rt.conf
+     test -f $p/lib/systemd/user/speakerguardd-v2-ready.service
      grep -q "$p/share/speakerguardd/gate.json" $lx/speakerguardd-gate
      test ! -e $p/bin/speakerguardd
      # nixos-apple-silicon's sound module adds speakersafetyd: it is empty here.

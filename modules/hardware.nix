@@ -300,6 +300,7 @@ in
       systemd.paths.speakerguardd-v2-seat.wantedBy = [ "multi-user.target" ];
       systemd.user.services.speakerguardd-v2-graph = { wantedBy = [ "pipewire.service" ]; path = speakerTools; };
       systemd.user.services.speakerguardd-v2-session = { wantedBy = [ "pipewire.service" ]; path = speakerTools; };
+      systemd.user.services.speakerguardd-v2-ready = { wantedBy = [ "graphical-session-pre.target" ]; path = speakerTools; };
       systemd.services.aurora-speaker-upgrade = {
         wantedBy = [ "multi-user.target" ];
         path = [ auroraPkgs.aurora-alsa-utils pkgs.util-linux pkgs.systemd ];
