@@ -20,4 +20,7 @@ moc=$(pkg-config --variable=libexecdir Qt6Core)/moc
 "$moc" controller.cpp -o "$dir/controller.moc"
 ${CXX:-c++} -std=c++20 -fPIC -I"$dir" controller.cpp "$dir/moc_forceclick.cpp" \
     $(pkg-config --cflags --libs Qt6Test Qt6Qml) -o "$dir/test"
+# Nix scans compiled outputs for ASCII/UTF-8 store paths; QStringLiteral stores
+# UTF-16 and would hide the substituted aurora-trackpad-desktop path from Nix.
+grep -aFq "$dir/desktop" "$dir/test"
 "$dir/test"
