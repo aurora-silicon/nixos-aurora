@@ -178,6 +178,7 @@
         sep-luks = pkgs.aurora-sep-luks;
         sep-host-state = pkgs.aurora-sep-host-state;
         firefox = pkgs.firefox-unwrapped;
+        chromium = pkgs.chromium-browser-aurora;
       };
       # The payload runs in an ARM machine's x86 guest, and is built on x86.
       packages.x86_64-linux = {
