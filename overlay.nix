@@ -185,6 +185,9 @@ in {
         # A saved HDR setting on a display that doesn't offer HDR: keep brightness
         # control
         ./patches/kwin-hdr-not-offered.patch
+        # Automatic brightness follows the light before the user has taught it,
+        # instead of staying at 100%.
+        ./patches/kwin-default-auto-brightness-curve.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {

@@ -121,6 +121,12 @@ let
       && patchedWith "0002-drm-Reset-inherited-HDR-connector-state-before-SDR.patch" c.boot.plymouth.package
       && patchedWith "0003-drm-Flush-only-the-damaged-areas.patch" c.boot.plymouth.package
       && c.boot.plymouth.package.doCheck) [ kde gnome minimal ];
+    # nixos-apple-silicon turns iio-sensor-proxy on. With a sensor and no default
+    # curve, automatic brightness in KWin holds the panel at 100%.
+    "every profile reads the light sensor, and KWin has a curve to follow it with" = lib.all (c:
+      c.hardware.sensor.iio.enable
+      && patchedWith "iio-sensor-proxy-ambient-colour-temperature.patch" c.hardware.sensor.iio.package) [ kde gnome minimal ]
+      && patchedWith "kwin-default-auto-brightness-curve.patch" self.nixosConfigurations.aurora-kde.pkgs.kdePackages.kwin;
     "minimal images boot without a splash" = !minimal.boot.plymouth.enable
       && !(minimal.boot.initrd.systemd.services ? plymouth-start)
       && !(minimal.systemd.services ? plymouth-start);
