@@ -244,6 +244,21 @@ in {
         variant=${xkb.variant}
       '';
     };
+    # Later changes of the system's keyboard reach the disk password prompt too;
+    # a layout from the configuration removes the one saved on Boot.
+    systemd.paths.aurora-initrd-keymap = {
+      description = "Follow keyboard changes for the disk password prompt";
+      wantedBy = [ "paths.target" ];
+      pathConfig.PathChanged = "/etc/vconsole.conf";
+    };
+    systemd.services.aurora-initrd-keymap = {
+      description = "Give the Aurora disk password prompt the system keyboard";
+      unitConfig.RequiresMountsFor = [ "/boot" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-firstboot --sync-initrd-keymap";
+      };
+    };
     systemd.services.aurora-disk-rekey = {
       description = "Let the Aurora owner password unlock the disk";
       unitConfig.ConditionPathExists = "/run/aurora-firstboot/password";

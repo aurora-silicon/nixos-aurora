@@ -13,15 +13,11 @@ compute the keymap with ckbcomp and call loadkeys.
 
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 ---
- libexec/aurora-firstboot   | 31 +++++++++++++++++++++++++++++--
- libexec/aurora-initrd-root | 16 ++++++++++++++++
- 2 files changed, 45 insertions(+), 2 deletions(-)
-
 diff --git a/libexec/aurora-firstboot b/libexec/aurora-firstboot
-index 8ff4788..9cf9f2b 100755
+index 8ff4788..17f2768 100755
 --- a/libexec/aurora-firstboot
 +++ b/libexec/aurora-firstboot
-@@ -1056,13 +1056,40 @@ rebuild_initrds() {
+@@ -1056,15 +1056,45 @@ rebuild_initrds() {
    fi
  }
  
@@ -40,7 +36,8 @@ index 8ff4788..9cf9f2b 100755
 +  fi
 +  options=$(setting "$vconsole_conf" XKBOPTIONS)
 +  "${AURORA_CKBCOMP:-ckbcomp}" -model pc105 -layout "$kb_layout" -variant "$kb_variant" \
-+    ${options:+-option "$options"} > "$note.new" && grep -q '^keycode' "$note.new" || { rm -f -- "$note.new"; return 1; }
++    ${options:+-option "$options"} > "$note.new" && grep -q '^keycode' "$note.new" &&
++    (( $(stat -c %s "$note.new") <= 1048576 )) || { rm -f -- "$note.new"; return 1; }  # the initrd takes 1 MiB
 +  if [[ ! -L $note && -f $note ]] && cmp -s -- "$note.new" "$note"; then
 +    rm -f -- "$note.new"
 +    return 0
@@ -56,30 +53,44 @@ index 8ff4788..9cf9f2b 100755
  prompt_follows_keyboard() {
    local wanted status=0
 -  [[ ! -e ${nixos_marker:-/etc/NIXOS} ]] || return 0
+   exec 8> "$run_dir/aurora-initrd-keymap.lock" || return 1
+   flock 8 || { exec 8>&-; return 1; }
 +  if [[ -e ${nixos_marker:-/etc/NIXOS} ]]; then
-+    note_boot_keymap && return 0
++    note_boot_keymap || status=1
++    exec 8>&-
++    (( status == 0 )) && return 0
 +    warn 'could not leave the keyboard for the disk password prompt on Boot'
 +    return 1
 +  fi
-   exec 8> "$run_dir/aurora-initrd-keymap.lock" || return 1
-   flock 8 || { exec 8>&-; return 1; }
    wanted=$(keyboard_settings < <(cat -- "$(prompt_keyboard_file)" 2>/dev/null))
+   initrds_have_keyboard "$wanted" || status=$?
+   if (( status == 1 )) || { (( status == 2 )) && [[ ${1:-} == certain ]]; }; then
 diff --git a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
-index db65dde..aa92621 100755
+index db65dde..2a65515 100755
 --- a/libexec/aurora-initrd-root
 +++ b/libexec/aurora-initrd-root
-@@ -372,6 +372,21 @@ aurora_sep_open() {
+@@ -372,6 +372,31 @@ aurora_sep_open() {
    omarchy_mac_encrypt_point_sysroot
  }
  
 +# The keyboard chosen in the first setup, where the initrd is built without it
 +# (NixOS, note_boot_keymap in aurora-firstboot). The prompt takes keys from the
 +# console there. systemd-vconsole-setup leaves a console with a splash alone, so
-+# load the keymap directly. One that doesn't load leaves the initrd's own.
++# load the keymap directly. One that doesn't load leaves the initrd's own. A
++# keymap the initrd was built with, from the owner's configuration, wins.
 +aurora_load_boot_keymap() {
-+  local note=$BOOT_MNT/omarchy/keymap size
++  local note=$BOOT_MNT/omarchy/keymap size own
 +  [[ -f $note && ! -L $note ]] || return 0
-+  size=$(stat -c %s "$note") && (( size > 0 && size < 262144 )) || return 0
++  own=$(sed -n 's/^[[:space:]]*KEYMAP=//p' "${AURORA_VCONSOLE_CONF:-/etc/vconsole.conf}" 2>/dev/null | tail -n 1 | tr -d "\"'") || own=''
++  if [[ -n $own && $own != us ]]; then
++    omarchy_mac_encrypt_say "the keymap from the configuration ($own) wins over the one from the first setup"
++    return 0
++  fi
++  size=$(stat -c %s "$note") || size=0
++  if (( size == 0 || size > 1048576 )); then
++    omarchy_mac_encrypt_say "the keyboard from the first setup is $size bytes; not loading it"
++    return 0
++  fi
 +  if "${AURORA_LOADKEYS:-loadkeys}" -C "${AURORA_KEYMAP_CONSOLE:-/dev/tty0}" -u "$note" >/dev/null; then
 +    omarchy_mac_encrypt_say 'the disk password prompt uses the keyboard chosen in the first setup'
 +  else
@@ -90,7 +101,7 @@ index db65dde..aa92621 100755
  omarchy_mac_encrypt_open_continue() {
    if [[ $STATE_PHASE == encrypted ]]; then
      omarchy_mac_encrypt_require_key
-@@ -389,6 +404,7 @@ omarchy_mac_encrypt_open_continue() {
+@@ -389,6 +414,7 @@ omarchy_mac_encrypt_open_continue() {
        return
      fi
    fi
@@ -98,6 +109,3 @@ index db65dde..aa92621 100755
    if aurora_sep_sealed; then
      aurora_sep_open
      return
--- 
-2.98.0
-

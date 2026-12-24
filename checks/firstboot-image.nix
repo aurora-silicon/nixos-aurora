@@ -195,7 +195,9 @@ let
         && !(c.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF)) [ kde gnome ]
       && !minimal.i18n.imperativeLocale;
     "the disk password prompt can load the keyboard chosen in the first setup" = lib.all (c:
-        lib.elem (lib.getBin gnomePkgs.kbd) c.boot.initrd.systemd.storePaths) [ kde gnome minimal ];
+        lib.any (entry: toString (entry.source or entry) == toString (lib.getBin gnomePkgs.kbd))
+          c.boot.initrd.systemd.storePaths) [ kde gnome minimal ]
+      && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == "/etc/vconsole.conf") [ kde gnome ];
     "a keyboard in the configuration wins over the one chosen in the setup" = !kdeGerman.i18n.imperativeLocale
       && kdeGerman.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF;
     "the console keymap follows the XKB layout unless set" = kde.console.keyMap == "us"
