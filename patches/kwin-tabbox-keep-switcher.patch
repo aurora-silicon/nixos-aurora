@@ -1,0 +1,419 @@
+From: Ryan Murray <ryan@aurorasilicon.org>
+Subject: [PATCH] tabbox: keep the switcher and its rows between uses
+
+The thumbnail grid was destroyed when it closed and built again when it opened, and the list
+of windows was reset each time. All of that runs in the thread that also draws the pointer
+and took 100 ms with eight windows on an M4 Pro.
+
+Keep the dialog like the compact switcher does, create close buttons only when they are
+shown, and create the switcher once a few seconds after start. While it is hidden, move
+rows instead of resetting the model. Only switchers that set followsRows get that; all
+others still get the reset, which they need to select the right window.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+diff --git a/src/tabbox/clientmodel.cpp b/src/tabbox/clientmodel.cpp
+index 62907fa..b0d867c 100644
+--- a/src/tabbox/clientmodel.cpp
++++ b/src/tabbox/clientmodel.cpp
+@@ -195,7 +195,7 @@ void ClientModel::createStackingOrderClientList(Window *start)
+     }
+ }
+ 
+-void ClientModel::createClientList(bool partialReset)
++void ClientModel::createClientList(bool partialReset, bool keepRows)
+ {
+     auto start = tabBox->activeClient();
+     // TODO: new clients are not added at correct position
+@@ -235,15 +235,68 @@ void ClientModel::createClientList(bool partialReset)
+         }
+     }
+ 
++    if (keepRows) {
++        updateRows();
++        return;
++    }
++
+     if (m_clientList == m_mutableClientList) {
+         return;
+     }
+ 
+     beginResetModel();
+     m_clientList = m_mutableClientList;
++    m_iconKeys.clear();
+     endResetModel();
+ }
+ 
++void ClientModel::updateRows()
++{
++    // The old list may contain windows that are already gone, only compare its pointers.
++    for (int i = m_clientList.count() - 1; i >= 0; --i) {
++        if (!m_mutableClientList.contains(m_clientList[i])) {
++            beginRemoveRows(QModelIndex(), i, i);
++            m_clientList.removeAt(i);
++            endRemoveRows();
++        }
++    }
++    for (int i = 0; i < m_mutableClientList.count(); ++i) {
++        const int from = m_clientList.indexOf(m_mutableClientList[i], i);
++        if (from == -1) {
++            beginInsertRows(QModelIndex(), i, i);
++            m_clientList.insert(i, m_mutableClientList[i]);
++            endInsertRows();
++        } else if (from != i) {
++            beginMoveRows(QModelIndex(), from, from, QModelIndex(), i);
++            m_clientList.move(from, i);
++            endMoveRows();
++        }
++    }
++    if (m_clientList.count() > m_mutableClientList.count()) {
++        beginRemoveRows(QModelIndex(), m_mutableClientList.count(), m_clientList.count() - 1);
++        m_clientList.resize(m_mutableClientList.count());
++        endRemoveRows();
++    }
++    if (m_clientList.isEmpty()) {
++        m_iconKeys.clear();
++        return;
++    }
++
++    // Rows that stayed may show old values. Icons are expensive to load, so only announce changed ones.
++    Q_EMIT dataChanged(index(0, 0), index(m_clientList.count() - 1, 0),
++                       {Qt::DisplayRole, CaptionRole, DesktopNameRole, WIdRole, MinimizedRole, CloseableRole});
++    QHash<Window *, qint64> iconKeys;
++    for (int i = 0; i < m_clientList.count(); ++i) {
++        Window *window = m_clientList[i];
++        const qint64 key = window->icon().cacheKey();
++        iconKeys.insert(window, key);
++        if (const auto it = m_iconKeys.constFind(window); it != m_iconKeys.constEnd() && *it != key) {
++            Q_EMIT dataChanged(index(i, 0), index(i, 0), {IconRole});
++        }
++    }
++    m_iconKeys = iconKeys;
++}
++
+ void ClientModel::close(int i)
+ {
+     QModelIndex ind = index(i, 0);
+diff --git a/src/tabbox/clientmodel.h b/src/tabbox/clientmodel.h
+index c9b3b08..bde9ce7 100644
+--- a/src/tabbox/clientmodel.h
++++ b/src/tabbox/clientmodel.h
+@@ -69,8 +69,10 @@ public:
+      * current active client is used as the starting point to generate the
+      * list.
+      * @param partialReset Keep the currently selected client or regenerate everything
++     * @param keepRows Move, add and remove single rows instead of resetting the model, so that a
++     * switcher which keeps its items doesn't have to create all of them again
+      */
+-    void createClientList(bool partialReset = false);
++    void createClientList(bool partialReset = false, bool keepRows = false);
+     /**
+      * @return Returns the current list of Windows.
+      */
+@@ -90,9 +92,11 @@ public Q_SLOTS:
+ private:
+     void createFocusChainClientList(Window *start);
+     void createStackingOrderClientList(Window *start);
++    void updateRows();
+ 
+     QList<Window *> m_clientList;
+     QList<Window *> m_mutableClientList;
++    QHash<Window *, qint64> m_iconKeys;
+ };
+ 
+ } // namespace Tabbox
+diff --git a/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml b/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
+index a60f73b..466cf02 100644
+--- a/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
++++ b/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
+@@ -19,11 +19,12 @@ import org.kde.kirigami as Kirigami
+ KWin.TabBoxSwitcher {
+     id: tabBox
+ 
+-    Instantiator {
+-        active: tabBox.visible
+-        delegate: PlasmaCore.Dialog {
++    // The view keeps its items when windows only change places, see takeIndex() below
++    readonly property bool followsRows: true
++
++    PlasmaCore.Dialog {
+             location: PlasmaCore.Types.Floating
+-            visible: true
++            visible: tabBox.visible
+             flags: Qt.ToolTip | Qt.X11BypassWindowManagerHint
+             x: tabBox.screenGeometry.x + tabBox.screenGeometry.width * 0.5 - dialogMainItem.width * 0.5
+             y: tabBox.screenGeometry.y + tabBox.screenGeometry.height * 0.5 - dialogMainItem.height * 0.5
+@@ -39,6 +40,9 @@ KWin.TabBoxSwitcher {
+                 property int maxGridColumnsByWidth: Math.floor(maxWidth / thumbnailGridView.cellWidth)
+ 
+                 property int gridColumns: {         // Simple greedy algorithm
++                    if (thumbnailGridView.count === 0 || maxGridColumnsByWidth <= 0) {
++                        return 1;
++                    }
+                     // respect screenGeometry
+                     const c = Math.min(thumbnailGridView.count, maxGridColumnsByWidth);
+                     const residue = thumbnailGridView.count % c;
+@@ -145,7 +149,7 @@ KWin.TabBoxSwitcher {
+ 
+                                 KWin.WindowThumbnail {
+                                     anchors.fill: parent
+-                                    wId: windowId
++                                    wId: tabBox.visible ? windowId : "{00000000-0000-0000-0000-000000000000}"
+                                 }
+ 
+                                 Kirigami.Icon {
+@@ -158,8 +162,21 @@ KWin.TabBoxSwitcher {
+                                     source: model.icon
+                                 }
+ 
+-                                PlasmaComponents3.Button {
++                                // Creating a button and its icon for every window takes longer than all the rest,
++                                // and only the button of the current or hovered window is ever visible.
++                                Loader {
+                                     id: closeButton
++                                    property bool hovered: false
++                                    readonly property bool wanted: model.closeable && typeof tabBox.model.close !== 'undefined' &&
++                                            (thumbnailGridItem.containsMouse
++                                            || closeButton.hovered
++                                            || thumbnailGridItem.focus
++                                            || Kirigami.Settings.tabletMode
++                                            || Kirigami.Settings.hasTransientTouchInput
++                                            )
++                                    onWantedChanged: if (wanted) active = true
++                                    active: false
++                                    visible: wanted
+                                     anchors {
+                                         right: parent.right
+                                         top: parent.top
+@@ -167,16 +184,12 @@ KWin.TabBoxSwitcher {
+                                         rightMargin: -columnLayout.anchors.rightMargin
+                                         topMargin: -columnLayout.anchors.topMargin
+                                     }
+-                                    visible: model.closeable && typeof tabBox.model.close !== 'undefined' &&
+-                                            (thumbnailGridItem.containsMouse
+-                                            || closeButton.hovered
+-                                            || thumbnailGridItem.focus
+-                                            || Kirigami.Settings.tabletMode
+-                                            || Kirigami.Settings.hasTransientTouchInput
+-                                            )
+-                                    icon.name: 'window-close-symbolic'
+-                                    onClicked: {
+-                                        tabBox.model.close(index);
++                                    sourceComponent: PlasmaComponents3.Button {
++                                        icon.name: 'window-close-symbolic'
++                                        onHoveredChanged: closeButton.hovered = hovered
++                                        onClicked: {
++                                            tabBox.model.close(index);
++                                        }
+                                     }
+                                 }
+                             }
+@@ -197,7 +210,31 @@ KWin.TabBoxSwitcher {
+                         prefix: "hover"
+                     }
+ 
+-                    onCurrentIndexChanged: tabBox.currentIndex = thumbnailGridView.currentIndex;
++                    // The view moves its own index along with the rows. Only pass it on once the view
++                    // has the switcher's index, or an old position would be selected when it opens.
++                    property bool followed: false
++                    function takeIndex() {
++                        followed = false;
++                        forceLayout();
++                        currentIndex = Qt.binding(() => tabBox.currentIndex);
++                        followed = true;
++                    }
++                    onCurrentIndexChanged: if (followed) {
++                        tabBox.currentIndex = thumbnailGridView.currentIndex;
++                    }
++                    Connections {
++                        target: tabBox
++                        function onAboutToShow() {
++                            thumbnailGridView.takeIndex();
++                        }
++                        function onVisibleChanged() {
++                            if (tabBox.visible) {
++                                dialogMainItem.forceActiveFocus();
++                            } else {
++                                thumbnailGridView.followed = false;
++                            }
++                        }
++                    }
+                 } // GridView
+ 
+                 Kirigami.PlaceholderMessage {
+@@ -228,6 +265,5 @@ KWin.TabBoxSwitcher {
+             onSceneGraphError: () => {
+                 // This slot is intentionally left blank, otherwise QtQuick may post a qFatal() message on a graphics reset.
+             }
+-        } // Dialog
+-    } // Instantiator
++    } // Dialog
+ }
+diff --git a/src/tabbox/tabbox.cpp b/src/tabbox/tabbox.cpp
+index eaa3ba5..2eb8789 100644
+--- a/src/tabbox/tabbox.cpp
++++ b/src/tabbox/tabbox.cpp
+@@ -300,6 +300,8 @@ void TabBox::handlerReady()
+     m_tabBox->setConfig(m_defaultConfig);
+     reconfigure();
+     m_ready = true;
++    // not right away, to stay out of the way of the login
++    QTimer::singleShot(std::chrono::seconds(5), m_tabBox, &TabBoxHandler::preload);
+ }
+ 
+ template<typename Slot>
+@@ -423,8 +425,12 @@ void TabBox::handleWindowAdded(Window *window)
+     reset(true);
+ }
+ 
+-void TabBox::handleWindowRemoved(Window *)
++void TabBox::handleWindowRemoved(Window *window)
+ {
++    // Tooltips and the switcher itself aren't in the list, it doesn't have to change for them.
++    if (window->skipSwitcher() && !m_tabBox->index(window).isValid()) {
++        return;
++    }
+     reset(true);
+ }
+ 
+diff --git a/src/tabbox/tabboxhandler.cpp b/src/tabbox/tabboxhandler.cpp
+index fc632fd..e05ef15 100644
+--- a/src/tabbox/tabboxhandler.cpp
++++ b/src/tabbox/tabboxhandler.cpp
+@@ -27,6 +27,8 @@
+ #include <QStandardPaths>
+ #include <QTimer>
+ #include <qpa/qwindowsysteminterface.h>
++
++#include <algorithm>
+ // KDE
+ #include <KLocalizedString>
+ #include <KPackage/Package>
+@@ -73,6 +75,7 @@ public:
+     QMap<QString, QObject *> m_clientTabBoxes;
+     ClientModel *m_clientModel;
+     QModelIndex index;
++    QMetaObject::Connection m_visibleChangedConnection;
+     /**
+      * Indicates if the tabbox is shown.
+      */
+@@ -80,7 +83,12 @@ public:
+     int wheelAngleDelta = 0;
+ 
+ private:
++    QString switcherFile() const;
+     QObject *createSwitcherItem();
++    std::unique_ptr<QQmlComponent> m_preloadComponent;
++
++public:
++    void preload();
+ };
+ 
+ TabBoxHandlerPrivate::TabBoxHandlerPrivate(TabBoxHandler *q)
+@@ -161,7 +169,7 @@ void TabBoxHandlerPrivate::endHighlightWindows(bool abort)
+ }
+ 
+ #ifndef KWIN_UNIT_TEST
+-QObject *TabBoxHandlerPrivate::createSwitcherItem()
++QString TabBoxHandlerPrivate::switcherFile() const
+ {
+     // first try look'n'feel package
+     QString file = QStandardPaths::locate(
+@@ -179,6 +187,42 @@ QObject *TabBoxHandlerPrivate::createSwitcherItem()
+         pkg.setPath(path);
+         file = pkg.filePath("mainscript");
+     }
++    return file;
++}
++
++void TabBoxHandlerPrivate::preload()
++{
++    if (!config.isShowTabBox() || m_clientTabBoxes.contains(config.layoutName())) {
++        return;
++    }
++    const QString file = switcherFile();
++    if (file.isNull()) {
++        return;
++    }
++    if (!m_qmlContext) {
++        m_qmlContext = std::make_unique<QQmlContext>(workspace()->scripting()->qmlEngine());
++    }
++    m_preloadComponent = std::make_unique<QQmlComponent>(workspace()->scripting()->qmlEngine());
++    const auto create = [this, layoutName = config.layoutName()]() {
++        if (!m_preloadComponent || m_preloadComponent->isLoading()) {
++            return;
++        }
++        // Errors are reported when the switcher is really used.
++        if (m_preloadComponent->isReady() && !isShown && !m_clientTabBoxes.contains(layoutName)) {
++            if (QObject *object = m_preloadComponent->create(m_qmlContext.get())) {
++                m_clientTabBoxes.insert(layoutName, object);
++            }
++        }
++        m_preloadComponent.release()->deleteLater();
++    };
++    // The files are read and compiled in the QML engine's own thread.
++    QObject::connect(m_preloadComponent.get(), &QQmlComponent::statusChanged, q, create);
++    m_preloadComponent->loadUrl(QUrl::fromLocalFile(file), QQmlComponent::Asynchronous);
++}
++
++QObject *TabBoxHandlerPrivate::createSwitcherItem()
++{
++    const QString file = switcherFile();
+     if (file.isNull()) {
+         qCDebug(KWIN_TABBOX) << "Could not find QML file for window switcher";
+         return nullptr;
+@@ -237,7 +281,8 @@ void TabBoxHandlerPrivate::show()
+         Q_EMIT item->aboutToShow();
+ 
+         // When SwitcherItem gets hidden, destroy also the window and main item
+-        QObject::connect(item, &SwitcherItem::visibleChanged, q, [this, item]() {
++        QObject::disconnect(m_visibleChangedConnection);
++        m_visibleChangedConnection = QObject::connect(item, &SwitcherItem::visibleChanged, q, [this, item]() {
+             if (!item->isVisible()) {
+                 if (QQuickWindow *w = window()) {
+                     w->hide();
+@@ -286,6 +331,13 @@ void TabBoxHandler::setConfig(const TabBoxConfig &config)
+     Q_EMIT configChanged();
+ }
+ 
++void TabBoxHandler::preload()
++{
++#ifndef KWIN_UNIT_TEST
++    d->preload();
++#endif
++}
++
+ void TabBoxHandler::show()
+ {
+     d->isShown = true;
+@@ -430,7 +482,13 @@ Window *TabBoxHandler::client(const QModelIndex &index) const
+ 
+ void TabBoxHandler::createModel(bool partialReset)
+ {
+-    d->clientModel()->createClientList(partialReset);
++    // Switchers expect a reset, which selects the current window again. Only skip it if all that
++    // were created say that they can follow single rows, and none of them is visible.
++    const auto &switchers = d->m_clientTabBoxes;
++    const bool keepRows = !d->isShown && !switchers.isEmpty() && std::ranges::all_of(switchers, [](const QObject *switcher) {
++        return switcher && switcher->property("followsRows").toBool();
++    });
++    d->clientModel()->createClientList(partialReset, keepRows);
+ }
+ 
+ QModelIndex TabBoxHandler::first() const
+diff --git a/src/tabbox/tabboxhandler.h b/src/tabbox/tabboxhandler.h
+index 5d3eef6..81e62b1 100644
+--- a/src/tabbox/tabboxhandler.h
++++ b/src/tabbox/tabboxhandler.h
+@@ -177,6 +177,11 @@ public:
+      * @see TabBoxConfig::isHighlightWindows
+      */
+     void show();
++    /**
++     * Loads and creates the configured switcher without showing it, so that the first use is
++     * as quick as later ones.
++     */
++    void preload();
+     /**
+      * Hides the TabBoxView if shown.
+      * Deactivates highlight windows effect if active.
