@@ -858,7 +858,7 @@ in {
     crates = [ "-p" "sgv2-core" "-p" "sgv2-lv2" "-p" "sgv2-supervisor" "-p" "aurora-speaker-tuning" ];
     units = [ "speakerguardd.service" "speakerguardd-provision.service" "speakerguardd-selfcheck.service"
               "speakerguardd-switchtest.service" "speakerguardd-seat.service" "speakerguardd-seat.path" "speakerguardd-sleep.service" ];
-    userUnits = [ "speakerguardd-session.service" "speakerguardd-graph.service" ];
+    userUnits = [ "speakerguardd-session.service" "speakerguardd-graph.service" "speakerguardd-ready.service" ];
   in rustPackage "speakerguardd-v2" ./locks/speakerguardd-v2.Cargo.lock {
     cargoBuildFlags = crates;
     cargoTestFlags = crates;
@@ -936,6 +936,13 @@ in {
       }
       for u in ${toString units}; do rename packaging/systemd/$u $out/lib/systemd/system/''${u/speakerguardd/speakerguardd-v2}; done
       for u in ${toString userUnits}; do rename packaging/systemd/$u $out/lib/systemd/user/''${u/speakerguardd/speakerguardd-v2}; done
+      # Real-time limits for the user manager and for the programs that need them.
+      install -Dm644 packaging/systemd/user@.service.d/50-speakerguardd-rt.conf -t $out/lib/systemd/system/user@.service.d
+      for d in pipewire.service.d wireplumber.service.d; do
+        install -Dm644 packaging/systemd/$d/50-speakerguardd-rt.conf -t $out/lib/systemd/user/$d
+      done
+      # The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
+      grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 30" $out/lib/systemd/user/speakerguardd-v2-ready.service
       sd=$out/lib/systemd/system
       grep -qx "ExecStart=$lx/speakerguardd \$SGV2_ARGS" $sd/speakerguardd-v2.service
       grep -qx 'Requires=speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service' $sd/speakerguardd-v2.service
