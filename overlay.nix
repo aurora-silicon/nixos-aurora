@@ -455,6 +455,8 @@ in {
   aurora-firstboot = final.callPackage ./firstboot.nix { };
   aurora-power-budget = final.callPackage ./power-budget.nix { };
   aurora-secboot = final.callPackage ./secboot.nix { };
+  aurora-attestation-client = final.callPackage ./attestation-client.nix { };
+  aurora-attestation-verifier = final.callPackage ./attestation-verifier.nix { };
   aurora-cec = final.callPackage ./cec.nix { };
   aurora-control = final.callPackage ./control.nix { };
   # The installed macOS's Wi-Fi firmware onto the ESP (modules/wifi-firmware.nix).
