@@ -866,6 +866,10 @@ in {
   in rustPackage "speakerguardd-v2" ./locks/speakerguardd-v2.Cargo.lock {
     cargoBuildFlags = crates;
     cargoTestFlags = crates;
+    # The tests use the release profile without LTO: LTO took most of the test build.
+    # Its own profile name keeps them out of target/release, which this package ships.
+    checkType = "pkgtest";
+    env = { CARGO_PROFILE_PKGTEST_INHERITS = "release"; CARGO_PROFILE_PKGTEST_LTO = "off"; };
     # RC8.2+ knows the dual-interface kernel (linux#1279: "Speaker Volume
     # Unlock" by default, v2's lease only after the root-only switch). A v2
     # older than speakerguardd#117/#131/#134 (e.g. 0.31) refuses on that kernel
