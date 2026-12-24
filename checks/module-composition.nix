@@ -101,6 +101,10 @@ let
 in
 assert lib.assertMsg (installed.config.system.stateVersion == "25.11")
   "Aurora must preserve the host's initial stateVersion";
+assert lib.assertMsg
+  (installed.config.boot.loader.grub.configurationLimit == 4
+    && grubZeroLimit.config.boot.loader.grub.configurationLimit == 0)
+  "GRUB must list only as many systems as /boot holds, and the host may change that";
 assert lib.assertMsg (preservesHostFile installed.config && preservesHostFile disabled.config)
   "Aurora must preserve host GRUB files and suppress the unchecked Stage 2 copy";
 assert lib.assertMsg
