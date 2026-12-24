@@ -60,6 +60,8 @@ NEEDS = {
     'power-budget': ['aurora-firstboot'],  # same aurora-platform archive
     'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
+    'attestation-client': ['aurora-secboot'],
+    'attestation-verifier': ['aurora-secboot'],
     'cec': ['aurora-cec'],
     'control': ['aurora-control'],
     'libinput': [],  # overlay.nix pins both the release and patch archive directly
