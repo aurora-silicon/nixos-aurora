@@ -5,10 +5,14 @@ Reads the service directories of a built system's /etc/dbus-1/system.conf and
 session.conf in dbus-broker's order. dbus-broker keeps the first file for each
 name and logs "Ignoring duplicate name" for every later one.
 
-/run/current-system/sw is the system's system-path. The session bus also reads
-XDG_DATA_DIRS, which pam_env sets for every user manager from
-/etc/pam/environment. Directories outside the store and system-path are made
-at run time (home, per-user profiles, Flatpak exports) and are empty here.
+/run/current-system/sw is the system's system-path. The session bus keeps
+system-path as an explicit <servicedir> even though pam_env also puts
+/run/current-system/sw/share on XDG_DATA_DIRS for normal user managers, because
+GDM's greeter and GNOME Initial Setup sessions do not get it there. That single
+same-directory overlap is allowed on the session bus; any other duplicate (or
+any service missing without XDG_DATA_DIRS) fails the check. Directories outside
+the store and system-path are made at run time (home, per-user profiles,
+Flatpak exports) and are empty here.
 """
 import argparse
 import os
@@ -47,7 +51,7 @@ class System:
         m = re.search(r'^\s*XDG_DATA_DIRS\s+DEFAULT="([^"]*)"', text, re.M)
         return m.group(1).replace("@{HOME}", HOME).replace("@{PAM_USER}", USER).split(":") if m else []
 
-    def service_dirs(self, conf, bus):
+    def service_dirs(self, conf, bus, include_data_dirs=True):
         """Service directories of a bus configuration file, in load order."""
         dirs = []
         for node in ET.parse(conf).getroot():
@@ -56,7 +60,8 @@ class System:
                 dirs.append(text)
             elif node.tag == "standard_session_servicedirs" and bus == "session":
                 dirs += ["/run/user/1000/dbus-1/services", f"{HOME}/.local/share/dbus-1/services"]
-                dirs += [f"{d}/dbus-1/services" for d in self.data_dirs() if d]
+                if include_data_dirs:
+                    dirs += [f"{d}/dbus-1/services" for d in self.data_dirs() if d]
             elif node.tag == "standard_system_servicedirs" and bus == "system":
                 dirs += [f"{d}/dbus-1/system-services" for d in ("/etc", "/run", SW + "/share")]
             elif node.tag in ("include", "includedir") and self.local(text):
@@ -66,13 +71,20 @@ class System:
                     if f.endswith(".conf") and not f.startswith(".")] if os.path.isdir(target) else []
                 for f in files:
                     if os.path.isfile(f):
-                        dirs += self.service_dirs(f, bus)
+                        dirs += self.service_dirs(f, bus, include_data_dirs=include_data_dirs)
         return dirs
 
-    def scan(self, bus):
+    def scan(self, bus, include_data_dirs=True):
         """Every name on the bus, and each (name, kept, ignored) duplicate."""
         names, duplicates = {}, []
-        for d in self.service_dirs(os.path.join(self.etc, f"dbus-1/{bus}.conf"), bus):
+        sw_pair = {SW + "/share/dbus-1/services", os.path.join(self.sw, "share/dbus-1/services")}
+        seen_sw = set()
+        for d in self.service_dirs(os.path.join(self.etc, f"dbus-1/{bus}.conf"), bus, include_data_dirs=include_data_dirs):
+            if bus == "session" and d in sw_pair:
+                if seen_sw and d not in seen_sw:
+                    seen_sw.add(d)
+                    continue
+                seen_sw.add(d)
             here = self.local(d)
             if not here or not os.path.isdir(here):
                 continue
@@ -111,6 +123,14 @@ def main():
             same = os.path.realpath(system.local(kept)) == os.path.realpath(system.local(ignored))
             print(f"  {name}\n    kept    {kept}\n    ignored {ignored}{' (the same file)' if same else ''}")
         found += len(duplicates)
+        if bus == "session":
+            no_xdg, _ = system.scan("session", include_data_dirs=False)
+            missing = sorted(set(names) - set(no_xdg))
+            if missing:
+                print(f"session bus without XDG_DATA_DIRS: {len(missing)} names missing")
+                for name in missing:
+                    print(f"  {name}")
+                found += len(missing)
     if args.names:
         with open(args.names, "w", encoding="utf-8") as f:
             f.writelines(listed)
