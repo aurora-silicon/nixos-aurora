@@ -190,6 +190,12 @@ let
       && !(kdeRekeyed.security.pam.services.plasmalogin-autologin.rules.auth ? aurora-password-gate)
       && !(lib.hasInfix "aurora-password-hook" kdeRekeyed.security.pam.services.plasmalogin.text)
       && !(kdeRekeyed.environment.etc ? "aurora/password-hooks");
+    "the login screen gets the keyboard chosen in the first setup" = lib.all (c: c.i18n.imperativeLocale
+        && !(c.environment.etc ? "aurora/keyboard") && !(c.environment.etc ? "vconsole.conf")
+        && !(c.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF)) [ kde gnome ]
+      && !minimal.i18n.imperativeLocale;
+    "a keyboard in the configuration wins over the one chosen in the setup" = !kdeGerman.i18n.imperativeLocale
+      && kdeGerman.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF;
     "the console keymap follows the XKB layout unless set" = kde.console.keyMap == "us"
       && lib.hasSuffix "-xkb-console-keymap" (toString kdeGerman.console.keyMap)
       && kdeGermanFrenchConsole.console.keyMap == "fr"

@@ -225,13 +225,24 @@ in {
           -model '${xkb.model}' -layout '${xkb.layout}' \
           -option '${xkb.options}' -variant '${xkb.variant}' > "$out"
       ''));
-    # NixOS's localed is read-only and writes no 00-keyboard.conf: tell
-    # aurora-firstboot which layout the greeter uses, so the rekey can compare
-    # it with the console keymap.
-    environment.etc."aurora/keyboard".text = ''
-      layout=${xkb.layout}
-      variant=${xkb.variant}
-    '';
+    # The first setup stores the chosen keyboard and language through localed,
+    # and the login screen reads the keyboard from there. NixOS keeps localed
+    # from vconsole.conf and restores the declared 00-keyboard.conf at every
+    # start, so after a restart the login screen had the US keyboard again and
+    # refused a password typed with another one. Let localed keep the choice,
+    # until the owner's configuration names a layout. (The disk password prompt
+    # still types console.keyMap, which the initrd is built with.)
+    i18n.imperativeLocale = lib.mkIf
+      ((config.aurora.gnomeInitialSetup.enable || config.aurora.plasmaSetup.enable)
+        && xkb.layout == "us" && xkb.variant == "") (lib.mkDefault true);
+    # With a declared layout, tell aurora-firstboot which one the greeter uses,
+    # so the rekey can compare it with the console keymap.
+    environment.etc."aurora/keyboard" = lib.mkIf (!config.i18n.imperativeLocale) {
+      text = ''
+        layout=${xkb.layout}
+        variant=${xkb.variant}
+      '';
+    };
     systemd.services.aurora-disk-rekey = {
       description = "Let the Aurora owner password unlock the disk";
       unitConfig.ConditionPathExists = "/run/aurora-firstboot/password";
