@@ -14,6 +14,10 @@ let
     root_subvolume=root
   '';
   xkb = config.services.xserver.xkb;
+  # A desktop image whose configuration names no layout keeps the one chosen in
+  # the first setup.
+  keepChosenKeyboard = (config.aurora.gnomeInitialSetup.enable || config.aurora.plasmaSetup.enable)
+    && xkb.layout == "us" && xkb.variant == "";
   plasmaLogin = config.services.displayManager.plasma-login-manager.enable;
   # On the first boot, the greeter waits for account setup and its final
   # state write. A completed setup is skipped on later boots, but the greeter
@@ -225,13 +229,23 @@ in {
           -model '${xkb.model}' -layout '${xkb.layout}' \
           -option '${xkb.options}' -variant '${xkb.variant}' > "$out"
       ''));
-    # NixOS's localed is read-only and writes no 00-keyboard.conf: tell
-    # aurora-firstboot which layout the greeter uses, so the rekey can compare
-    # it with the console keymap.
-    environment.etc."aurora/keyboard".text = ''
-      layout=${xkb.layout}
-      variant=${xkb.variant}
-    '';
+    # The first setup stores the chosen keyboard through localed, and the login
+    # screen reads it from there. NixOS keeps localed from vconsole.conf and
+    # restores the declared 00-keyboard.conf at every start, so after a restart
+    # the login screen had the US keyboard again and refused a password typed
+    # with another one. Give localed a keyboard file of its own, until the owner's
+    # configuration names a layout. The language and the console stay declared
+    # (i18n.imperativeLocale would release them too).
+    systemd.services.systemd-localed.environment.SYSTEMD_ETC_VCONSOLE_CONF =
+      lib.mkIf keepChosenKeyboard (lib.mkForce "/etc/aurora/vconsole.conf");
+    # With a declared layout, tell aurora-firstboot which one the greeter uses,
+    # so the rekey can compare it with the console keymap.
+    environment.etc."aurora/keyboard" = lib.mkIf (!keepChosenKeyboard) {
+      text = ''
+        layout=${xkb.layout}
+        variant=${xkb.variant}
+      '';
+    };
     systemd.services.aurora-disk-rekey = {
       description = "Let the Aurora owner password unlock the disk";
       unitConfig.ConditionPathExists = "/run/aurora-firstboot/password";

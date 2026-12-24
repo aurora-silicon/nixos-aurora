@@ -177,6 +177,9 @@ in {
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
+        # Learn how early the display controller needs a frame, so that frames
+        # do not slip by a whole refresh (alarm-aurora#825)
+        ./patches/kwin-drm-adaptive-async-commit-safety-margin.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
@@ -192,6 +195,8 @@ in {
     plasma-login-manager = kdePrev.plasma-login-manager.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ [
         (stableFile ./patches/plasma-login-manager/0001-greeter-keep-user-selection.patch)
+        (stableFile ./patches/plasma-login-manager/0002-greeter-no-letter-shortcuts.patch)
+        (stableFile ./patches/plasma-login-manager/0003-greeter-ask-before-shutdown.patch)
       ];
       postPatch = (old.postPatch or "") + ''
         QML_IMPORT_PATH=${final.buildPackages.qt6.qtdeclarative}/${final.buildPackages.qt6.qtbase.qtQmlPrefix} \

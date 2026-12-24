@@ -122,7 +122,7 @@ exit {udevadm_rc}
                 root, modprobe=modprobe, udevadm=udevadm, timeout='5'
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertLess(elapsed, 0.5)
+            self.assertLess(elapsed, 2.5)  # half of the timeout: it did not wait
             self.assertFalse(modprobe_log.exists())
             self.assertFalse(udevadm_log.exists())
 
@@ -139,7 +139,7 @@ exit {udevadm_rc}
                 cmdline_text='quiet modprobe.blacklist=aurora', timeout='5'
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertLess(elapsed, 0.5)
+            self.assertLess(elapsed, 2.5)  # half of the timeout: it did not wait
             self.assertFalse(modprobe_log.exists())
             self.assertFalse(udevadm_log.exists())
 

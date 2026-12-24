@@ -19,6 +19,13 @@ Item {
     Item { id: mainStack }
     Item { id: footer }
 
+    Shortcut {
+        id: altR
+        property int hits: 0
+        sequence: "Alt+R"
+        onActivated: hits++
+    }
+
     Component {
         id: view
         Login {
@@ -45,6 +52,15 @@ Item {
             shared.userListIndex = 1;
             tryCompare(panel.userList, "currentIndex", 1);
             tryCompare(external.userList, "currentIndex", 1);
+        }
+
+        // Option is Alt on a Mac: Alt+letter must not reach a button's shortcut.
+        function test_altLetterIsTyped() {
+            altR.hits = 0;
+            panel.mainPasswordBox.forceActiveFocus();
+            keyClick("r", Qt.AltModifier);
+            compare(altR.hits, 0);
+            compare(panel.mainPasswordBox.text, "r");
         }
 
         function test_transientDeselect() {
