@@ -1,0 +1,35 @@
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 22 Dec 2026 01:18:28 +1100
+Subject: [PATCH] initrd-root: order before dracut-initqueue.service to prevent
+ 230s emergency timeout
+
+On dracut initrds (Fedora, Debian, Ubuntu), dracut-initqueue.service declares After=systemd-udev-trigger.service and previously started in parallel with aurora-initrd-root.service.
+
+When Root is LUKS2-encrypted (either resuming an interrupted in-place conversion after a power cut, or waiting at the passphrase prompt), /dev/disk/by-uuid/<root> does not exist until aurora-initrd-root.service unlocks /dev/mapper/root. If that takes longer than dracut's rd.retry window (~230 s), dracut-initqueue drops into dracut-emergency.service (Warning: /dev/disk/by-uuid/... does not exist) even though aurora-initrd-root.service has TimeoutStartSec=infinity and is still running.
+
+Declare Before=dracut-initqueue.service on aurora-initrd-root.service so dracut's initqueue loop starts only after aurora-initrd-root has prepared and unlocked the root device. Before= is ordering-only, so it is a no-op on non-dracut initrds (mkinitcpio, NixOS) and introduces no ordering cycle with systemd-udev-trigger, plymouth-start, systemd-vconsole-setup, or aurora-sep-initrd.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ systemd/aurora-initrd-root.service | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/systemd/aurora-initrd-root.service b/systemd/aurora-initrd-root.service
+index 3492cd0..eab2f03 100644
+--- a/systemd/aurora-initrd-root.service
++++ b/systemd/aurora-initrd-root.service
+@@ -10,6 +10,11 @@ After=systemd-vconsole-setup.service
+ # A root sealed by the Secure Enclave needs its driver in key-store-only mode
+ # (aurora-sep-luks initrd integration, where installed).
+ After=aurora-sep-initrd.service
++# On dracut initrds, dracut-initqueue.service otherwise starts in parallel after
++# systemd-udev-trigger.service and drops to dracut-emergency.service after
++# rd.retry (~230 s) if LUKS2 conversion/resume or the passphrase prompt outlasts
++# it. Ordering-only: ignored when dracut-initqueue.service is absent.
++Before=dracut-initqueue.service
+ Before=cryptsetup-pre.target sysroot.mount initrd-root-device.target
+ Before=shutdown.target
+ Conflicts=shutdown.target
+-- 
+2.98.0
+

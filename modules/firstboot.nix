@@ -230,8 +230,9 @@ in {
     # from vconsole.conf and restores the declared 00-keyboard.conf at every
     # start, so after a restart the login screen had the US keyboard again and
     # refused a password typed with another one. Let localed keep the choice,
-    # until the owner's configuration names a layout. (The disk password prompt
-    # still types console.keyMap, which the initrd is built with.)
+    # until the owner's configuration names a layout. The initrd is built with
+    # console.keyMap; aurora-firstboot leaves the chosen keyboard on Boot for
+    # the disk password prompt.
     i18n.imperativeLocale = lib.mkIf
       ((config.aurora.gnomeInitialSetup.enable || config.aurora.plasmaSetup.enable)
         && xkb.layout == "us" && xkb.variant == "") (lib.mkDefault true);
