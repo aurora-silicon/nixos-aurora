@@ -133,6 +133,10 @@ class PrefetchSourcesTests(unittest.TestCase):
                 'vkd3d-dxbc-spirv-headers',
             },
         )
+        self.assertEqual({key for key in manifest['archives'] if key.startswith('dxvk')},
+                         {'dxvk', 'dxvk-spirv-headers', 'dxvk-vulkan-headers',
+                          'dxvk-libdisplay-info', 'dxvk-dxbc-spirv'})
+        self.assertEqual(manifest['archives']['dxvk']['name'], f"dxvk-{manifest['dxvk_commit']}.tar.gz")
         self.assertIn('llvm-mingw', manifest['archives'])
         for key, record in manifest['archives'].items():
             name, urls, digest = self.archives['proton/' + key]

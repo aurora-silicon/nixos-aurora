@@ -12,6 +12,7 @@ let
   pin = builtins.fromJSON (builtins.readFile ./sources.json);
   fexWine = callPackage ./fex-wine.nix { };
   patchedNtdll = callPackage ./ntdll.nix { inherit (llvmPackages) clang-unwrapped lld llvm; };
+  dxvk = callPackage ./dxvk.nix { };
   vkd3dProton = callPackage ./vkd3d-proton.nix { };
 in
 stdenvNoCC.mkDerivation {
@@ -31,6 +32,7 @@ stdenvNoCC.mkDerivation {
     diff -u original-symbols patched-symbols
     python3 ${./verify-fex-wine.py} files/lib/wine ${fexWine}/lib/wine ${patchedNtdll}/lib/winepulse.so \
       --win32u ${patchedNtdll}/lib/win32u.so \
+      --dxvk ${dxvk}/lib/wine/dxvk/aarch64-windows \
       --vkd3d ${vkd3dProton}/lib/wine/vkd3d-proton/aarch64-windows
     mkdir -p "$out"
     cp -a . "$out/"
@@ -46,6 +48,10 @@ stdenvNoCC.mkDerivation {
     for dll in d3d12.dll d3d12core.dll; do
       install -m755 "${vkd3dProton}/lib/wine/vkd3d-proton/aarch64-windows/$dll" \
         "$out/files/lib/wine/vkd3d-proton/aarch64-windows/$dll"
+    done
+    for dll in ${lib.escapeShellArgs dxvk.dlls}; do
+      install -m755 "${dxvk}/lib/wine/dxvk/aarch64-windows/$dll" \
+        "$out/files/lib/wine/dxvk/aarch64-windows/$dll"
     done
     chmod u+w "$out/compatibilitytool.vdf"
     substituteInPlace "$out/compatibilitytool.vdf" \
@@ -63,13 +69,16 @@ stdenvNoCC.mkDerivation {
     install -m644 ${vkd3dProton}/share/licenses/vkd3d-proton-COPYING "$out/aurora-vkd3d-proton-COPYING"
     install -m644 ${vkd3dProton}/share/licenses/dxil-spirv-LICENSE.MIT "$out/aurora-dxil-spirv-LICENSE.MIT"
     install -m644 ${vkd3dProton}/share/licenses/dxbc-spirv-LICENSE "$out/aurora-dxbc-spirv-LICENSE"
+    for license in DXVK-LICENSE libdisplay-info-LICENSE dxvk-dxbc-spirv-LICENSE; do
+      install -m644 "${dxvk}/share/licenses/$license" "$out/aurora-$license"
+    done
     runHook postInstall
   '';
-  passthru = { inherit patchedNtdll fexWine vkd3dProton; };
+  passthru = { inherit patchedNtdll fexWine vkd3dProton dxvk; };
   meta = {
-    description = "Native ARM64 GE-Proton with Aurora FEX, Borealis vkd3d-proton, Wine SME, win32u Vulkan VR and multichannel audio fixes";
+    description = "Native ARM64 GE-Proton with Aurora FEX, DXVK, Borealis vkd3d-proton, Wine SME, win32u Vulkan VR and multichannel audio fixes";
     platforms = [ "aarch64-linux" ];
-    license = lib.unique ([ lib.licenses.lgpl21Plus ] ++ fexWine.meta.license ++ vkd3dProton.meta.license);
+    license = lib.unique ([ lib.licenses.lgpl21Plus ] ++ fexWine.meta.license ++ vkd3dProton.meta.license ++ dxvk.meta.license);
     homepage = "https://github.com/GloriousEggroll/proton-ge-custom";
   };
 }
