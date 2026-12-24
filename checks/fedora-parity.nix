@@ -86,6 +86,11 @@ let
             config.systemd.tmpfiles.packages;
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
+        "internal Apple Silicon system and APFS partitions are hidden from udisks2 on every profile, as on Fedora and ALARM" =
+          lib.any (package: (package.name or "") == "aurora-hide-apple-partitions-rules"
+            && lib.hasInfix ''ATTRS{transport}=="apple-nvme"'' (package.text or "")
+            && lib.hasInfix ''ENV{UDISKS_IGNORE}="1"'' (package.text or ""))
+            config.services.udev.packages;
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
         "USB-C keyboards have their controller and HID drivers before root unlock" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
