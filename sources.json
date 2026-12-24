@@ -312,12 +312,12 @@
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
-    "commit": "919b003d1c7856a61cc6fa13328b236759f92013",
+    "commit": "527fb60857adc461c24db355fc0f6934c88ff019",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/919b003d1c7856a61cc6fa13328b236759f92013",
-    "archive_root": "kbd-light-919b003d1c7856a61cc6fa13328b236759f92013",
-    "sha256": "ab3d746f1f34b737d7cda59347f2a139625ad29ff6ef39bf71ffbaecb66c1aea",
-    "nix_hash": "sha256-qz10bx80tzfXzaWTR/KhOWJa0p/27zm/cf+67LZsGuo="
+    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/527fb60857adc461c24db355fc0f6934c88ff019",
+    "archive_root": "kbd-light-527fb60857adc461c24db355fc0f6934c88ff019",
+    "sha256": "d574bf07f3bb51250c43ec41a41c85e2fea9dfaf584c59a01983d7ccb1f2c06e",
+    "nix_hash": "sha256-1XS/B/O7USUMQ+xBpByF4v6p369YTFmgGYPXzLHywG4="
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",

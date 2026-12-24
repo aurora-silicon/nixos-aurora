@@ -180,6 +180,11 @@ in {
         # Learn how early the display controller needs a frame, so that frames
         # do not slip by a whole refresh (alarm-aurora#825)
         ./patches/kwin-drm-adaptive-async-commit-safety-margin.patch
+        # Brightness steps on built-in panels that look even
+        ./patches/kwin-perceived-brightness.patch
+        # A saved HDR setting on a display that doesn't offer HDR: keep brightness
+        # control
+        ./patches/kwin-hdr-not-offered.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
