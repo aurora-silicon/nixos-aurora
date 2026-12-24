@@ -1,0 +1,185 @@
+From 8bb566a47a15171bf50ed5944fdb04e6343d9954 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 22 Dec 2026 20:12:22 +1100
+Subject: [PATCH] module-raop-sink: end sessions the receiver does not end
+ itself
+
+- Close the connection when TEARDOWN is not answered within 10 s, and
+  start the next session on a new one. A receiver that missed one answer
+  but kept the connection left the sink silent for as long as it was open.
+- Start the planned session also when the receiver hangs up instead of
+  answering TEARDOWN.
+- Treat a wrong password like a missing one: say so and back off, instead
+  of trying it again every minute.
+- Give every start the full wait for the audio clock.
+
+rtsp-client: drop the requests that wait for a reply on disconnect. A
+reply without CSeq on the next connection went to one of them. Unlink a
+request before its handler runs, which can disconnect.
+
+Reported-by: kaczordodgers
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-sink.c        | 44 ++++++++++++++++++++++++---
+ src/modules/module-raop/rtsp-client.c |  9 +++++-
+ 2 files changed, 48 insertions(+), 5 deletions(-)
+
+diff --git a/src/modules/module-raop-sink.c b/src/modules/module-raop-sink.c
+index 2c47f55..9a487e0 100644
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -155,6 +155,7 @@ PW_LOG_TOPIC(mod_topic, "mod." NAME);
+ #define RAOP_LATENCY_MS		250
+ /* OPTIONS .. RECORD must complete within this time */
+ #define SETUP_TIMEOUT_SEC	10
++#define TEARDOWN_TIMEOUT_SEC	10
+ /* how long RECORD waits for the audio clock to start: 100 * 10 ms */
+ #define RECORD_WAIT_MSEC	10
+ #define RECORD_WAIT_MAX		100
+@@ -252,6 +253,7 @@ struct impl {
+ 	struct pw_timer feedback_timer;
+ 	struct pw_timer setup_timer;
+ 	struct pw_timer record_timer;
++	struct pw_timer teardown_timer;
+ 	uint32_t record_waits;
+ 	const char *last_request;
+ 
+@@ -1415,7 +1417,8 @@ static int rtsp_options_auth_reply(void *data, int status, const struct spa_dict
+ 			res = rtsp_do_announce(impl);
+ 		break;
+ 	default:
+-		pw_impl_module_schedule_destroy(impl->module);
++		/* a wrong password */
++		rtsp_refused(impl, "OPTIONS", status);
+ 		return 0;
+ 	}
+ 	return res;
+@@ -1565,6 +1568,7 @@ static void connection_cleanup(struct impl *impl)
+ 	pw_timer_queue_cancel(&impl->feedback_timer);
+ 	pw_timer_queue_cancel(&impl->setup_timer);
+ 	pw_timer_queue_cancel(&impl->record_timer);
++	pw_timer_queue_cancel(&impl->teardown_timer);
+ 
+ 	free(impl->auth_method);
+ 	impl->auth_method = NULL;
+@@ -1574,12 +1578,20 @@ static void connection_cleanup(struct impl *impl)
+ 	impl->nonce = NULL;
+ }
+ 
++static void on_teardown_timer(void *data);
++
+ static void rtsp_disconnected(void *data)
+ {
+ 	struct impl *impl = data;
+ 	pw_log_info("disconnected");
+ 	impl->connected = false;
+ 	connection_cleanup(impl);
++	/* TEARDOWN was not answered, and the stream has started again. Not from
++	 * here, the client is still disconnecting. */
++	if (impl->reconnect)
++		pw_timer_queue_add(impl->timer_queue, &impl->teardown_timer,
++				NULL, RECORD_WAIT_MSEC * SPA_NSEC_PER_MSEC,
++				on_teardown_timer, impl);
+ }
+ 
+ static void rtsp_error(void *data, int res)
+@@ -1654,6 +1666,7 @@ static int rtsp_do_connect(struct impl *impl)
+ 		impl->reconnect = true;
+ 		return 0;
+ 	}
++	impl->reconnect = false;
+ 
+ 	/* the session has to reach RECORD within SETUP_TIMEOUT_SEC */
+ 	if (!impl->ready) {
+@@ -1700,6 +1713,22 @@ static int rtsp_teardown_reply(void *data, int status, const struct spa_dict *he
+ 	return reconnect ? rtsp_do_connect(impl) : 0;
+ }
+ 
++static void on_teardown_timer(void *data)
++{
++	struct impl *impl = data;
++	const char *ip = pw_properties_get(impl->props, "raop.ip");
++
++	if (impl->teardown_sent) {
++		/* Nothing can start a new session on this connection, so without
++		 * this the sink stays silent for as long as it is open. */
++		pw_log_warn("%s did not answer TEARDOWN within %d s, closing the "
++				"connection", ip ? ip : "receiver", TEARDOWN_TIMEOUT_SEC);
++		pw_rtsp_client_disconnect(impl->rtsp);
++	} else if (impl->reconnect) {
++		rtsp_do_connect(impl);
++	}
++}
++
+ static int rtsp_do_teardown(struct impl *impl)
+ {
+ 	impl->recording = false;
+@@ -1710,6 +1739,10 @@ static int rtsp_do_teardown(struct impl *impl)
+ 		return 0;
+ 
+ 	impl->teardown_sent = true;
++	pw_timer_queue_cancel(&impl->teardown_timer);
++	pw_timer_queue_add(impl->timer_queue, &impl->teardown_timer,
++			NULL, TEARDOWN_TIMEOUT_SEC * SPA_NSEC_PER_SEC,
++			on_teardown_timer, impl);
+ 	return rtsp_send(impl, "TEARDOWN", NULL, NULL, rtsp_teardown_reply);
+ }
+ 
+@@ -1802,6 +1835,7 @@ static void stream_open_connection(void *data, int *result)
+ 	struct impl *impl = data;
+ 	/* The receiver can have answered SETUP before the stream was running,
+ 	 * without this nothing would start the session. */
++	impl->record_waits = 0;
+ 	rtsp_do_record(impl);
+ }
+ 
+@@ -1844,9 +1878,6 @@ static const struct pw_proxy_events core_proxy_events = {
+ 
+ static void impl_destroy(struct impl *impl)
+ {
+-	pw_timer_queue_cancel(&impl->setup_timer);
+-	pw_timer_queue_cancel(&impl->record_timer);
+-
+ 	if (impl->stream)
+ 		rtp_stream_destroy(impl->stream);
+ 	if (impl->core && impl->do_disconnect)
+@@ -1855,6 +1886,11 @@ static void impl_destroy(struct impl *impl)
+ 	if (impl->rtsp)
+ 		pw_rtsp_client_destroy(impl->rtsp);
+ 
++	/* last, the calls above can still add one */
++	pw_timer_queue_cancel(&impl->setup_timer);
++	pw_timer_queue_cancel(&impl->record_timer);
++	pw_timer_queue_cancel(&impl->teardown_timer);
++
+ 	if (impl->ctx)
+ 		EVP_CIPHER_CTX_free(impl->ctx);
+ 
+diff --git a/src/modules/module-raop/rtsp-client.c b/src/modules/module-raop/rtsp-client.c
+index 8419446..9ed64c6 100644
+--- a/src/modules/module-raop/rtsp-client.c
++++ b/src/modules/module-raop/rtsp-client.c
+@@ -292,8 +292,9 @@ static void dispatch_handler(struct pw_rtsp_client *client)
+ 
+ 	msg = find_pending(client, cseq);
+ 	if (msg) {
+-		res = msg->reply(msg->user_data, client->status, &client->headers->dict, &client->content);
++		/* the handler can disconnect, that frees what is still pending */
+ 		spa_list_remove(&msg->link);
++		res = msg->reply(msg->user_data, client->status, &client->headers->dict, &client->content);
+ 		free(msg);
+ 
+ 		if (res < 0)
+@@ -576,6 +577,12 @@ int pw_rtsp_client_disconnect(struct pw_rtsp_client *client)
+ 		spa_list_remove(&msg->link);
+ 		free(msg);
+ 	}
++	/* no reply comes any more, and one on the next connection that has no
++	 * CSeq must not go to a request of this one */
++	spa_list_consume(msg, &client->pending, link) {
++		spa_list_remove(&msg->link);
++		free(msg);
++	}
+ 	pw_rtsp_client_emit_disconnected(client);
+ 	return 0;
+ }

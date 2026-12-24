@@ -1,0 +1,298 @@
+From 30589ab609a7aa418ecf85e45617b02989e6aa4f Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 22 Dec 2026 20:12:22 +1100
+Subject: [PATCH] module-raop-discover: look a receiver up again when its
+ address may be gone
+
+A sink was reloaded with the address of its first announcement. When that
+link was unplugged, or came back with another address, while another link
+still announced the receiver, the sink stayed in the list and never
+played again until PipeWire was restarted.
+
+Remember the entry that gave the address. When it goes, and before every
+reload, resolve the name again on any interface, and replace the sink only
+when the address changed. Ask for the same kind of address first, a rule
+can match only IPv4 or IPv6, then for any. When no rule wants the answer,
+go on with the last address that one did want. Go on with the retries when
+the lookup fails or when avahi restarts in between. The back-off starts
+over only for a new address.
+
+A resolver that finishes after the last entry went no longer brings the
+sink back.
+
+Reported-by: kaczordodgers
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-discover.c | 138 +++++++++++++++++++++++++----
+ 1 file changed, 123 insertions(+), 15 deletions(-)
+
+diff --git a/src/modules/module-raop-discover.c b/src/modules/module-raop-discover.c
+index 4aa295e..cca3b25 100644
+--- a/src/modules/module-raop-discover.c
++++ b/src/modules/module-raop-discover.c
+@@ -155,6 +155,13 @@ struct tunnel_info {
+ 
+ #define TUNNEL_INFO(...) ((struct tunnel_info){ __VA_ARGS__ })
+ 
++/* resolving the name of a known receiver again */
++enum lookup {
++	LOOKUP_NONE,
++	LOOKUP_FAMILY,		/* for an address like the one in use */
++	LOOKUP_ANY,
++};
++
+ struct tunnel {
+ 	struct spa_list link;
+ 	struct impl *impl;
+@@ -168,6 +175,13 @@ struct tunnel {
+ 	/* mDNS entries that announce the receiver now: one per interface and
+ 	 * IP protocol, so usually 4 on a host with Ethernet and Wi-Fi */
+ 	uint32_t n_entries;
++	/* the entry that gave the address in use */
++	AvahiIfIndex interface;
++	AvahiProtocol protocol;
++	char *address;			/* address, port and interface in use */
++	AvahiProtocol family;		/* IPv4 or IPv6 */
++	char *domain;
++	enum lookup lookup;
+ };
+ 
+ static int start_client(struct impl *impl);
+@@ -208,6 +222,8 @@ static void free_tunnel(struct tunnel *t)
+ 		pw_impl_module_destroy(t->module);
+ 	}
+ 	free(t->args);
++	free(t->address);
++	free(t->domain);
+ 	free((char *) t->info.name);
+ 	free(t);
+ }
+@@ -371,15 +387,51 @@ static int load_tunnel(struct tunnel *t)
+ 	return 0;
+ }
+ 
++static void drop_module(struct tunnel *t)
++{
++	if (t->module == NULL)
++		return;
++	spa_hook_remove(&t->module_listener);
++	pw_impl_module_destroy(t->module);
++	t->module = NULL;
++}
++
++static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiProtocol protocol,
++	AvahiResolverEvent event, const char *name, const char *type, const char *domain,
++	const char *host_name, const AvahiAddress *a, uint16_t port, AvahiStringList *txt,
++	AvahiLookupResultFlags flags, void *userdata);
++
++/* The saved address can be gone (an unplugged link, a new DHCP lease). Ask for
++ * the name again, on any interface that still announces it. First for the same
++ * kind of address: a rule can match only that one. */
++static void lookup_tunnel(struct tunnel *t, enum lookup lookup)
++{
++	struct impl *impl = t->impl;
++
++	if (t->lookup != LOOKUP_NONE)
++		return;
++	if (avahi_service_resolver_new(impl->client,
++				AVAHI_IF_UNSPEC, AVAHI_PROTO_UNSPEC,
++				t->info.name, SERVICE_TYPE_SINK, t->domain,
++				lookup == LOOKUP_FAMILY ? t->family : AVAHI_PROTO_UNSPEC, 0,
++				resolver_cb, impl) == NULL) {
++		pw_log_warn("can't look up '%s' again: %s", t->info.name,
++				avahi_strerror(avahi_client_errno(impl->client)));
++		drop_module(t);
++		schedule_retry(t, false);
++		return;
++	}
++	t->lookup = lookup;
++}
++
+ static void on_retry(void *data, uint64_t expirations)
+ {
+ 	struct tunnel *t = data;
+ 
+ 	if (t->module != NULL || t->args == NULL)
+ 		return;
+-	pw_log_info("reloading sink for '%s'", t->info.name);
+-	if (load_tunnel(t) < 0)
+-		schedule_retry(t, false);
++	pw_log_info("looking up '%s' to reload its sink", t->info.name);
++	lookup_tunnel(t, LOOKUP_FAMILY);
+ }
+ 
+ static void schedule_retry(struct tunnel *t, bool refused)
+@@ -409,11 +461,13 @@ struct match_info {
+ 	struct impl *impl;
+ 	struct pw_properties *props;
+ 	struct tunnel *tunnel;
++	const char *address;
+ 	bool matched;
++	bool created;
+ };
+ 
+ static int create_stream(struct impl *impl, struct pw_properties *props,
+-		struct tunnel *t)
++		struct tunnel *t, const char *address)
+ {
+ 	FILE *f;
+ 	char *args;
+@@ -431,16 +485,22 @@ static int create_stream(struct impl *impl, struct pw_properties *props,
+ 	fprintf(f, "}");
+         fclose(f);
+ 
++	drop_module(t);
+ 	free(t->args);
+ 	t->args = args;
+-	/* a fresh announcement: start the reload back-off over */
+-	t->retries = 0;
++	/* a fresh announcement or address: start the reload back-off over */
++	if (!spa_streq(t->address, address)) {
++		t->retries = 0;
++		free(t->address);
++		t->address = strdup(address);
++	}
+ 	if (t->retry) {
+ 		struct timespec off = { 0, 0 };
+ 		pw_loop_update_timer(pw_context_get_main_loop(impl->context),
+ 				t->retry, &off, NULL, false);
+ 	}
+-	res = load_tunnel(t);
++	if ((res = load_tunnel(t)) < 0)
++		schedule_retry(t, false);
+ done:
+ 	return res;
+ }
+@@ -454,7 +514,8 @@ static int rule_matched(void *data, const char *location, const char *action,
+ 	i->matched = true;
+ 	if (spa_streq(action, "create-stream")) {
+ 		pw_properties_update_string(i->props, str, len);
+-		create_stream(i->impl, i->props, i->tunnel);
++		create_stream(i->impl, i->props, i->tunnel, i->address);
++		i->created = true;
+ 	}
+ 	return res;
+ }
+@@ -470,11 +531,24 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 	const char *str, *link_local_range = "169.254.";
+ 	AvahiStringList *l;
+ 	struct pw_properties *props = NULL;
+-	char at[AVAHI_ADDRESS_STR_MAX], if_suffix[16] = "";
++	char at[AVAHI_ADDRESS_STR_MAX], if_suffix[16] = "", address[128];
++	enum lookup lookup;
+ 
+ 	if (event != AVAHI_RESOLVER_FOUND) {
+ 		pw_log_error("Resolving of '%s' failed: %s", name,
+ 				avahi_strerror(avahi_client_errno(impl->client)));
++		tinfo = TUNNEL_INFO(.name = name);
++		t = find_tunnel(impl, &tinfo);
++		if (t != NULL && t->lookup != LOOKUP_NONE) {
++			lookup = t->lookup;
++			t->lookup = LOOKUP_NONE;
++			if (lookup == LOOKUP_FAMILY) {
++				lookup_tunnel(t, LOOKUP_ANY);
++			} else {
++				drop_module(t);
++				schedule_retry(t, false);
++			}
++		}
+ 		goto done;
+ 	}
+ 
+@@ -485,13 +559,12 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 	tinfo = TUNNEL_INFO(.name = name);
+ 
+ 	t = find_tunnel(impl, &tinfo);
++	/* its last entry went while this was running */
+ 	if (t == NULL)
+-		t = make_tunnel(impl, &tinfo);
+-	if (t == NULL) {
+-		pw_log_error("Can't make tunnel: %m");
+ 		goto done;
+-	}
+-	if (t->module != NULL) {
++	lookup = t->lookup;
++	t->lookup = LOOKUP_NONE;
++	if (t->module != NULL && lookup == LOOKUP_NONE) {
+ 		pw_log_info("found duplicate mdns entry for %s on IP %s - skipping tunnel creation", name, at);
+ 		goto done;
+ 	}
+@@ -512,6 +585,15 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 	    spa_strstartswith(at, link_local_range))
+ 		snprintf(if_suffix, sizeof(if_suffix), "%%%d", interface);
+ 
++	snprintf(address, sizeof(address), "%s%s port %u interface %d",
++			at, if_suffix, port, interface);
++	if (t->module != NULL && spa_streq(t->address, address)) {
++		pw_log_info("'%s' is still at %s", name, address);
++		t->interface = interface;
++		t->protocol = protocol;
++		goto done;
++	}
++
+ 	pw_properties_setf(props, "raop.ip", "%s%s", at, if_suffix);
+ 	pw_properties_setf(props, "raop.ifindex", "%d", interface);
+ 	pw_properties_setf(props, "raop.port", "%u", port);
+@@ -540,12 +622,25 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 			.impl = impl,
+ 			.props = props,
+ 			.tunnel = t,
++			.address = address,
+ 		};
+ 		pw_conf_match_rules(str, strlen(str), NAME, &props->dict,
+ 				rule_matched, &minfo);
+ 
+ 		if (!minfo.matched)
+ 			pw_log_info("unmatched service found %s", str);
++		if (minfo.created) {
++			t->interface = interface;
++			t->protocol = protocol;
++			t->family = a->proto;
++		} else if (lookup == LOOKUP_FAMILY) {
++			lookup_tunnel(t, LOOKUP_ANY);
++		} else if (lookup == LOOKUP_ANY && t->module == NULL) {
++			/* No rule wants the addresses it has now. Go on with
++			 * the last one that a rule did want. */
++			if (load_tunnel(t) < 0)
++				schedule_retry(t, false);
++		}
+ 	}
+ 
+ done:
+@@ -578,6 +673,8 @@ static void browser_cb(AvahiServiceBrowser *b, AvahiIfIndex interface, AvahiProt
+ 			return;
+ 		}
+ 		t->n_entries++;
++		if (t->domain == NULL)
++			t->domain = strdup(domain);
+ 		if (t->module != NULL || t->args != NULL) {
+ 			pw_log_info("found duplicate mdns entry - skipping tunnel creation");
+ 			return;
+@@ -601,6 +698,10 @@ static void browser_cb(AvahiServiceBrowser *b, AvahiIfIndex interface, AvahiProt
+ 		if (t->n_entries > 0) {
+ 			pw_log_info("'%s' is still announced by %u mdns entries, "
+ 					"keeping its sink", name, t->n_entries);
++			/* its address can have gone with this entry */
++			if (t->module != NULL && interface == t->interface &&
++			    protocol == t->protocol)
++				lookup_tunnel(t, LOOKUP_FAMILY);
+ 			return;
+ 		}
+ 		free_tunnel(t);
+@@ -640,8 +741,15 @@ static void client_callback(AvahiClient *c, AvahiClientState state, void *userda
+ 			struct tunnel *t;
+ 
+ 			/* a new browser reports every entry again */
+-			spa_list_for_each(t, &impl->tunnel_list, link)
++			spa_list_for_each(t, &impl->tunnel_list, link) {
+ 				t->n_entries = 0;
++				/* the old client took a running lookup with it */
++				if (t->lookup != LOOKUP_NONE) {
++					t->lookup = LOOKUP_NONE;
++					drop_module(t);
++					schedule_retry(t, false);
++				}
++			}
+ 			impl->sink_browser = make_browser(impl, SERVICE_TYPE_SINK);
+ 		}
+ 		if (impl->sink_browser == NULL)
