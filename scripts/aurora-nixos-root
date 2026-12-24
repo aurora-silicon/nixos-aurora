@@ -1,0 +1,31 @@
+#!/bin/bash
+# The shared adapter checks the ESP handoff and rotates Boot and Root before
+# encryption. Source it to get the identities it actually accepted this boot.
+set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/aurora-initrd-root.sh"
+if [[ ${1:-} != --factory-efi ]]; then
+  aurora_root_main "$@"
+  exit 0
+fi
+factory_efi=${2:?missing image ESP serial}
+aurora_root_main
+
+# The factory initrd and generation's fstab are immutable. Give both the same
+# three device names without claiming another installation's by-uuid links.
+# /run and the rules survive switch-root, including a later udev coldplug.
+# Without a handoff the shared adapter has no ESP identity for this image.
+if [[ -z $ESP_DEVICE ]]; then ESP_UUID=$factory_efi; fi
+rules=${AURORA_UDEV_RULES:-/run/udev/rules.d}
+mkdir -p "$rules"
+cat > "$rules/61-aurora-factory.rules" <<RULES
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="btrfs", ENV{ID_FS_UUID}=="$AURORA_ROOT_UUID", SYMLINK+="disk/aurora/root"
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="ext4", ENV{ID_FS_UUID}=="$BOOT_UUID", SYMLINK+="disk/aurora/boot"
+SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="vfat", ENV{ID_FS_UUID}=="${ESP_UUID^^}", SYMLINK+="disk/aurora/efi"
+RULES
+udevadm control --reload
+# Root may only just have appeared as an opened LUKS mapping.
+for uuid in "$AURORA_ROOT_UUID" "$BOOT_UUID" "${ESP_UUID^^}"; do
+  udevadm wait --timeout=60 "/dev/disk/by-uuid/$uuid"
+  udevadm trigger --action=change "/dev/disk/by-uuid/$uuid"
+done
+udevadm wait --timeout=60 /dev/disk/aurora/{root,boot,efi}
