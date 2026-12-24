@@ -1,7 +1,7 @@
 { config, lib, pkgs, utils, ... }:
 let
   layout = config.aurora.imageLayout;
-  perInstallDevices = layout.perInstallDevices;
+  inherit (layout) perInstallDevices;
   device = name: uuid: if perInstallDevices then "/dev/disk/aurora/${name}" else "/dev/disk/by-uuid/${uuid}";
   rootDevice = device "root" layout.rootUUID;
   # Protect the root device named by this generation during conversion.
