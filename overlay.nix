@@ -297,6 +297,8 @@ in {
   }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-superseded-begin.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-mechanisms-changed.patch)
     ];
   });
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
