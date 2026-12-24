@@ -25,6 +25,7 @@ let
   kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
   kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
   kdeSshNftables = kdeWith { networking.nftables.enable = true; };
+  localedKeyboard = c: c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_VCONSOLE_CONF;
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
     "every factory image includes installed-system update commands" = lib.all (profile:
@@ -190,16 +191,20 @@ let
       && !(kdeRekeyed.security.pam.services.plasmalogin-autologin.rules.auth ? aurora-password-gate)
       && !(lib.hasInfix "aurora-password-hook" kdeRekeyed.security.pam.services.plasmalogin.text)
       && !(kdeRekeyed.environment.etc ? "aurora/password-hooks");
-    "the login screen gets the keyboard chosen in the first setup" = lib.all (c: c.i18n.imperativeLocale
-        && !(c.environment.etc ? "aurora/keyboard") && !(c.environment.etc ? "vconsole.conf")
-        && !(c.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF)) [ kde gnome ]
-      && !minimal.i18n.imperativeLocale;
+    "the login screen gets the keyboard chosen in the first setup" = lib.all (c: localedKeyboard c == "/etc/aurora/vconsole.conf"
+        && !(c.environment.etc ? "aurora/keyboard")) [ kde gnome ]
+      && localedKeyboard minimal == "/etc/static/vconsole.conf";
     "the disk password prompt can load the keyboard chosen in the first setup" = lib.all (c:
         lib.any (entry: toString (entry.source or entry) == toString (lib.getBin gnomePkgs.kbd))
           c.boot.initrd.systemd.storePaths) [ kde gnome minimal ]
-      && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == "/etc/vconsole.conf") [ kde gnome ];
-    "a keyboard in the configuration wins over the one chosen in the setup" = !kdeGerman.i18n.imperativeLocale
-      && kdeGerman.systemd.services.systemd-localed.environment ? SYSTEMD_ETC_VCONSOLE_CONF;
+      && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == [ "/etc/aurora/vconsole.conf" "/etc/aurora/keyboard" ]
+        && lib.all (unit: c.systemd.services.${unit}.environment.AURORA_VCONSOLE_CONF == "/etc/aurora/vconsole.conf")
+          [ "aurora-disk-rekey" "aurora-initrd-keymap" ]) [ kde gnome ];
+    "the language and the console stay declared" = lib.all (c: !c.i18n.imperativeLocale
+        && c.environment.etc ? "locale.conf" && c.environment.etc ? "vconsole.conf"
+        && c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_LOCALE_CONF == "/etc/static/locale.conf") [ kde gnome minimal ];
+    "a keyboard in the configuration wins over the one chosen in the setup" =
+      localedKeyboard kdeGerman == "/etc/static/vconsole.conf";
     "the console keymap follows the XKB layout unless set" = kde.console.keyMap == "us"
       && lib.hasSuffix "-xkb-console-keymap" (toString kdeGerman.console.keyMap)
       && kdeGermanFrenchConsole.console.keyMap == "fr"
