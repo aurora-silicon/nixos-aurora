@@ -522,6 +522,22 @@ FAT filesystem UUID for `/boot/efi`, in `XXXX-XXXX` form; not its GPT PARTUUID.
 
 **Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
 
+## `aurora.imageLayout.perInstallDevices`
+
+Mount `/`, `/home`, `/boot` and `/boot/efi` through the per-install
+`/dev/disk/aurora/{root,boot,efi}` udev links published by the
+initrd, instead of `/dev/disk/by-uuid/*`. Kept false by default so
+existing installations keep their `by-uuid` mount paths across
+rebuilds; enabled on new installer images and preserved in
+`machine.nix` so the factory generation and later rebuilds share one
+mount naming scheme.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
 ## `aurora.imageLayout.rootUUID`
 
 Lowercase Btrfs filesystem UUID shared by the `root` and `home`

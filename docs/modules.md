@@ -160,10 +160,14 @@ compatibility or replace a matching kernel configuration.
 The image first-boot services run only when `aurora.imageLayout` is set.
 When the installer supplies `aurora/install-ids` on the EFI partition, the
 initrd assigns this copy its own Boot and Root UUIDs before encryption and
-updates GRUB and `machine.nix`. The factory generation uses temporary udev
-links under `/dev/disk/aurora` for Root, Boot and EFI, so it can boot again
-offline. The next rebuild uses the installed UUIDs directly. Leave the EFI
-handoff file in place so the factory generation can still boot after a rollback.
+updates GRUB and `machine.nix`. New installer images set
+`aurora.imageLayout.perInstallDevices = true` (and record it in `machine.nix`)
+so both the factory generation and later rebuilds mount Root, Boot and EFI
+through the per-install `/dev/disk/aurora/{root,boot,efi}` udev links published
+by the initrd, keeping mount names stable across live switches and rollbacks.
+Existing installations without `perInstallDevices` keep their `/dev/disk/by-uuid/*`
+mount paths unchanged. Leave the EFI handoff file in place so the factory
+generation can still boot after a rollback.
 
 KDE uses Plasma Setup and GNOME uses GNOME Initial Setup to create the owner;
 minimal uses the text wizard. `aurora.firstboot=text` selects text setup when

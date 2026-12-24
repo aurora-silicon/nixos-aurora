@@ -25,6 +25,36 @@ let
   kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
   kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
   kdeSshNftables = kdeWith { networking.nftables.enable = true; };
+  consumerSystem = machineModule: (nixpkgs.lib.nixosSystem {
+    system = pkgs.stdenv.hostPlatform.system;
+    modules = [
+      self.inputs.apple-silicon.nixosModules.default
+      self.nixosModules.default
+      self.nixosModules.image
+      self.nixosModules.installed
+      {
+        nixpkgs.overlays = [ self.inputs.apple-silicon.overlays.default self.overlays.default ];
+        nix.registry.nixpkgs.flake = lib.mkDefault nixpkgs;
+      }
+      machineModule
+    ];
+  }).config;
+  factoryLayouts = builtins.fromJSON (builtins.readFile ../images/layouts.json);
+  existingKdeInstall = consumerSystem ({ lib, ... }: {
+    aurora.desktop = "kde";
+    system.stateVersion = "26.05";
+    aurora.imageLayout = lib.mkForce factoryLayouts.kde;
+  });
+  rebuiltNewKdeInstall = consumerSystem ({ lib, ... }: {
+    aurora.desktop = "kde";
+    system.stateVersion = "26.05";
+    aurora.imageLayout = lib.mkForce {
+      rootUUID = "eb688499-cc41-4c4c-b00b-dbf33e05427c";
+      bootUUID = "3429647d-29a2-411c-8924-2545fda1ec34";
+      efiUUID = "1E08-14ED";
+      perInstallDevices = true;
+    };
+  });
   localedKeyboard = c: c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_VCONSOLE_CONF;
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
@@ -40,7 +70,28 @@ let
       && lib.hasSuffix " --factory-efi ${c.aurora.imageLayout.efiUUID}"
         initrd.services.aurora-initrd-root.serviceConfig.ExecStart)
       (lib.attrValues self.nixosConfigurations);
-    "a rebuilt generation mounts the installed UUIDs directly" = let
+    "existing installs with factory layout IDs keep by-uuid mounts when perInstallDevices is unset" = let
+      c = existingKdeInstall;
+      layout = c.aurora.imageLayout;
+    in !layout.perInstallDevices
+      && c.fileSystems."/".device == "/dev/disk/by-uuid/${layout.rootUUID}"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/by-uuid/${layout.bootUUID}"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/by-uuid/${layout.efiUUID}"
+      && lib.hasSuffix "/aurora-initrd-root" c.boot.initrd.systemd.services.aurora-initrd-root.serviceConfig.ExecStart;
+    "new installs keep /dev/disk/aurora mounts across rebuilds after UUID rotation" = let
+      c = rebuiltNewKdeInstall;
+      initrd = c.boot.initrd.systemd;
+    in c.aurora.imageLayout.perInstallDevices
+      && c.fileSystems."/".device == "/dev/disk/aurora/root"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/aurora/boot"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/aurora/efi"
+      && lib.hasInfix "/boot/aurora/install-ids.applied" c.boot.loader.grub.extraInstallCommands
+      && lib.hasInfix "JobRunningTimeoutSec=infinity" initrd.units."dev-disk-aurora-root.device".text
+      && lib.hasSuffix " --factory-efi ${c.aurora.imageLayout.efiUUID}"
+        initrd.services.aurora-initrd-root.serviceConfig.ExecStart;
+    "a layout with perInstallDevices false mounts UUIDs directly" = let
       c = imageProbe.config;
       layout = c.aurora.imageLayout;
     in c.fileSystems."/".device == "/dev/disk/by-uuid/${layout.rootUUID}"

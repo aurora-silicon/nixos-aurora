@@ -5,6 +5,7 @@ let
       rootUUID = "eb688499-cc41-4c4c-b00b-dbf33e05427c";
       bootUUID = "3429647d-29a2-411c-8924-2545fda1ec34";
       efiUUID = "1E08-14ED";
+      perInstallDevices = false;
     }; }) ];
   };
 in (import ./nix-lint.nix { inherit pkgs; }) // {

@@ -72,3 +72,28 @@ aurora_root_main() {
             record = json.loads((self.base / 'image.json').read_text())
             self.assertEqual(record['install_ids'], 1)
             self.assertEqual([record[k] for k in ('root_uuid', 'boot_uuid', 'efi_uuid')], ids)
+
+    def test_builder_machine_nix_preserves_per_install_devices(self):
+        builder = (ROOT / 'scripts/build-image').read_text()
+        script = builder.split(
+            'python3 - "$target/etc/nixos" "$revision" "$desktop" "$root/images/layouts.json" "$channel" <<\'PY\'\n'
+        )[1].split('\nPY\n')[0]
+        for desktop, layout in LAYOUTS.items():
+            out = self.base / f'etc-nixos-{desktop}'
+            out.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ['python3', '-', out, '1' * 40, desktop, ROOT / 'images/layouts.json', 'testing'],
+                input=script, text=True, check=True,
+            )
+            machine = (out / 'machine.nix').read_text()
+            self.assertIn('perInstallDevices = true;', machine)
+            rewritten = (
+                machine
+                .replace(layout['rootUUID'], 'eb688499-cc41-4c4c-b00b-dbf33e05427c')
+                .replace(layout['bootUUID'], '3429647d-29a2-411c-8924-2545fda1ec34')
+                .replace(layout['efiUUID'], '1E08-14ED')
+            )
+            self.assertIn('perInstallDevices = true;', rewritten)
+            self.assertIn('rootUUID = "eb688499-cc41-4c4c-b00b-dbf33e05427c";', rewritten)
+            self.assertIn('bootUUID = "3429647d-29a2-411c-8924-2545fda1ec34";', rewritten)
+            self.assertIn('efiUUID = "1E08-14ED";', rewritten)

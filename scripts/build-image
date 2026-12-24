@@ -139,6 +139,7 @@ edge = '  aurora.edge.enable = true;\n' if sys.argv[5] == 'edge' else ''
     '  system.stateVersion = "26.05";\n\n'
     '  aurora.imageLayout = lib.mkForce {\n'
     +''.join('    '+key+' = '+json.dumps(value)+';\n' for key,value in layout.items())+
+    '    perInstallDevices = true;\n'
     '  };\n}\n'
 )
 (out/'owner.nix').write_text('{ ... }: {}\n')

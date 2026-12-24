@@ -1,10 +1,8 @@
 { config, lib, pkgs, utils, ... }:
 let
   layout = config.aurora.imageLayout;
-  # Only a factory generation can predate the installer's UUID handoff.
-  # Once machine.nix carries the installed IDs, use the UUIDs directly.
-  factory = lib.elem layout (lib.attrValues (builtins.fromJSON (builtins.readFile ../images/layouts.json)));
-  device = name: uuid: if factory then "/dev/disk/aurora/${name}" else "/dev/disk/by-uuid/${uuid}";
+  perInstallDevices = layout.perInstallDevices;
+  device = name: uuid: if perInstallDevices then "/dev/disk/aurora/${name}" else "/dev/disk/by-uuid/${uuid}";
   rootDevice = device "root" layout.rootUUID;
   # Protect the root device named by this generation during conversion.
   rootDeviceUnits = [
@@ -81,6 +79,19 @@ in {
           example = "1E08-14ED";
           description = "FAT filesystem UUID for `/boot/efi`, in `XXXX-XXXX` form; not its GPT PARTUUID.";
         };
+        perInstallDevices = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Mount `/`, `/home`, `/boot` and `/boot/efi` through the per-install
+            `/dev/disk/aurora/{root,boot,efi}` udev links published by the
+            initrd, instead of `/dev/disk/by-uuid/*`. Kept false by default so
+            existing installations keep their `by-uuid` mount paths across
+            rebuilds; enabled on new installer images and preserved in
+            `machine.nix` so the factory generation and later rebuilds share one
+            mount naming scheme.
+          '';
+        };
       };
     });
   };
@@ -105,7 +116,7 @@ in {
       efi_uuid=${layout.efiUUID}
       # Reinstalling the factory generation after a rollback must preserve
       # the installed marker. The image builder has no completion record.
-      ${lib.optionalString factory ''
+      ${lib.optionalString perInstallDevices ''
         if [[ -f /boot/aurora/install-ids.applied ]]; then
           boot_uuid=$(${pkgs.util-linux}/bin/findmnt -nro UUID --mountpoint /boot)
           efi_uuid=$(${pkgs.util-linux}/bin/findmnt -nro UUID --mountpoint /boot/efi)
@@ -135,7 +146,7 @@ in {
         TimeoutStartSec = "infinity";
         ExecStartPre = "${pkgs.kmod}/bin/modprobe apple_wdt";
         ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-initrd-root"
-          + lib.optionalString factory " --factory-efi ${layout.efiUUID}";
+          + lib.optionalString perInstallDevices " --factory-efi ${layout.efiUUID}";
         Environment = "AURORA_IMAGE_LAYOUT=${layoutFile}";
       };
     };
