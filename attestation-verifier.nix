@@ -11,7 +11,7 @@ in stdenvNoCC.mkDerivation {
   dontBuild = true;
   installPhase = ''
     runHook preInstall
-    make install-attestation-stage1 DESTDIR=$out PREFIX=
+    make install-attestation-stage1 PREFIX=$out
     mkdir -p $out/bin
     for tool in reference verifier stage1_service sep_csr_service keylime_aurora_policy; do
       makeWrapper ${py}/bin/python3 "$out/bin/aurora-attest-$tool" \

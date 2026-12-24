@@ -9,7 +9,7 @@ in stdenvNoCC.mkDerivation {
   dontBuild = true;
   installPhase = ''
     runHook preInstall
-    make install-attestation-client DESTDIR=$out PREFIX=
+    make install-attestation-client PREFIX=$out
     patchShebangs $out/bin
     runHook postInstall
   '';
