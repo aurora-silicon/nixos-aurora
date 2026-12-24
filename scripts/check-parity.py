@@ -23,6 +23,9 @@ FLATPAK_BRANCHES = tuple(sorted(json.loads(
 INITRD_MODULES = ('snd-seq', 'apple-admac', 'apple-pmp', 'appledrm', 'mux-apple-display-crossbar',
                   'i2c-pasemi-platform', 'tps6598x', 'phy-apple-atc', 'phy-ti-cd2e22', 'phy-apple-dptx',
                   'atc-t6050-dp', 'phy-apple-t6040-usb2')
+# install_ids=1 promises these to the installer. Check the initrd on disk,
+# including the shared adapter behind the NixOS entry point.
+INSTALL_ID_TOOLS = ('aurora-initrd-root', 'aurora-initrd-root.sh', 'tune2fs', 'e2fsck', 'btrfstune', 'find', 'rm')
 MODULE_FILE = re.compile(r'(?:^|/)([^/]+)\.ko(?:\.(?:xz|gz|zst))?$')
 
 
@@ -73,6 +76,8 @@ def check_initrd(path):
     # modprobe treats - and _ in module names alike.
     carried = {match.group(1).replace('_', '-') for match in map(MODULE_FILE.search, names) if match}
     missing = [module for module in INITRD_MODULES if module not in carried]
+    files = {name.rsplit('/', 1)[-1] for name in names}
+    missing.extend(tool for tool in INSTALL_ID_TOOLS if tool not in files)
     if missing:
         raise ValueError('the image initrd does not carry ' + ', '.join(missing))
 

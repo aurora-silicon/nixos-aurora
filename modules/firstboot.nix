@@ -1,10 +1,12 @@
 { config, lib, pkgs, utils, ... }:
 let
   layout = config.aurora.imageLayout;
-  # The device units root= can name for this image, as aurora-initrd-root
-  # --root-device-units prints them for dracut and mkinitcpio.
+  inherit (layout) perInstallDevices;
+  device = name: uuid: if perInstallDevices then "/dev/disk/aurora/${name}" else "/dev/disk/by-uuid/${uuid}";
+  rootDevice = device "root" layout.rootUUID;
+  # Protect the root device named by this generation during conversion.
   rootDeviceUnits = [
-    "${utils.escapeSystemdPath "/dev/disk/by-uuid/${layout.rootUUID}"}.device"
+    "${utils.escapeSystemdPath rootDevice}.device"
     "${utils.escapeSystemdPath "/dev/disk/by-label/AURORA_ROOT"}.device"
   ];
   layoutFile = pkgs.writeText "aurora-image-layout" ''
@@ -77,6 +79,19 @@ in {
           example = "1E08-14ED";
           description = "FAT filesystem UUID for `/boot/efi`, in `XXXX-XXXX` form; not its GPT PARTUUID.";
         };
+        perInstallDevices = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Mount `/`, `/home`, `/boot` and `/boot/efi` through the per-install
+            `/dev/disk/aurora/{root,boot,efi}` udev links published by the
+            initrd, instead of `/dev/disk/by-uuid/*`. Kept false by default so
+            existing installations keep their `by-uuid` mount paths across
+            rebuilds; enabled on new installer images and preserved in
+            `machine.nix` so the factory generation and later rebuilds share one
+            mount naming scheme.
+          '';
+        };
       };
     });
   };
@@ -84,21 +99,32 @@ in {
     environment.systemPackages = [ pkgs.aurora-firstboot ];
     environment.etc."aurora/image-layout".source = layoutFile;
     # These identities persist in machine.nix across nixos-rebuild generations.
-    fileSystems."/".device = lib.mkForce "/dev/disk/by-uuid/${layout.rootUUID}";
-    fileSystems."/home".device = lib.mkForce "/dev/disk/by-uuid/${layout.rootUUID}";
-    fileSystems."/boot".device = lib.mkForce "/dev/disk/by-uuid/${layout.bootUUID}";
-    fileSystems."/boot/efi".device = lib.mkForce "/dev/disk/by-uuid/${layout.efiUUID}";
+    fileSystems."/".device = lib.mkForce rootDevice;
+    fileSystems."/home".device = lib.mkForce rootDevice;
+    fileSystems."/boot".device = lib.mkForce (device "boot" layout.bootUUID);
+    fileSystems."/boot/efi".device = lib.mkForce (device "efi" layout.efiUUID);
     boot.initrd.systemd.storePaths = [ pkgs.aurora-firstboot ] ++ pkgs.aurora-firstboot.initrdInputs;
     # GRUB must never probe other disks or NVMe namespaces (probing them can
     # wedge U-Boot), and a core image grub-install builds on this layout names
     # a fixed partition slot. After every bootloader install, rebuild the core
-    # so its EFI stub finds /boot by UUID on the startup disk only.
+    # so its EFI stub finds the UUID-named marker on the startup disk only.
     # pkgs.grub2_efi is what the bootloader module installs (no ZFS support here).
     boot.loader.grub.extraInstallCommands = let
       grubEfi = pkgs.grub2_efi;
     in ''
+      boot_uuid=${layout.bootUUID}
+      efi_uuid=${layout.efiUUID}
+      # Reinstalling the factory generation after a rollback must preserve
+      # the installed marker. The image builder has no completion record.
+      ${lib.optionalString perInstallDevices ''
+        if [[ -f /boot/aurora/install-ids.applied ]]; then
+          boot_uuid=$(${pkgs.util-linux}/bin/findmnt -nro UUID --mountpoint /boot)
+          efi_uuid=$(${pkgs.util-linux}/bin/findmnt -nro UUID --mountpoint /boot/efi)
+          [[ -n $boot_uuid && -n $efi_uuid ]] || exit 1
+        fi
+      ''}
       ${pkgs.python3.interpreter} ${pkgs.aurora-firstboot}/lib/aurora/aurora-harden-grub / --flavor arch \
-        --boot-uuid ${layout.bootUUID} --efi-uuid ${layout.efiUUID} \
+        --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \
         --grub-mkimage ${grubEfi}/bin/grub-mkimage --grub-modules ${grubEfi}/lib/grub/arm64-efi
     '';
     boot.initrd.systemd.contents."/etc/aurora/image-layout".source = layoutFile;
@@ -119,7 +145,8 @@ in {
         RemainAfterExit = true;
         TimeoutStartSec = "infinity";
         ExecStartPre = "${pkgs.kmod}/bin/modprobe apple_wdt";
-        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-initrd-root";
+        ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-initrd-root"
+          + lib.optionalString perInstallDevices " --factory-efi ${layout.efiUUID}";
         Environment = "AURORA_IMAGE_LAYOUT=${layoutFile}";
       };
     };
