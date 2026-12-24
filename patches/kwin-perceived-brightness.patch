@@ -1,4 +1,4 @@
-From 13b9d7ed006bb3141bef0ef9823454f69636756b Mon Sep 17 00:00:00 2001
+From c3e7f202498de49cd6de61187d9fdbcb89847be3 Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
 Date: Thu, 24 Dec 2026 10:05:15 +1100
 Subject: [PATCH] wayland: make brightness steps on built-in panels look even
@@ -14,14 +14,20 @@ one included, stays a share of the luminance, so an update keeps the level
 and only moves the slider. External displays are left alone, they apply a
 curve of their own.
 
+Tell clients which scale it is with the perceivedBrightness property on
+org.kde.KWin: Aurora's ambient light service works in nits and has to
+convert.
+
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  autotests/CMakeLists.txt                |  9 ++++
  autotests/test_perceived_brightness.cpp | 56 +++++++++++++++++++++++++
+ src/dbusinterface.h                     |  6 +++
+ src/org.kde.KWin.xml                    |  1 +
  src/utils/perceivedbrightness.h         | 32 ++++++++++++++
  src/wayland/outputdevice_v2.cpp         |  4 +-
  src/wayland/outputmanagement_v2.cpp     |  4 +-
- 5 files changed, 103 insertions(+), 2 deletions(-)
+ 7 files changed, 110 insertions(+), 2 deletions(-)
  create mode 100644 autotests/test_perceived_brightness.cpp
  create mode 100644 src/utils/perceivedbrightness.h
 
@@ -107,6 +113,35 @@ index 0000000..97a8f04
 +QTEST_GUILESS_MAIN(TestPerceivedBrightness)
 +
 +#include "test_perceived_brightness.moc"
+diff --git a/src/dbusinterface.h b/src/dbusinterface.h
+index ebabdef..fd42250 100644
+--- a/src/dbusinterface.h
++++ b/src/dbusinterface.h
+@@ -47,6 +47,12 @@ public:
+ 
+ public: // PROPERTIES
+     Q_PROPERTY(bool showingDesktop READ showingDesktop NOTIFY showingDesktopChanged)
++    // brightness of built-in panels is set and reported as lightness, not as a share of the luminance
++    Q_PROPERTY(bool perceivedBrightness READ perceivedBrightness CONSTANT)
++    bool perceivedBrightness() const
++    {
++        return true;
++    }
+     bool showingDesktop() const;
+ 
+ public Q_SLOTS: // METHODS
+diff --git a/src/org.kde.KWin.xml b/src/org.kde.KWin.xml
+index b073a71..b94c8f0 100644
+--- a/src/org.kde.KWin.xml
++++ b/src/org.kde.KWin.xml
+@@ -37,6 +37,7 @@
+     </method>
+ 
+     <property name="showingDesktop" type="b" access="read"/>
++    <property name="perceivedBrightness" type="b" access="read"/>
+     <method name="showDesktop">
+         <annotation name="org.freedesktop.DBus.Method.NoReply" value="true"/>
+         <arg name="showing" type="b" direction="in"/>
 diff --git a/src/utils/perceivedbrightness.h b/src/utils/perceivedbrightness.h
 new file mode 100644
 index 0000000..cbb10ad
