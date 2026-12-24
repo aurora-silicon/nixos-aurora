@@ -836,6 +836,84 @@ in {
         (stableFile ./patches/firefox-v4l2m2m-hw-encode.patch)
       ];
     });
+  # Chromium on aarch64-linux: nixpkgs' chromium/common.nix sets
+  # use_vaapi=false and use_v4l2_codec=true on aarch64, which disables VA-API
+  # and falls back to software decode (or stalls/resets Apple AVD on HEVC if
+  # forced onto V4L2VideoDecoder). Flip the GN flags in chromium.browser to
+  # use_vaapi=true / use_v4l2_codec=false (matching upstream Chromium and
+  # Debian arm64), and wrap chromium with Aurora's default VA-API feature
+  # flags while preserving NIXOS_OZONE_WL's WaylandWindowDecorations and any
+  # user commandLineArgs.
+  chromium-browser-aurora =
+    if final.stdenv.hostPlatform.isAarch64
+    then prev.chromium.browser.overrideAttrs (old: {
+      configurePhase = builtins.replaceStrings
+        [ "use_vaapi=false" "use_v4l2_codec=true" ]
+        [ "use_vaapi=true" "use_v4l2_codec=false" ]
+        old.configurePhase;
+    })
+    else prev.chromium.browser;
+  chromium = final.lib.makeOverridable (
+    {
+      commandLineArgs ? "",
+      enableWideVine ? false,
+      ...
+    }@args:
+    let
+      vaapiFeatures = "AcceleratedVideoEncoder,AcceleratedVideoDecodeLinuxGL,ChromeOSHWVBREncoding,VaapiIgnoreDriverChecks";
+      base = prev.chromium.override (args // {
+        commandLineArgs = "";
+        enableWideVine = false;
+      });
+      auroraBrowser =
+        if base.browser == prev.chromium.browser
+        then final.chromium-browser-aurora
+        else if final.stdenv.hostPlatform.isAarch64
+        then base.browser.overrideAttrs (old: {
+          configurePhase = builtins.replaceStrings
+            [ "use_vaapi=false" "use_v4l2_codec=true" ]
+            [ "use_vaapi=true" "use_v4l2_codec=false" ]
+            old.configurePhase;
+        })
+        else base.browser;
+      auroraWV =
+        if enableWideVine then
+          final.runCommand (auroraBrowser.name + "-wv") { inherit (auroraBrowser) version; } ''
+            mkdir -p $out
+            cp -a ${auroraBrowser}/* $out/
+            chmod u+w $out/libexec/chromium
+            cp -a ${final.widevine-cdm}/share/google/chrome/WidevineCdm $out/libexec/chromium/
+          ''
+        else
+          auroraBrowser;
+      extraFlags =
+        ''--add-flags "--enable-features=\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+WaylandWindowDecorations,}}${vaapiFeatures}"''
+        + final.lib.optionalString (commandLineArgs != "")
+          " --add-flags ${final.lib.escapeShellArg commandLineArgs}";
+    in
+    base.overrideAttrs (old: {
+      buildCommand =
+        builtins.replaceStrings
+          [
+            "${base.browser}/libexec/chromium/chromium"
+            "${base.browser.sandbox}"
+            "'${base.browser}'/share/*"
+            "--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true"
+            "--add-flags ''"
+          ]
+          [
+            "${auroraWV}/libexec/chromium/chromium"
+            "${auroraBrowser.sandbox}"
+            "'${auroraWV}'/share/*"
+            "--ozone-platform-hint=auto --enable-wayland-ime=true"
+            extraFlags
+          ]
+          old.buildCommand;
+      passthru = (old.passthru or { }) // {
+        browser = auroraBrowser;
+      };
+    })
+  ) (final.config.chromium or { });
   # nixpkgs exposes a symlink join here: overriding its src does not replace
   # the inner model derivation. Build the pinned models explicitly, then merge
   # them ahead of the native common UCM definitions.

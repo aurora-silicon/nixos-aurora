@@ -23,7 +23,7 @@ GCP_LABEL = 'aurora-gcp-arm64'
 # The same packages use the 32-core size on Namespace. The 8-core label stays
 # valid for them: older builds have it.
 NAMESPACE_LARGE_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
-LARGE_PACKAGES = frozenset({'kernel', 'kernel-edge', 'mesa', 'mesa-edge'})
+LARGE_PACKAGES = frozenset({'chromium', 'kernel', 'kernel-edge', 'mesa', 'mesa-edge'})
 UBICLOUD_RUNNER_NAME = re.compile(r'gr[0-9a-z]{24}')
 
 
@@ -38,7 +38,7 @@ def ubicloud_label(package):
 # stays on hosted runners, and checks.yml sends kde-desktop and gnome-desktop only
 # to Ubicloud, which keeps the sandbox, or to a hosted runner.
 GCP_PACKAGES = frozenset({
-    'aura', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-desktop', 'gnome-shell',
+    'aura', 'chromium', 'docker', 'fex', 'firefox', 'fprintd', 'gnome-desktop', 'gnome-shell',
     'kde-desktop', 'kernel', 'lavapipe', 'libfprint',
     'libva-v4l2-request-avd', 'lsp-plugins', 'mesa', 'mutter',
     'networkmanager', 'pipewire', 'plymouth', 'rusticl',
