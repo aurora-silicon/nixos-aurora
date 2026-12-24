@@ -1,0 +1,37 @@
+From: Ryan Murray <ryan@aurorasilicon.org>
+Subject: [PATCH] effects/maximize: don't cancel the animation over a rounding error
+
+The effect cancels its animation when the window is resized while it runs,
+and compares the sizes exactly. At fractional scales a window's size can
+change by a rounding error alone: at 150 %, Dolphin's width goes from
+1707.333333333333 to 1707.3333333333333 two milliseconds after it was
+maximized. The effect takes that for a resize and nothing is animated.
+
+Ignore changes below one logical pixel. The rewritten effect in KWin's
+main branch uses the same limit.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+--- a/src/plugins/maximize/package/contents/code/main.js
++++ b/src/plugins/maximize/package/contents/code/main.js
+@@ -103,12 +103,18 @@
+         window.setData(Effect.WindowForceBlurRole, null);
+     }
+ 
++    // At fractional scales a window's size can change by a rounding error (2e-13 at 150 %).
++    // That is no resize; KWin's next version of this effect uses the same limit.
++    sameSize(a, b) {
++        return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
++    }
++
+     onWindowFrameGeometryChanged(window, oldGeometry) {
+         if (!window.maximizeAnimation1 ||
+             // Check only dimension changes.
+-            (window.geometry.width == oldGeometry.width && window.geometry.height == oldGeometry.height) ||
++            this.sameSize(window.geometry, oldGeometry) ||
+             // Check only if last dimension isn't equal to dimension from which effect was started (window.oldGeometry).
+-            (window.oldGeometry.width == oldGeometry.width && window.oldGeometry.height == oldGeometry.height)
++            this.sameSize(window.oldGeometry, oldGeometry)
+         ) {
+             return;
+         }
