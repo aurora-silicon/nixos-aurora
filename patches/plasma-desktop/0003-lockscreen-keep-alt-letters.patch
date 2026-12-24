@@ -1,0 +1,20 @@
+Subject: [PATCH] lockscreen: Alt+letter types, it doesn't press a button
+
+Alt plus a letter puts the computer to sleep, opens the user switch or
+changes the keyboard layout while the password is being typed. On a Mac,
+Option is Alt and types characters. Let the password field keep them.
+
+--- a/desktoppackage/contents/lockscreen/MainBlock.qml
++++ b/desktoppackage/contents/lockscreen/MainBlock.qml
+@@ -80,6 +80,11 @@
+                 }
+             }
+ 
++            // Alt+letter is typing here, not a button's shortcut: on a Mac, Option is Alt.
++            Keys.onShortcutOverride: event => {
++                event.accepted = (event.modifiers & Qt.AltModifier) && event.text.length > 0;
++            }
++
+             //if empty and left or right is pressed change selection in user switch
+             //this cannot be in keys.onLeftPressed as then it doesn't reach the password box
+             Keys.onPressed: event => {

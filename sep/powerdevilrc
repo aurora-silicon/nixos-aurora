@@ -11,3 +11,10 @@ PowerButtonAction=1
 
 [LowBattery][SuspendAndShutdown]
 PowerButtonAction=1
+
+# KDE changes a built-in panel's brightness in steps that look even, so a
+# percentage stands for less light than it used to. Plasma lowers the panel to
+# 30 % when the battery is low: that was 151 of 500 nits and would now be 32.
+# 60 % (141 nits) keeps the panel about as bright as before.
+[LowBattery][Display]
+DisplayBrightness=60
