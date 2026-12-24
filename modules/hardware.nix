@@ -384,6 +384,11 @@ in
           destination = "/lib/udev/rules.d/64-aurora-trackpad-clicks.rules";
           text = builtins.readFile ./64-aurora-trackpad-clicks.rules;
         })
+        (pkgs.writeTextFile {
+          name = "aurora-hide-apple-partitions-rules";
+          destination = "/lib/udev/rules.d/85-aurora-hide-apple-partitions.rules";
+          text = builtins.readFile ./85-aurora-hide-apple-partitions.rules;
+        })
         accelRules
       ];
       systemd.tmpfiles.packages = [ mthp2mTmpfiles ];
