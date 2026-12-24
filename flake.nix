@@ -77,6 +77,8 @@
         firstboot = pkgs.aurora-firstboot;
         power-budget = pkgs.aurora-power-budget;
         secboot = pkgs.aurora-secboot;
+        attestation-client = pkgs.aurora-attestation-client;
+        attestation-verifier = pkgs.aurora-attestation-verifier;
         cec = pkgs.aurora-cec;
         control = pkgs.aurora-control;
         sep = pkgs.aurora-sep;
