@@ -300,6 +300,7 @@ in
       systemd.paths.speakerguardd-v2-seat.wantedBy = [ "multi-user.target" ];
       systemd.user.services.speakerguardd-v2-graph = { wantedBy = [ "pipewire.service" ]; path = speakerTools; };
       systemd.user.services.speakerguardd-v2-session = { wantedBy = [ "pipewire.service" ]; path = speakerTools; };
+      systemd.user.services.speakerguardd-v2-ready = { wantedBy = [ "graphical-session-pre.target" ]; path = speakerTools; };
       systemd.services.aurora-speaker-upgrade = {
         wantedBy = [ "multi-user.target" ];
         path = [ auroraPkgs.aurora-alsa-utils pkgs.util-linux pkgs.systemd ];
@@ -383,6 +384,11 @@ in
           name = "aurora-trackpad-clicks-rules";
           destination = "/lib/udev/rules.d/64-aurora-trackpad-clicks.rules";
           text = builtins.readFile ./64-aurora-trackpad-clicks.rules;
+        })
+        (pkgs.writeTextFile {
+          name = "aurora-hide-apple-partitions-rules";
+          destination = "/lib/udev/rules.d/85-aurora-hide-apple-partitions.rules";
+          text = builtins.readFile ./85-aurora-hide-apple-partitions.rules;
         })
         accelRules
       ];
