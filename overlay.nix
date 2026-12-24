@@ -787,9 +787,11 @@ in {
   # scaled built-in panel next to several monitors is not squashed when the
   # stage is wider than GL's 16384 pixel viewport limit, a PCI GPU behind
   # the SoC's platform PCIe bridge (an eGPU) is not taken for the integrated
-  # GPU, and unplugged secondary GPUs are removed and their DRM/GBM fds
-  # released so hot-unplugging an eGPU does not leave stale devices or leak
-  # driver references. The same patches are in fedora-aurora's mutter package.
+  # GPU, unplugged secondary GPUs are removed and their DRM/GBM fds released so
+  # hot-unplugging an eGPU does not leave stale devices or leak driver
+  # references, and deferred cursor updates arriving during an in-flight page
+  # flip are rescheduled when the flip completes instead of being dropped. The
+  # same patches are in fedora-aurora's mutter package.
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -801,6 +803,7 @@ in {
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+      ./patches/mutter-reschedule-deferred-cursor-updates.patch
     ];
   });
   # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose
