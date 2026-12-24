@@ -56,13 +56,12 @@ jobs:
         run: python3 scripts/vm-plan.py >> "$GITHUB_OUTPUT"
 
   evaluate:
-    # The two evaluations run side by side only with 28 GB of memory or more.
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'nscloud-ubuntu-24.04-arm64-16x32' || 'ubuntu-24.04-arm' }}
-    # Profile and hardware-check evaluation routinely reaches 27-30 min on ubuntu-24.04-arm.
+    # Forks get ubuntu-24.04-arm: 4 cores and 16 GB, so fewer evaluators at a time.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -76,7 +75,7 @@ jobs:
             extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
             extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=
       - name: Run Python, cache signature and Stage 2 tests
-        run: nix shell --inputs-from . nixpkgs#openssl nixpkgs#dtc -c python3 -m unittest discover -s tests
+        run: nix shell --inputs-from . nixpkgs#openssl nixpkgs#dtc -c scripts/run-tests tests
       - name: Exercise offline Nix cache signing and channel assembly
         run: nix shell --inputs-from . nixpkgs#openssl -c python3 -m unittest discover -s tests/integration
       - name: Lint Nix expressions
@@ -90,32 +89,38 @@ jobs:
           path: result-docs/share/doc/aurora/
           if-no-files-found: error
           retention-days: 30
-      - name: Evaluate all profiles and hardware packages
+      # The .drv paths of checks that passed: the --passed file of the next step. GitHub gives main only
+      # main's own entries, and a pull request main's and its own. A manual run builds every check.
+      - name: Restore the list of checks that already passed
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: flake-checks-passed
+          key: flake-checks-passed-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: flake-checks-passed-v1-
+      - id: checks
+        name: Evaluate all profiles and hardware packages
         run: |
-          scripts/flake-check \
+          nix shell --inputs-from . nixpkgs#nix-eval-jobs -c scripts/flake-check --passed flake-checks-passed \
             profiles plymouth-initrd firstboot-image sep-kernel-transition stage2-tools stage2-trial \
             fedora-parity ane-packaging speakerguardd-v2-opt-in speaker-stack sep-luks secure-boot userpages \
             hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
             grub-install-script package-overrides peripheral-firmware
-      - name: Inspect KDE graphical login configuration
-        run: |
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.defaultUnit
-          nix eval --json .#nixosConfigurations.aurora-kde.config.services.displayManager.plasma-login-manager.enable
-          nix eval --json .#nixosConfigurations.aurora-kde.config.services.displayManager.sddm.enable
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.services.plasmalogin.aliases
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.services.plasmalogin.wantedBy
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.services.plasmalogin.after
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.services.plasmalogin.requires
-          nix eval --json .#nixosConfigurations.aurora-kde.config.systemd.services.plasmalogin.unitConfig.ConditionPathExists
-          nix eval --json .#nixosConfigurations.aurora-kde.config.boot.blacklistedKernelModules
-      - name: Check that no profile sets an apple_sep write option
+      - name: Save the list of checks that passed
+        if: steps.checks.outputs.built == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: flake-checks-passed
+          key: flake-checks-passed-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check that no profile sets an apple_sep write option and inspect the KDE login
         # SEP writes are always on (aurora-silicon/linux#2591): no modprobe.d
         # file, modprobe configuration, tmpfiles rule or kernel parameter may
         # give apple_sep xart_writes or provision_keybag.
         run: |
-          for profile in kde gnome minimal; do
-            nix eval --json ".#nixosConfigurations.aurora-$profile.config" --apply '
-              c: let
+          nix eval --json .#nixosConfigurations --apply '
+            systems: let
+              modprobeFiles = desktop: let
+                c = (builtins.getAttr ("aurora-" + desktop) systems).config;
                 removed = s: builtins.length (builtins.split "xart_writes|provision_keybag" s) > 1;
                 etc = builtins.filter (e: e.enable && builtins.match "modprobe[.]d/.*" e.target != null)
                   (builtins.attrValues c.environment.etc);
@@ -125,9 +130,26 @@ jobs:
                   ++ map (e: e.target) etc
                   ++ map (e: if e.text == null then "" else e.text) etc);
               in if found == [ ] then map (e: e.target) etc
-                 else throw "apple_sep write options: ${builtins.toJSON found}"'
-          done
-          nix eval --json .#nixosConfigurations.aurora-kde.config.boot.initrd.availableKernelModules
+                 else throw ("apple_sep write options in aurora-" + desktop + ": " + builtins.toJSON found);
+              kde = systems.aurora-kde.config;
+            in {
+              modprobe = {
+                kde = modprobeFiles "kde";
+                gnome = modprobeFiles "gnome";
+                minimal = modprobeFiles "minimal";
+              };
+              login = {
+                inherit (kde.systemd) defaultUnit;
+                plasma-login-manager = kde.services.displayManager.plasma-login-manager.enable;
+                sddm = kde.services.displayManager.sddm.enable;
+                plasmalogin = {
+                  inherit (kde.systemd.services.plasmalogin) aliases wantedBy after requires;
+                  inherit (kde.systemd.services.plasmalogin.unitConfig) ConditionPathExists;
+                };
+              };
+              inherit (kde.boot) blacklistedKernelModules;
+              inherit (kde.boot.initrd) availableKernelModules;
+            }' | jq .
   documentation:
     runs-on: >-
       ${{ vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
@@ -263,7 +285,9 @@ jobs:
         run: python3 scripts/prefetch-sources.py --jobs 4 "$PACKAGE"
       - name: Prepare kernel ccache directory
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
-        run: sudo mkdir -p /var/cache/aurora-ccache && sudo chmod 1777 /var/cache/aurora-ccache
+        # The runner must own it: tar sets its mode and time when it restores the
+        # cache, and a failure there discards the restored cache.
+        run: sudo install -d -m 1777 -o "$(id -u)" -g "$(id -g)" /var/cache/aurora-ccache
       - name: Restore persistent kernel ccache
         if: matrix.package == 'kernel' || matrix.package == 'kernel-edge'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -362,11 +386,11 @@ jobs:
           github.repository == 'aurora-silicon/nixos-aurora' &&
           matrix.package != 'firefox' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || matrix.package == 'kde-desktop' && 'ubicloud-standard-16-arm') ||
+          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'ubicloud-standard-30-arm' || contains(fromJSON('["kde-desktop","gnome-desktop"]'), matrix.package) && 'ubicloud-standard-16-arm') ||
           vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/nixos-aurora' &&
-          matrix.package != 'firefox' && matrix.package != 'kde-desktop' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+          matrix.package != 'firefox' && !endsWith(matrix.package, '-desktop') && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+          (contains(fromJSON('["kernel","kernel-edge","mesa","mesa-edge"]'), matrix.package) && 'nscloud-ubuntu-24.04-arm64-32x64' || 'namespace-profile-linux-arm64-8x16') || 'ubuntu-24.04-arm' }}
     # Firefox needs the hosted swap setup on every event.
     timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
     permissions: *package-permissions

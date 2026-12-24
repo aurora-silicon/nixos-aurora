@@ -52,6 +52,7 @@ NEEDS = {
     'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
+    'gst-plugins-good': [],  # nixpkgs' pinned release, with the V4L2 patches
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
     'audio': ['aurora-audio'],
     'ucm': ['alsa-ucm-conf-aurora'],
@@ -60,6 +61,7 @@ NEEDS = {
     'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
     'cec': ['aurora-cec'],
+    'control': ['aurora-control'],
     'libinput': [],  # overlay.nix pins both the release and patch archive directly
     'libfprint': ['libfprint'],
     'fprintd': [],  # nixpkgs' pinned release, with the local companion patch
@@ -73,6 +75,7 @@ NEEDS = {
     'speaker-stack': [],  # vendored in this Git source
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
+    'hyprland': [],  # nixpkgs' pinned release, with the local alpha scanout fallback patch
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch
@@ -81,6 +84,8 @@ NEEDS = {
     'gnome-topbar': [],  # vendored in this Git source
     'fwupd': [],  # nixpkgs' pinned release, with the local patch
     'kde-desktop': [],  # nixpkgs' pinned Plasma releases, with the local patches
+    'gnome-desktop': [],  # nixpkgs' pinned releases, rebuilt against Aurora overlay deps
+    'system-tools': ['kernel-aurora', 'aurora-touchid-rearm', 'upower-aurora'],
     'udisks': [],  # nixpkgs' pinned release, with the local patch
     'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps

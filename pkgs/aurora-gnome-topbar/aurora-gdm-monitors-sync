@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Sync the most recently updated regular user's ~/.config/monitors.xml into
 # GDM's greeter config directory (/var/lib/gdm/seat*/config/monitors.xml and,

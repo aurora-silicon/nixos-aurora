@@ -23,6 +23,7 @@ filesystems the installer writes):
   GL         factory images leave Mesa driver selection automatic
   greeter    KDE signs in with Plasma Login, whose greeter runs on KWin
              Wayland at the display's scale (SDDM's Xorg greeter drew at 1x)
+  keys       no private key is in the image; each Mac makes its own
 
 --system names a NixOS system closure; its software and /etc are read
 from there instead of /usr and /etc.
@@ -31,6 +32,7 @@ import argparse
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import struct
 import sys
 
@@ -269,6 +271,40 @@ def check_lid(root):
         path = units / unit
         if path.is_symlink() and os.readlink(path) == '/dev/null':
             return f'{unit} is masked'
+    return None
+
+
+# Keys are made on each Mac, never in the image. Private keys in PEM form are
+# found by content; these known ones have no such mark.
+KEY_FILES = ('etc/brlapi.key', 'etc/ssh/ssh_host_*_key', 'etc/pacman.d/gnupg/private-keys-v1.d/*',
+             'var/lib/NetworkManager/secret_key', 'var/lib/systemd/credential.secret',
+             'var/lib/systemd/random-seed')
+PRIVATE_KEY = re.compile(rb'-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY')
+# ImageMagick's file type table names the PEM header.
+KEYS_ALLOWED = ('etc/ImageMagick-*/mime.xml',)
+# Flatpak's content is the same downloaded files on every system.
+KEYS_SKIPPED = ('var/lib/flatpak',)
+
+
+def check_keys(root):
+    """No private key made during the build is in the image."""
+    base = root.root
+    found = {str(path.relative_to(base)) for pattern in KEY_FILES for path in base.glob(pattern)}
+    for top in ('etc', 'var', 'root', 'home'):
+        for directory, directories, files in os.walk(base / top):
+            here = Path(directory).relative_to(base)
+            directories[:] = [name for name in directories if str(here / name) not in KEYS_SKIPPED]
+            for name in files:
+                path = Path(directory, name)
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                with path.open('rb') as stream:
+                    if PRIVATE_KEY.search(stream.read(1 << 20)):
+                        found.add(str(here / name))
+    found = sorted(name for name in found
+                   if not any(PurePosixPath(name).match(pattern) for pattern in KEYS_ALLOWED))
+    if found:
+        return 'private keys made during the build: ' + ', '.join('/' + name for name in found)
     return None
 
 
@@ -1090,6 +1126,7 @@ def main():
         checks.append(('lid', check_lid(root)))
         checks.append(('touchid', check_touchid(root, args.profile)))
         checks.append(('greeter', check_greeter(root, args.profile)))
+        checks.append(('keys', check_keys(root)))
     if args.esp:
         checks.append(('boot', check_boot(args)))
     failures = [(name, problem) for name, problem in checks if problem]

@@ -2,7 +2,7 @@
 
 stdenvNoCC.mkDerivation {
   pname = "aurora-gnome-topbar";
-  version = "44.71";
+  version = "44.92";
   dontUnpack = true;
   nativeBuildInputs = [ glib ];
 

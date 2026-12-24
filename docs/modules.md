@@ -251,6 +251,7 @@ settings; they do not need separate imports. Full option details are in the
 | `btsync.nix` | Bluetooth pairings made in macOS, copied from NVRAM into BlueZ's storage before bluetoothd starts; keys of devices macOS paired again are refreshed and Linux-only pairings are left alone. `aurora.btsync.enable` and `package`. |
 | `camera-denoise.nix` | PipeWire camera filter. `aurora.cameraDenoise.enable`, `framing.enable` (on for desktop profiles, off for minimal), `package` and `settings`; per-user configuration takes precedence. |
 | `cec.nix` | HDMI-CEC TV power, input switch, and volume control on the built-in HDMI port (`apple-dcp` CEC adapters): turns the TV on at boot/resume/hotplug, puts it in standby on sleep unless another device is active, tags the adapter `uaccess`, and installs `aurora-cec`. `aurora.cec.enable` and `package`; Macs without an HDMI port are left untouched. |
+| `control.nix` | `aurora-control`: change settings of this Mac from a terminal, `aurora-control notch` and `aurora-control privacy`. The choices are applied before the login screen. `aurora.control.enable` and `package`; on by default. |
 | `dbus.nix` | Removes duplicate service-directory lookups from the system/session bus configuration. No Aurora-specific options. |
 | `diag.nix` | Opt-in aurora-diag, the bring-up and regression tool, and `aurora-panic-log`. `aurora.diag.enable` and `package`; off by default. See [aurora-diag](aurora-diag.md). |
 | `edge.nix` | Opt-in Edge kernel and Mesa stack, including matching FEX and Flatpak graphics providers. Controlled by `aurora.edge.enable`. |
@@ -278,6 +279,7 @@ settings; they do not need separate imports. Full option details are in the
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Apple SoC reboot/kexec watchdog timeouts (2 min), Wake-on-LAN/WLAN policy (`aurora.systemFixes.wakeForNetwork`), malcontent signal drop-ins (`aurora.systemFixes.malcontentSignal`), Plasma `drkonqi` ordering, persistent `NetworkManager-dispatcher` with WoL keep-activated patch, and secondary Btrfs swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
+| `video.nix` | Puts aurora-gst-plugins-good's `video4linux2` plugin on `GST_PLUGIN_PATH_1_0`, ahead of an application's own copy, so GStreamer's hardware video encoders work at every frame height, such as 1080. |
 | `wifi-firmware.nix` | Stages Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware. Checks driver initialization after the next boot (`aurora.wifiFirmware.followMacOS`, enabled by default). See the [option reference](options.md). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 

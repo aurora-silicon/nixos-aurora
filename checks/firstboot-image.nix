@@ -25,6 +25,7 @@ let
   kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
   kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
   kdeSshNftables = kdeWith { networking.nftables.enable = true; };
+  localedKeyboard = c: c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_VCONSOLE_CONF;
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
     "factory fstab and initrd use the same per-install devices" = lib.all (profile: let
@@ -210,6 +211,20 @@ let
       && !(kdeRekeyed.security.pam.services.plasmalogin-autologin.rules.auth ? aurora-password-gate)
       && !(lib.hasInfix "aurora-password-hook" kdeRekeyed.security.pam.services.plasmalogin.text)
       && !(kdeRekeyed.environment.etc ? "aurora/password-hooks");
+    "the login screen gets the keyboard chosen in the first setup" = lib.all (c: localedKeyboard c == "/etc/aurora/vconsole.conf"
+        && !(c.environment.etc ? "aurora/keyboard")) [ kde gnome ]
+      && localedKeyboard minimal == "/etc/static/vconsole.conf";
+    "the disk password prompt can load the keyboard chosen in the first setup" = lib.all (c:
+        lib.any (entry: toString (entry.source or entry) == toString (lib.getBin gnomePkgs.kbd))
+          c.boot.initrd.systemd.storePaths) [ kde gnome minimal ]
+      && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == [ "/etc/aurora/vconsole.conf" "/etc/aurora/keyboard" ]
+        && lib.all (unit: c.systemd.services.${unit}.environment.AURORA_VCONSOLE_CONF == "/etc/aurora/vconsole.conf")
+          [ "aurora-disk-rekey" "aurora-initrd-keymap" ]) [ kde gnome ];
+    "the language and the console stay declared" = lib.all (c: !c.i18n.imperativeLocale
+        && c.environment.etc ? "locale.conf" && c.environment.etc ? "vconsole.conf"
+        && c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_LOCALE_CONF == "/etc/static/locale.conf") [ kde gnome minimal ];
+    "a keyboard in the configuration wins over the one chosen in the setup" =
+      localedKeyboard kdeGerman == "/etc/static/vconsole.conf";
     "the console keymap follows the XKB layout unless set" = kde.console.keyMap == "us"
       && lib.hasSuffix "-xkb-console-keymap" (toString kdeGerman.console.keyMap)
       && kdeGermanFrenchConsole.console.keyMap == "fr"
@@ -228,14 +243,13 @@ let
       [ kde gnome minimal ];
     # dbus-broker logs "Ignoring duplicate name" for each service file
     # it reads a second time (modules/dbus.nix).
-    "each bus reads every D-Bus service directory once" = lib.all (c: let
+    # GDM's sessions have no system-path in XDG_DATA_DIRS.
+    "each bus reads system-path, and no package that is in it once more" = lib.all (c: let
         sw = toString c.system.path;
         linked = map toString (lib.concatMap (output: output.paths) c.system.path.chosenOutputs);
-        dirs = c.environment.etc."dbus-1".source.busServiceDirectories or { system = [ ]; session = [ sw ]; };
+        dirs = c.environment.etc."dbus-1".source.busServiceDirectories or { system = [ ]; session = [ ]; };
         once = list: list == lib.unique list && !(lib.any (p: p != sw && lib.elem p linked) list);
-      in once dirs.system && once dirs.session && lib.elem sw dirs.system && !(lib.elem sw dirs.session)
-        && lib.any (line: lib.hasPrefix "XDG_DATA_DIRS " line && lib.hasInfix "/run/current-system/sw/share" line)
-          (lib.splitString "\n" c.environment.etc."pam/environment".text))
+      in once dirs.system && once dirs.session && lib.elem sw dirs.system && lib.elem sw dirs.session)
       [ kde gnome minimal ];
   };
 in pkgs.runCommand "aurora-firstboot-image-evaluation" {

@@ -58,7 +58,10 @@ in {
             patches = (old.patches or [ ]) ++ [ ./kwin-info.patch ];
           });
           plasma-desktop = kde.plasma-desktop.overrideAttrs (old: {
-            patches = (old.patches or [ ]) ++ [ ./plasma-desktop.patch ];
+            patches = (old.patches or [ ]) ++ [
+              ./plasma-desktop.patch
+              ../patches/plasma-desktop/0003-lockscreen-keep-alt-letters.patch
+            ];
             postPatch = (old.postPatch or "") + ''
               cp ${pkgs.replaceVars ./forceclick.h { inherit desktop; }} kcms/touchpad/forceclick.h
               cp ${./ForceTouch.qml} kcms/touchpad/ui/ForceTouch.qml

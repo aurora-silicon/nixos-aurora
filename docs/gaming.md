@@ -36,10 +36,10 @@ Source pins, licenses and patch details: [Proton package notes](../pkgs/proton/R
 environment.systemPackages = [ pkgs.fex ];
 ```
 
-Steam automatically enters a 4 KiB process tree; for FEX commands, use:
+Steam automatically enters a 4 KiB process tree. FEX asks the kernel for 4 KiB pages itself when it starts, so its commands work from an ordinary terminal:
 
 ```sh
-userpages 4k FEXBash
+FEXBash
 ```
 
 This requires `aurora.userpages.enable` and a kernel with per-process 4 KiB page support. The rest of the system retains its normal page size.

@@ -262,6 +262,33 @@ class CheckBasicsTests(unittest.TestCase):
         self.assert_fails('minimal', lambda root: link(root / 'etc/systemd/system/suspend.target', '/dev/null'),
                           'suspend.target is masked')
 
+    def test_private_key_in_the_image_fails(self):
+        pem = '-----BEGIN {}PRIVATE KEY-----\nAAAA\n-----END {}PRIVATE KEY-----\n'
+        for name, text in (('etc/brlapi.key', '0123456789abcdef0123456789abcdef\n'),
+                           ('etc/ssl/private/ssl-cert-snakeoil.key', pem.format('', '')),
+                           ('etc/ssh/ssh_host_ed25519_key', pem.format('OPENSSH ', 'OPENSSH ')),
+                           ('var/lib/example/server.pem', 'text first\n' + pem.format('RSA ', 'RSA ')),
+                           ('root/key', pem.format('ENCRYPTED ', 'ENCRYPTED ')),
+                           ('var/lib/NetworkManager/secret_key', b'nm-v2:\0\1')):
+            with self.subTest(name=name):
+                self.temporary.cleanup()
+                self.setUp()
+                self.assert_fails('minimal', lambda root: write(root / name, text),
+                                  f'private keys made during the build: /{name}')
+
+    def test_public_files_and_the_magic_table_pass(self):
+        def mutate(root):
+            write(root / 'etc/ImageMagick-7/mime.xml', '<mime magic="-----BEGIN PRIVATE KEY-----" />\n')
+            write(root / 'etc/ssl/certs/example.pem', '-----BEGIN CERTIFICATE-----\nAAAA\n')
+            write(root / 'etc/ssh/ssh_host_ed25519_key.pub', 'ssh-ed25519 AAAA\n')
+            write(root / 'var/lib/flatpak/runtime/x/test.pem', '-----BEGIN PRIVATE KEY-----\n')
+            link(root / 'etc/example.key', '/usr/share/missing')
+        root = self.desktop_root('minimal')
+        mutate(root)
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('keys: ok', result.stdout)
+
     def test_core_with_an_early_uuid_search_fails(self):
         self.assert_fails('minimal', lambda root: write(self.base / 'esp/EFI/BOOT/BOOTAA64.EFI',
                                                          f'MZ\0/EFI/BOOT\0search.fs_uuid {BOOT} root\0'.encode()),

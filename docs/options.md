@@ -272,6 +272,31 @@ The aurora-cec package to use.
 
 **Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
 
+## `aurora.control.enable`
+
+The `aurora-control` command, which changes settings of this Mac:
+`aurora-control notch on` uses the whole built-in screen, including
+the area beside the notch, and `aurora-control notch off` keeps the
+desktop below it. `aurora-control privacy` does the same for the
+on-screen camera and microphone indicator. The choices are applied
+before the login screen.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [control.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/control.nix)
+
+## `aurora.control.package`
+
+The aurora-control package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-control`
+
+**Declared in:** [control.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/control.nix)
+
 ## `aurora.desktop`
 
 Desktop profile: KDE with Plasma Login Manager, GNOME with GDM, or
