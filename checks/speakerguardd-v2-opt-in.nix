@@ -82,6 +82,13 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      grep -qx "ExecStart=$lx/speakerguardd-provision run" $p/lib/systemd/system/speakerguardd-v2-provision.service
      test -f $p/lib/systemd/system/speakerguardd-v2-seat.path
      test -f $p/lib/systemd/user/speakerguardd-v2-graph.service
+     # The first desktop waits for first-boot setup, and the sound programs get
+     # their real-time limits, in the system as installed (speakerguardd#498).
+     user=${on.environment.etc."systemd/user".source}
+     test -e $user/graphical-session-pre.target.wants/speakerguardd-v2-ready.service
+     grep -qx 'LimitRTPRIO=20' $user/pipewire.service.d/50-speakerguardd-rt.conf
+     grep -qx 'LimitRTPRIO=20' $user/wireplumber.service.d/50-speakerguardd-rt.conf
+     grep -qx 'LimitRTPRIO=0:20' ${on.environment.etc."systemd/system".source}/user@.service.d/50-speakerguardd-rt.conf
      grep -q "$p/share/speakerguardd/gate.json" $lx/speakerguardd-gate
      test ! -e $p/bin/speakerguardd
      # nixos-apple-silicon's sound module adds speakersafetyd: it is empty here.
