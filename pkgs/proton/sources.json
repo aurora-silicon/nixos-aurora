@@ -1,8 +1,8 @@
 {
   "version": "11-9",
   "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
-  "vkd3d_proton_commit": "1c37226c5e398b26e186b6573ff8445b7e73bde5",
-  "proton_patches_commit": "eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+  "vkd3d_proton_commit": "bdbbec853205ee8f2e0cef0eb6b0170104583460",
+  "proton_patches_commit": "6ef14deeeb138eed85cc2fef336ddbdecd71f7dd",
   "archives": {
     "proton": {
       "name": "GE-Proton11-9-aarch64.tar.gz",
@@ -55,14 +55,14 @@
       "hash": "sha256-NOccCFY2+8FyZIKZbZJxnQoW5qYJeXDs8pkKJ7OCEWI="
     },
     "proton-patches": {
-      "name": "aurora-steam-native-eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a.tar.gz",
-      "url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
-      "hash": "sha256-295sQHU26Lsp94rj43tAcSgIPC17ZJIXcDGeKa93Y4w="
+      "name": "aurora-steam-native-6ef14deeeb138eed85cc2fef336ddbdecd71f7dd.tar.gz",
+      "url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/6ef14deeeb138eed85cc2fef336ddbdecd71f7dd",
+      "hash": "sha256-fokIBclWNE2THoZcwvF67nC/Ogx26CMA2NkIsCRW0rI="
     },
     "vkd3d-proton": {
-      "name": "vkd3d-proton-1c37226c5e398b26e186b6573ff8445b7e73bde5.tar.gz",
-      "url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/1c37226c5e398b26e186b6573ff8445b7e73bde5",
-      "hash": "sha256-1BNWkqo8w76e1MzpqJjGAMX0UdK4dfS2iDsm+vtjB9g="
+      "name": "vkd3d-proton-bdbbec853205ee8f2e0cef0eb6b0170104583460.tar.gz",
+      "url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/bdbbec853205ee8f2e0cef0eb6b0170104583460",
+      "hash": "sha256-stB4JibvmwaXp7N0cd0f8tBFm9EyItUDLYjLHW8mQQM="
     },
     "vkd3d-spirv-headers": {
       "name": "SPIRV-Headers-f88a2d766840fc825af1fc065977953ba1fa4a91.tar.gz",
