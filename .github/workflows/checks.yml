@@ -107,7 +107,7 @@ jobs:
             profiles plymouth-initrd firstboot-image sep-kernel-transition stage2-tools stage2-trial \
             fedora-parity ane-packaging speakerguardd-v2-opt-in speaker-stack sep-luks secure-boot userpages \
             hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
-            grub-install-script package-overrides peripheral-firmware
+            grub-install-script package-overrides peripheral-firmware flathub-remote
       - name: Save the list of checks that passed
         if: steps.checks.outputs.built == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

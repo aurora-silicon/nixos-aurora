@@ -263,7 +263,7 @@ settings; they do not need separate imports. Full option details are in the
 | `fido.nix` | Opt-in Secure Enclave/Touch ID FIDO2/U2F service. `aurora.fido.enable`, `package` and `settings`; requires an enrolled finger. See the option reference for key-storage limits. |
 | `firmware.nix` | Initrd/runtime vendor-firmware extraction, peripheral ordering and firmware-search-path restoration after activation. No Aurora-specific options. |
 | `firstboot.nix` | Image root preparation/unlock, account handoff and disk rekeying. Activated by `aurora.imageLayout`; `aurora.firstboot.passwordHooks` controls the temporary PAM hooks. |
-| `flatpak.nix` | Installs and pins the local Aurora GL extensions for the locked Freedesktop runtimes. `aurora.flatpak.enable` and `package`; it does not add an application repository. |
+| `flatpak.nix` | Installs and pins the local Aurora GL extensions for the locked Freedesktop runtimes. `aurora.flatpak.enable` and `package`. On KDE and GNOME it also offers Flathub once as a system remote; `aurora.flatpak.flathub.enable = false` turns that off. |
 | `gamemode.nix` | Apple Silicon GameMode defaults (`schedutil` governor and P-core pinning on Macs with at least four P cores), enabled by default on KDE and GNOME (`programs.gamemode.enable`). See [Power profiles](power-profiles.md#games-gamemode). |
 | `gnome-initial-setup.nix` | GNOME owner-account setup when an image layout is present. `aurora.gnomeInitialSetup.enable`; requires GDM and mutable users. |
 | `kbd-light.nix` | Ambient-light keyboard backlight control. `aurora.kbdLight.enable`, `package` and `settings`; the service skips machines without a keyboard backlight. |
