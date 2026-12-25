@@ -54,6 +54,8 @@ let
       "nixosModules.hardware must install aurora-stub-tools by default";
     assert lib.assertMsg (lib.any (p: p.drvPath == pkgs.aurora-stub-tools.drvPath) baseHost.config.systemd.packages)
       "nixosModules.hardware must register aurora-stub-tools systemd units";
+    assert lib.assertMsg (lib.any (p: (p.name or "") == "aurora-hide-apple-partitions-rules") baseHost.config.services.udev.packages)
+      "nixosModules.hardware must install the internal Apple partition udisks2 ignore rule";
     assert lib.assertMsg (baseHost.config.environment.etc."aurora/channel".text == "beta\n")
       "nixosModules.hardware must default /etc/aurora/channel to beta";
     assert lib.assertMsg (lib.elem "multi-user.target" baseHost.config.systemd.services.aurora-stub-finish.wantedBy)
@@ -68,8 +70,10 @@ let
       "nixosModules.hardware must stop libpulse launching a PulseAudio daemon";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
-    assert lib.assertMsg (lib.elem "@wheel" (baseHost.config.nix.settings.trusted-users or []))
-      "nixosModules.hardware must include @wheel in trusted-users by default";
+    assert lib.assertMsg (lib.all (host:
+      lib.all (user: user == "root") (host.config.nix.settings.trusted-users or [])
+    ) [ baseHost edgeHost ])
+      "nixosModules.hardware must leave trusted-users at root";
     assert lib.assertMsg ((baseHost.options.boot.initrd.systemd.enable.type.name or null) != "bool" || baseHost.config.boot.initrd.systemd.enable)
       "nixosModules.hardware must ensure systemd stage-1 initrd is enabled so aurora-vendor-firmware runs";
     assert lib.assertMsg (baseHost.config.boot.initrd.systemd.services ? aurora-vendor-firmware)

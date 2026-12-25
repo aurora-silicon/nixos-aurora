@@ -1,0 +1,40 @@
+From 6733d29bc685f79bd9828b810a8343be065e003b Mon Sep 17 00:00:00 2001
+From: Joan Torres Lopez <joantolo@redhat.com>
+Date: Wed, 21 Oct 2026 14:06:15 +0200
+Subject: [PATCH 2/2] userVerifier: Don't run _onMechanismsChanged() twice at
+ once
+
+A new mechanisms-changed signal could arrive while a previous one was
+still waiting on begin() to finish, starting a second, overlapping
+update. Track the update with a flag so overlapping signals are
+ignored until it's done.
+---
+ js/gdm/userVerifier.js | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/js/gdm/userVerifier.js b/js/gdm/userVerifier.js
+index 8744c53e47..008c7e299c 100644
+--- a/js/gdm/userVerifier.js
++++ b/js/gdm/userVerifier.js
+@@ -465,9 +465,10 @@ export class ShellUserVerifier extends Signals.EventEmitter {
+     }
+ 
+     async _onMechanismsChanged() {
+-        if (this._redistributingRoles)
++        if (this._redistributingRoles || this._updatingMechanisms)
+             return;
+ 
++        this._updatingMechanisms = true;
+         await this._waitForCurrentBegin();
+ 
+         this._redistributeRoles();
+@@ -490,6 +491,7 @@ export class ShellUserVerifier extends Signals.EventEmitter {
+             {};
+ 
+         this.emit('mechanisms-changed', {mechanisms, selectedMechanism});
++        this._updatingMechanisms = false;
+     }
+ 
+     async _waitPendingMessages({task}) {
+-- 
+GitLab

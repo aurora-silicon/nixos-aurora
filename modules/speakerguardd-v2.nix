@@ -62,5 +62,7 @@ in {
     systemd.paths.speakerguardd-v2-seat.wantedBy = [ "multi-user.target" ];
     systemd.user.services.speakerguardd-v2-graph = { wantedBy = [ "pipewire.service" ]; path = tools; };
     systemd.user.services.speakerguardd-v2-session = { wantedBy = [ "pipewire.service" ]; path = tools; };
+    # The first desktop waits briefly while first-boot setup prepares the speakers.
+    systemd.user.services.speakerguardd-v2-ready = { wantedBy = [ "graphical-session-pre.target" ]; path = tools; };
   };
 }
