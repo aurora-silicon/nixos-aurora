@@ -18,6 +18,7 @@ assert os.environ.get('STEAM_EXTRA_COMPAT_TOOLS_PATHS') == expected
 report = Path(os.environ['AURORA_TEST_REPORT'])
 attempt = len(report.read_text().splitlines()) if report.exists() else 0
 with report.open('a') as output:
-    output.write(json.dumps({'argv': sys.argv[1:], 'compat': expected, 'pages': os.sysconf('SC_PAGE_SIZE')}) + '\n')
+    output.write(json.dumps({'argv': sys.argv[1:], 'compat': expected, 'pages': os.sysconf('SC_PAGE_SIZE'),
+                             'mappings': os.environ.get('STEAM_COMPAT_TOOL_MAPPINGS')}) + '\n')
 statuses = json.loads(os.environ.get('AURORA_TEST_EXIT_CODES', '[0]'))
 raise SystemExit(statuses[min(attempt, len(statuses) - 1)])

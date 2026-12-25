@@ -8,7 +8,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "steam-unwrapped";
-  version = "0-aurora-20261220.2008-${builtins.substring 0 7 commit}";
+  version = "0-aurora-20261225.0023-${builtins.substring 0 7 commit}";
   inherit src;
   nativeBuildInputs = [ pkg-config patchelf desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
   patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];
@@ -98,7 +98,7 @@ stdenv.mkDerivation {
     desktop-file-validate ${./steam.desktop} share/applications/org.aurorasilicon.Play.desktop
     for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
       tests/test-steam-helper-modes.py tests/test-aurora-play-settings.py tests/test-aurora-fex-vk.py \
-      tests/test-aurora-core-pinner.py; do
+      tests/test-aurora-core-pinner.py tests/test-steam-default-proton.py; do
       python3 -I "$t"
     done
     python3 ${./test-play.py} bin/aurora-play
