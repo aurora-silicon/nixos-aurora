@@ -36,6 +36,31 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
   };
+  rootUser = config.users.users.root or { };
+  unlockedHash = h: h != null && h != "" && !(lib.hasPrefix "!" h) && !(lib.hasPrefix "*" h);
+  ownerWheelConfig = pkgs.writeText "aurora-owner-wheel.json" (builtins.toJSON {
+    inherit (config.users) mutableUsers;
+    declaredUsers = builtins.attrNames config.users.users;
+    declaredWheelMembers = lib.unique (
+      (config.users.groups.wheel.members or [ ])
+      ++ lib.attrNames (lib.filterAttrs (_: u:
+        (u.group or "") == "wheel" || lib.elem "wheel" (u.extraGroups or [ ])
+      ) config.users.users)
+    );
+    hasRootPassword =
+      unlockedHash (rootUser.hashedPassword or null)
+      || unlockedHash (rootUser.initialHashedPassword or null)
+      || (rootUser.hashedPasswordFile or null) != null
+      || ((rootUser.initialPassword or null) != null && rootUser.initialPassword != "")
+      || ((rootUser.password or null) != null && rootUser.password != "");
+    # NixOS populates security.sudo.extraRules with root and wheel rules and
+    # renders security.sudo.configFile from them; count only rules for another
+    # user or group.
+    hasCustomSudo = lib.any (r:
+      r.commands != [ ]
+      && (lib.any (u: u != "root") r.users || lib.any (g: g != "wheel") r.groups)
+    ) config.security.sudo.extraRules;
+  });
 in {
   options.aurora.firstboot.passwordHooks = lib.mkOption {
     type = lib.types.bool;
@@ -421,5 +446,16 @@ in {
       unitConfig.ConditionPathExists = "!/var/lib/aurora/firstboot/pending";
       after = [ "aurora-firstboot.service" ];
     };
+    # Desktop images create the owner imperatively in wheel while root stays
+    # locked. Declaring users.users.<owner> later without "wheel" keeps wheel on
+    # the first switch and strips it on the next activation. Refuse a switch
+    # that would leave no wheel administrator while root is locked.
+    system.preSwitchChecks.aurora-owner-wheel = lib.mkIf config.security.sudo.enable ''
+      case "$2" in
+        switch|boot|test)
+          ${pkgs.python3.interpreter} ${../scripts/check-owner-wheel.py} --config ${ownerWheelConfig}
+          ;;
+      esac
+    '';
   };
 }

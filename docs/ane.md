@@ -21,10 +21,15 @@ Device permissions for `/dev/accel/accel*` are configured on every Aurora
 system by `modules/platform.nix` whether or not `aurora.ane.enable` is set:
 nodes are mode `0660`, group `accel`, with `uaccess` ACLs for the active local
 seat session. For access outside a local session (such as SSH or background
-services), add the user to the `accel` group and log in again:
+services), add the user to the `accel` group and log in again. On desktop
+images where your account was created during first setup, keep `"wheel"` in
+`extraGroups` so `sudo` access is preserved across rebuilds:
 
 ```nix
-users.users.<name>.extraGroups = [ "accel" ];
+users.users.<name> = {
+  isNormalUser = true;
+  extraGroups = [ "wheel" "accel" ];
+};
 ```
 
 Run `omarchy-ane-smoke` to verify the driver and runtime (runs 20 add calls and
