@@ -184,10 +184,22 @@ in
     services.desktopManager.gnome.extraGSettingsOverrides = ''
       [org.gnome.shell]
       enabled-extensions=['aurora-topbar@aurorasilicon.org']
+      favorite-apps=['firefox.desktop', 'org.gnome.Calendar.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Calculator.desktop']
 
       [org.gnome.shell.keybindings]
       toggle-overview=['XF86LaunchA']
     '';
+    # Aurora ships Firefox as the desktop browser (with Apple silicon hardware
+    # video decode/encode); leave out GNOME Web (Epiphany) and point default
+    # web handlers at Firefox instead.
+    environment.gnome.excludePackages = lib.mkIf (config.aurora.desktop == "gnome") [ pkgs.epiphany ];
+    xdg.mime.defaultApplications = lib.mkIf (config.aurora.desktop == "gnome" && config.programs.firefox.enable) {
+      "text/html" = lib.mkDefault "firefox.desktop";
+      "x-scheme-handler/http" = lib.mkDefault "firefox.desktop";
+      "x-scheme-handler/https" = lib.mkDefault "firefox.desktop";
+      "x-scheme-handler/about" = lib.mkDefault "firefox.desktop";
+      "x-scheme-handler/unknown" = lib.mkDefault "firefox.desktop";
+    };
     programs.dconf.profiles.gdm.databases = lib.mkIf config.services.desktopManager.gnome.enable [
       {
         lockAll = true;
