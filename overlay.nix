@@ -185,6 +185,9 @@ in {
         # A saved HDR setting on a display that doesn't offer HDR: keep brightness
         # control
         ./patches/kwin-hdr-not-offered.patch
+        # Don't composite fullscreen windows for 10-bit EDID chromaticity rounding
+        # on sRGB and Display P3 panels (fedora-aurora#1174)
+        ./patches/kwin-edid-standard-primaries.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
