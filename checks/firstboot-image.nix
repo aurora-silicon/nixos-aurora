@@ -302,6 +302,9 @@ let
         once = list: list == lib.unique list && !(lib.any (p: p != sw && lib.elem p linked) list);
       in once dirs.system && once dirs.session && lib.elem sw dirs.system && lib.elem sw dirs.session)
       [ kde gnome minimal ];
+    "installer images refuse switches that would strip the last wheel administrator" = lib.all (c:
+      lib.hasInfix "check-owner-wheel.py" (c.system.preSwitchChecks.aurora-owner-wheel or ""))
+      [ kde gnome minimal ];
   };
 in pkgs.runCommand "aurora-firstboot-image-evaluation" {
   rootUnit = let

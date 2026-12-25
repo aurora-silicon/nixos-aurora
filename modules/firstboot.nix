@@ -36,6 +36,28 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
   };
+  rootUser = config.users.users.root or { };
+  ownerWheelConfig = pkgs.writeText "aurora-owner-wheel.json" (builtins.toJSON {
+    inherit (config.users) mutableUsers;
+    declaredUsers = builtins.attrNames config.users.users;
+    declaredWheelMembers = lib.unique (
+      (config.users.groups.wheel.members or [ ])
+      ++ lib.attrNames (lib.filterAttrs (_: u:
+        (u.group or "") == "wheel" || lib.elem "wheel" (u.extraGroups or [ ])
+      ) config.users.users)
+    );
+    hasRootPassword =
+      (rootUser.hashedPassword or null) != null
+      || (rootUser.hashedPasswordFile or null) != null
+      || (rootUser.initialPassword or null) != null
+      || (rootUser.initialHashedPassword or null) != null
+      || (rootUser.password or null) != null;
+    hasCustomSudo =
+      (config.security.sudo.extraRules or [ ]) != [ ]
+      || (config.security.sudo.configFile or null) != null
+      || (config.security.sudo-rs.extraRules or [ ]) != [ ]
+      || (config.security.doas.extraRules or [ ]) != [ ];
+  });
 in {
   options.aurora.firstboot.passwordHooks = lib.mkOption {
     type = lib.types.bool;
@@ -421,5 +443,16 @@ in {
       unitConfig.ConditionPathExists = "!/var/lib/aurora/firstboot/pending";
       after = [ "aurora-firstboot.service" ];
     };
+    # Desktop images create the owner imperatively in wheel while root stays
+    # locked. Declaring users.users.<owner> later without "wheel" keeps wheel on
+    # the first switch and strips it on the next activation. Refuse a switch
+    # that would leave no wheel administrator while root is locked.
+    system.preSwitchChecks.aurora-owner-wheel = lib.mkIf config.security.sudo.enable ''
+      case "$2" in
+        switch|boot|test)
+          ${pkgs.python3.interpreter} ${../scripts/check-owner-wheel.py} --config ${ownerWheelConfig}
+          ;;
+      esac
+    '';
   };
 }
