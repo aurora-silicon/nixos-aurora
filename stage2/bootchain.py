@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import shutil
@@ -319,6 +320,32 @@ def sync_dir(path):
         os.close(fd)
 
 
+@contextmanager
+def keep_open(path):
+    """Keep the blocks of the file at path allocated while another one is renamed over it."""
+    fd = os.open(path, os.O_RDONLY) if path.exists() else None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def sync_renamed(path):
+    """Make a rename to path durable, while keep_open() still holds the replaced file.
+
+    On FAT the directory fsync removes the old name, but does not write the
+    target's own entry; the file fsync does. In the other order both names can
+    own the same blocks on disk.
+    """
+    sync_dir(path.parent)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def replace_file(path, data):
     """Same-directory staging; exceptions never expose a partially written file."""
     fd, name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
@@ -331,8 +358,9 @@ def replace_file(path, data):
             os.fsync(stream.fileno())
         if hashlib.sha256(staged.read_bytes()).digest() != hashlib.sha256(data).digest():
             raise Refused(f'failed read-back of {staged}')
-        os.replace(staged, path)
-        sync_dir(path.parent)
+        with keep_open(path):
+            os.replace(staged, path)
+            sync_renamed(path)
     finally:
         staged.unlink(missing_ok=True)
 
@@ -1688,8 +1716,9 @@ class Update:
         self.flush_esp()
         try:
             # Same-directory rename publishes exactly the verified trial file.
-            os.replace(candidate, target)
-            sync_dir(target.parent)
+            with keep_open(target):
+                os.replace(candidate, target)
+                sync_renamed(target)
             self.flush_esp()
             if hashlib.sha256(target.read_bytes()).hexdigest() != details['sha256']:
                 raise Refused('committed Stage 2 read-back sha256 mismatch')
@@ -1797,8 +1826,9 @@ class Update:
                     raise Refused('Stage 2 read-back failed')
                 if previous is not None:
                     replace_file(target.with_name(target.name + '.old'), previous)
-                os.replace(staged, target)
-                sync_dir(target.parent)
+                with keep_open(target):
+                    os.replace(staged, target)
+                    sync_renamed(target)
             finally:
                 staged.unlink(missing_ok=True)
         elif (unloaded := self.stage1_hold(target)):

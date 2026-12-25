@@ -412,8 +412,9 @@ class NixosUpdate(bootchain.Update):
                 raise Refused('the copy written to the ESP does not verify')
             if previous is not None:
                 bootchain.replace_file(target.with_name(target.name + '.old'), previous)
-            os.replace(staged, target)
-            bootchain.sync_dir(target.parent)
+            with bootchain.keep_open(target):
+                os.replace(staged, target)
+                bootchain.sync_renamed(target)
         finally:
             staged.unlink(missing_ok=True)
         print(f'Stage 2 updated at {target}; the previous one is m1n1/{target.name}.old')

@@ -1482,6 +1482,40 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.commit()
         self.assertFalse(self.marker.exists())
 
+    def assert_target_synced_first(self, run):
+        """After the rename over the live image, the directory is synced before its own entry."""
+        events, replace, fsync = [], os.replace, os.fsync
+
+        def rename(src, dst):
+            held = any(os.path.samestat(os.stat(f'/proc/self/fd/{fd}'), os.stat(dst))
+                       for fd in os.listdir('/proc/self/fd') if os.path.exists(f'/proc/self/fd/{fd}')
+                       ) if dst == self.target else None
+            replace(src, dst)
+            if dst == self.target:
+                events.append(('rename', held))
+
+        def sync(fd):
+            fsync(fd)
+            for name, path in (('file', self.target), ('directory', self.target.parent)):
+                if os.path.samestat(os.fstat(fd), os.stat(path)):
+                    events.append(name)
+
+        with patch.object(os, 'replace', rename), patch.object(os, 'fsync', sync):
+            run()
+        start = next(i for i, event in enumerate(events) if event[0] == 'rename')
+        self.assertEqual(events[start:start + 3], [('rename', True), 'directory', 'file'], events)
+
+    def test_direct_update_makes_the_renamed_image_durable(self):
+        self.kernel('7.3')
+        self.assert_target_synced_first(self.apply)
+
+    def test_commit_makes_the_renamed_image_durable(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.assert_target_synced_first(self.commit)
+
 
 class Stage1PathTests(unittest.TestCase):
     """Stage 2 is written only where this boot's Stage 1 loads it, and never older (#452)."""
