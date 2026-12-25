@@ -361,13 +361,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
-    "archive_root": "fex-aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
-    "sha256": "cfc76c3c1650b79f4422e91adc7611493df547c90f3a852fbedaede0b19e3081",
+    "commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "archive_root": "fex-22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "sha256": "061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c",
     "version": "2610",
-    "nix_hash": "sha256-z8dsPBZQt59EIuka3HYRST31R8kPOoUvvtrt4LGeMIE=",
-    "submodules_commit": "aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
+    "nix_hash": "sha256-Bhypij74t9nEo8xVlDRZ2HkmMxMNLQmx6qBXJUlP6Hw=",
+    "submodules_commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",

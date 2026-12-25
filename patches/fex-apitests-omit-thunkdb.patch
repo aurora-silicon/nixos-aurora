@@ -13,7 +13,7 @@ Signed-off-by: DjDeveloperr <hey@djdev.me>
 ---
 --- a/unittests/APITests/CMakeLists.txt
 +++ b/unittests/APITests/CMakeLists.txt
-@@ -69,11 +69,6 @@ target_link_libraries(WorkQueueThread PRIVATE ${LIBS} CommonTools LinuxEmulation
+@@ -74,11 +74,6 @@ target_link_libraries(WorkQueueThread PRIVATE ${LIBS} CommonTools LinuxEmulation
  catch_discover_tests(WorkQueueThread
    TEST_SUFFIX ".WorkQueueThread.APITest")
  
@@ -25,9 +25,9 @@ Signed-off-by: DjDeveloperr <hey@djdev.me>
  add_executable(VMATracking VMATracking.cpp)
  target_link_libraries(VMATracking PRIVATE ${LIBS} CommonTools LinuxEmulation Catch2::Catch2WithMain)
  catch_discover_tests(VMATracking
-@@ -139,4 +134,4 @@ add_custom_target(api_tests
+@@ -156,4 +151,4 @@ add_custom_target(api_tests
  foreach(API_TEST ${TESTS})
    add_dependencies(api_tests ${API_TEST})
  endforeach()
--add_dependencies(api_tests DirectSyscallPassthrough DiskCache WorkQueueThread ThunkDBPrefixes VMATracking ProcMaps XkbCompat Socket32SyscallFaults FDSelectSyscallFaults)
-+add_dependencies(api_tests DirectSyscallPassthrough DiskCache WorkQueueThread VMATracking ProcMaps XkbCompat Socket32SyscallFaults FDSelectSyscallFaults)
+-add_dependencies(api_tests DirectSyscallPassthrough DiskCache WorkQueueThread ThunkDBPrefixes VMATracking ProcMaps XkbCompat Socket32SyscallFaults FDSelectSyscallFaults ParkedThreadFork)
++add_dependencies(api_tests DirectSyscallPassthrough DiskCache WorkQueueThread VMATracking ProcMaps XkbCompat Socket32SyscallFaults FDSelectSyscallFaults ParkedThreadFork)
