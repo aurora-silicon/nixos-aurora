@@ -12,6 +12,8 @@ in stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 secboot/aurora-secboot $out/bin/aurora-secboot
+    # Opt-in DMA/IOMMU isolation audit (standard library only); no unit runs it.
+    install -Dm755 secboot/aurora-dma-audit $out/bin/aurora-dma-audit
     patchShebangs $out/bin
     # ukify, sbsign/sbverify and openssl from the store; the systemd stub is
     # not under /usr/lib on NixOS.
