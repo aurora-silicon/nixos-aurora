@@ -31,7 +31,7 @@ Factory images created by the Aurora Installer place three files in `/etc/nixos`
 
 - `flake.nix`: imports the pinned Apple Silicon module, `default`, `image`, `installed`, both overlays, `machine.nix` and `owner.nix`, and exposes `nixosConfigurations.aurora` (plus your configured hostname).
 - `machine.nix`: stores the image's desktop profile, `aurora.imageLayout` (filesystem UUIDs and partition identities), `system.stateVersion` and, on Edge images, `aurora.edge.enable = true`. Keep this file as generated.
-- `owner.nix`: your local configuration. Edit this file and apply changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora`.
+- `owner.nix`: your local configuration. Edit this file and apply changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora`. If you declare your own `users.users.<name>` entry here on a desktop image, include `extraGroups = [ "wheel" ];` so NixOS keeps your `sudo` access across rebuilds.
 
 Example `/etc/nixos/owner.nix`:
 
