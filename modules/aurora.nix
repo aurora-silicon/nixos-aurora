@@ -243,6 +243,14 @@ in
     # printing service and print dialogs offer only "Print to File". Minimal
     # images, like the installer's "No desktop" choice, leave it off.
     services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    # Driverless AirPrint and IPP-Everywhere network printers advertise over
+    # mDNS (.local); enable Avahi and NSS mDNS4 resolution alongside CUPS on
+    # desktops so Settings and print dialogs discover network printers.
+    services.avahi = lib.mkIf (config.aurora.desktop != "minimal") {
+      enable = lib.mkDefault true;
+      nssmdns4 = lib.mkDefault true;
+      openFirewall = lib.mkDefault true;
+    };
     # Every image has the OpenSSH server, but nothing starts it at boot: no
     # unit at boot wants sshd or its host key generation, and port 22 stays
     # closed while sshd is off. Starting sshd (`sudo systemctl start sshd` or
