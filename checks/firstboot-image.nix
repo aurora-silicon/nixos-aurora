@@ -25,6 +25,20 @@ let
   kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
   kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
   kdeSshNftables = kdeWith { networking.nftables.enable = true; };
+  kdeOwnerNoWheel = kdeWith {
+    users.users.alice = { isNormalUser = true; extraGroups = [ "accel" ]; };
+  };
+  kdeOwnerWithWheel = kdeWith {
+    users.users.alice = { isNormalUser = true; extraGroups = [ "wheel" "accel" ]; };
+  };
+  kdeOwnerCustomSudo = kdeWith {
+    users.users.alice = { isNormalUser = true; };
+    security.sudo.extraRules = [{ users = [ "alice" ]; commands = [{ command = "ALL"; }]; }];
+  };
+  kdeLockedRootNoWheel = kdeWith {
+    users.users.root.hashedPassword = "!";
+    users.users.alice = { isNormalUser = true; };
+  };
   consumerSystem = machineModule: (nixpkgs.lib.nixosSystem {
     system = pkgs.stdenv.hostPlatform.system;
     modules = [
@@ -326,12 +340,71 @@ in pkgs.runCommand "aurora-firstboot-image-evaluation" {
     mounts = map (mount: { inherit (mount) what where; }) imageProbe.config.boot.initrd.systemd.mounts;
     layout = imageProbe.config.aurora.imageLayout;
   };
+  ownerWheelChecks = builtins.toJSON {
+    kde = kde.system.preSwitchChecks.aurora-owner-wheel;
+    gnome = gnome.system.preSwitchChecks.aurora-owner-wheel;
+    minimal = minimal.system.preSwitchChecks.aurora-owner-wheel;
+    noWheel = kdeOwnerNoWheel.system.preSwitchChecks.aurora-owner-wheel;
+    withWheel = kdeOwnerWithWheel.system.preSwitchChecks.aurora-owner-wheel;
+    customSudo = kdeOwnerCustomSudo.system.preSwitchChecks.aurora-owner-wheel;
+    lockedRootNoWheel = kdeLockedRootNoWheel.system.preSwitchChecks.aurora-owner-wheel;
+  };
 } ''
   [[ "$stage2Preserved" == 1 ]] || { echo 'installed rebuilds must install Stage 2 through aurora-install-stage2 only, and never upgrade unattended' >&2; exit 1; }
   if [[ -n "$desktopFailures" ]]; then
     printf 'graphical first boot: %s\n' "$desktopFailures" >&2
     exit 1
   fi
+  ${pkgs.python3.interpreter} - ${../scripts/check-owner-wheel.py} <<'PY'
+import json, os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+script = sys.argv[1]
+checks = json.loads(os.environ["ownerWheelChecks"])
+
+def extract_cfg(snippet: str) -> Path:
+    m = re.search(r"--config\s+(\S+)", snippet)
+    assert m, f"missing --config in {snippet!r}"
+    return Path(m.group(1))
+
+with tempfile.TemporaryDirectory() as td:
+    d = Path(td)
+    grp = d / "group"
+    pwd = d / "passwd"
+    shd = d / "shadow"
+    grp.write_text("wheel:x:1:alice\nusers:x:100:\n", encoding="utf-8")
+    pwd.write_text("root:x:0:0::/root:/bin/sh\nalice:x:1000:100::/home/alice:/bin/bash\n", encoding="utf-8")
+    shd.write_text("root:!:1::::::\n", encoding="utf-8")
+
+    for name in ("kde", "gnome", "minimal"):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is False, (name, cfg)
+        assert cfg["hasRootPassword"] is False, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, (name, r.stdout, r.stderr)
+
+    for name in ("noWheel", "lockedRootNoWheel"):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is False, (name, cfg)
+        assert cfg["hasRootPassword"] is False, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode != 0 and "alice" in r.stderr, (name, r.returncode, r.stderr)
+
+    for name, expect_custom in (("withWheel", False), ("customSudo", True)):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is expect_custom, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, (name, r.stdout, r.stderr)
+PY
   case "$units" in
     *'What=/dev/mapper/root'*) echo 'initrd sysroot must not wait for the mapper of a root that may stay plaintext' >&2; exit 1 ;;
   esac

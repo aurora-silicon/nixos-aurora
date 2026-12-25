@@ -101,6 +101,12 @@ class OwnerWheelGuardTests(unittest.TestCase):
         text = (ROOT / "modules/firstboot.nix").read_text(encoding="utf-8")
         self.assertIn("system.preSwitchChecks.aurora-owner-wheel", text)
         self.assertIn("scripts/check-owner-wheel.py", text)
+        # Must not treat nixpkgs' built-in root/wheel sudo rules or configFile as custom sudo.
+        code_lines = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("security.sudo.configFile", code_lines)
+        self.assertIn('u != "root"', text)
+        self.assertIn('g != "wheel"', text)
+        self.assertIn('!(lib.hasPrefix "!" h)', text)
 
     def test_docs_and_readme_warn_about_wheel_in_owner_nix(self):
         ane = (ROOT / "docs/ane.md").read_text(encoding="utf-8")

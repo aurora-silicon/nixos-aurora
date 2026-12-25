@@ -37,6 +37,7 @@ let
     ProtectSystem = "strict";
   };
   rootUser = config.users.users.root or { };
+  unlockedHash = h: h != null && h != "" && !(lib.hasPrefix "!" h) && !(lib.hasPrefix "*" h);
   ownerWheelConfig = pkgs.writeText "aurora-owner-wheel.json" (builtins.toJSON {
     inherit (config.users) mutableUsers;
     declaredUsers = builtins.attrNames config.users.users;
@@ -47,16 +48,18 @@ let
       ) config.users.users)
     );
     hasRootPassword =
-      (rootUser.hashedPassword or null) != null
+      unlockedHash (rootUser.hashedPassword or null)
+      || unlockedHash (rootUser.initialHashedPassword or null)
       || (rootUser.hashedPasswordFile or null) != null
-      || (rootUser.initialPassword or null) != null
-      || (rootUser.initialHashedPassword or null) != null
-      || (rootUser.password or null) != null;
-    hasCustomSudo =
-      (config.security.sudo.extraRules or [ ]) != [ ]
-      || (config.security.sudo.configFile or null) != null
-      || (config.security.sudo-rs.extraRules or [ ]) != [ ]
-      || (config.security.doas.extraRules or [ ]) != [ ];
+      || ((rootUser.initialPassword or null) != null && rootUser.initialPassword != "")
+      || ((rootUser.password or null) != null && rootUser.password != "");
+    # NixOS populates security.sudo.extraRules with root and wheel rules and
+    # renders security.sudo.configFile from them; count only rules for another
+    # user or group.
+    hasCustomSudo = lib.any (r:
+      r.commands != [ ]
+      && (lib.any (u: u != "root") r.users || lib.any (g: g != "wheel") r.groups)
+    ) config.security.sudo.extraRules;
   });
 in {
   options.aurora.firstboot.passwordHooks = lib.mkOption {
