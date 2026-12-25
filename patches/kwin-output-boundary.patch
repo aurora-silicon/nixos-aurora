@@ -1,0 +1,260 @@
+Subject: [PATCH] scene: keep output-local windows on their logical output
+
+A 2408-pixel panel at logical X=477 and 150% ends at X=2082 on the
+integer layout grid. Its last device column is 3123, which is also
+the first column of an adjacent output at X=2082. Snapping content
+to the device grid can put a window in that column on both outputs.
+
+Exclude a window confined to a disjoint output from simple painting,
+opaque coverage and overlay selection. Keep collecting old damage
+when windows move. Leave spanning items and overlapping layouts alone.
+
+Exercise the boundary with both stacking orders, a display above,
+a one-pixel gap, overlapping outputs and a window moving across the
+boundary in the fractional repaint integration test.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+diff --git a/autotests/integration/fractional_repaint_test.cpp b/autotests/integration/fractional_repaint_test.cpp
+index 35f725c..a3332f0 100644
+--- a/autotests/integration/fractional_repaint_test.cpp
++++ b/autotests/integration/fractional_repaint_test.cpp
+@@ -22,9 +22,12 @@ class FractionalRepaintTest : public QObject
+ 
+ private Q_SLOTS:
+     void initTestCase();
++    void init();
+     void cleanup();
+ 
+     void testBottomRow();
++    void testOutputBoundary_data();
++    void testOutputBoundary();
+ };
+ 
+ void FractionalRepaintTest::initTestCase()
+@@ -34,26 +37,31 @@ void FractionalRepaintTest::initTestCase()
+     QVERIFY(waylandServer()->init(qAppName()));
+     kwinApp()->start();
+ 
+-    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat | Test::AdditionalWaylandInterface::PresentationTime));
++    // make sure open/close effects don't get in the way
++    // of image comparisons
++    effects->unloadAllEffects();
++}
+ 
++void FractionalRepaintTest::init()
++{
++    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat | Test::AdditionalWaylandInterface::PresentationTime));
++    Cursors::self()->hideCursor();
++}
++
++void FractionalRepaintTest::cleanup()
++{
++    Cursors::self()->showCursor();
++    Test::destroyWaylandConnection();
++}
++
++void FractionalRepaintTest::testBottomRow()
++{
+     // default config of a OnePlus 6
+     Test::setOutputConfig({Test::OutputInfo{
+         .scale = 2.65,
+         .modes = {{QSize(1080, 2280), 60'000ul, OutputModeline::Flag::Preferred}},
+     }});
+ 
+-    // make sure open/close effects don't get in the way
+-    // of image comparisons
+-    effects->unloadAllEffects();
+-}
+-
+-void FractionalRepaintTest::cleanup()
+-{
+-    Test::destroyWaylandConnection();
+-}
+-
+-void FractionalRepaintTest::testBottomRow()
+-{
+     // this test verifies that with odd resolution + scale factor combinations,
+     // the row of pixels "rounded away" by the logical coordinate grid still gets
+     // repainted properly and doesn't have any glitches in it
+@@ -67,8 +75,6 @@ void FractionalRepaintTest::testBottomRow()
+     QVERIFY(window.show(QSize(1080, 861), Qt::red));
+     window.m_window->move(output->geometry().topLeft());
+ 
+-    Cursors::self()->hideCursor();
+-
+     // render a few frames, to make sure the swapchain is entirely red
+     for (int i = 0; i < 3; i++) {
+         QVERIFY(window.presentWait());
+@@ -93,6 +99,87 @@ void FractionalRepaintTest::testBottomRow()
+     QCOMPARE(layer->texture()->toImage(), img);
+ }
+ 
++void FractionalRepaintTest::testOutputBoundary_data()
++{
++    QTest::addColumn<int>("rightX");
++    QTest::addColumn<bool>("panelOnTop");
++    QTest::addColumn<bool>("span");
++
++    QTest::addRow("above") << 0 << true << false;
++    QTest::addRow("snapped") << 2083 << false << false;
++    QTest::addRow("neighbor-on-top") << 2082 << false << false;
++    QTest::addRow("panel-on-top") << 2082 << true << false;
++    QTest::addRow("overlapping-outputs") << 2081 << false << false;
++    QTest::addRow("spanning") << 2082 << false << true;
++}
++
++void FractionalRepaintTest::testOutputBoundary()
++{
++    QFETCH(int, rightX);
++    QFETCH(bool, panelOnTop);
++    QFETCH(bool, span);
++
++    // The output above keeps the panel at x=477 after layout normalization.
++    // The panel spans 1605 logical and 2408 device pixels at 150%. Its last
++    // device column and x=2082 both map to global device coordinate 3123.
++    QList<Test::OutputInfo> outputs{
++        {.geometry = Rect(0, 0, 2560, 1440), .scale = 1.5},
++        {.geometry = Rect(477, 1440, 1605, 1004), .scale = 1.5},
++    };
++    if (rightX) {
++        outputs.append(Test::OutputInfo{.geometry = Rect(rightX, 1440, 128, 1004), .scale = 1.5});
++    }
++    Test::setOutputConfig(outputs);
++    LogicalOutput *panel = workspace()->outputAt(QPointF(500, 1500));
++    LogicalOutput *other = workspace()->outputAt(rightX ? QPointF(rightX + 10, 1500) : QPointF(10, 10));
++    QCOMPARE(panel->geometry(), outputs[1].geometry);
++    QCOMPARE(panel->pixelSize(), QSize(2408, 1506));
++    QCOMPARE(other->geometry(), outputs[rightX ? 2 : 0].geometry);
++
++    Test::XdgToplevelWindow a;
++    Test::XdgToplevelWindow b;
++    // Exercise both the opaque-region calculation and the actual draw.
++    QImage green(panel->geometry().size(), QImage::Format_RGB32);
++    green.fill(Qt::green);
++    QImage magenta(other->geometry().size(), QImage::Format_RGB32);
++    magenta.fill(Qt::magenta);
++    QVERIFY(a.show(green));
++    a.m_window->move(panel->geometry().topLeft());
++    QVERIFY(b.show(magenta));
++    b.m_window->move(other->geometry().topLeft() - QPoint(span ? 1 : 0, 0));
++    Window *top = panelOnTop ? a.m_window : b.m_window;
++    workspace()->raiseWindow(top);
++    QCOMPARE(workspace()->stackingOrder().last(), top);
++    QVERIFY(a.presentWait());
++    QVERIFY(b.presentWait());
++
++    const auto layerFor = [](LogicalOutput *output) {
++        return static_cast<VirtualEglLayer *>(Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput()).front());
++    };
++    const auto panelLayer = layerFor(panel);
++    const auto otherLayer = layerFor(other);
++    QCOMPARE(panelLayer->targetRect().size(), panel->pixelSize());
++    QCOMPARE(otherLayer->targetRect().size(), other->pixelSize());
++    const QImage panelImage = panelLayer->texture()->toImage();
++    const QImage otherImage = otherLayer->texture()->toImage();
++    QCOMPARE(panelImage.size(), panel->pixelSize());
++    QCOMPARE(otherImage.size(), other->pixelSize());
++    const bool overlap = span || other->geometry().intersects(panel->geometry());
++    for (int y = 0; y < panelImage.height(); ++y) {
++        QCOMPARE(panelImage.pixelColor(2407, y), QColor(overlap ? Qt::magenta : Qt::green));
++        QCOMPARE(otherImage.pixelColor(0, y), QColor(Qt::magenta));
++    }
++    if (span) {
++        // Moving back must repaint the previously covered column.
++        b.m_window->move(other->geometry().topLeft());
++        QVERIFY(a.presentWait());
++        const QImage restored = panelLayer->texture()->toImage();
++        for (int y = 0; y < restored.height(); ++y) {
++            QCOMPARE(restored.pixelColor(2407, y), QColor(Qt::green));
++        }
++    }
++}
++
+ }
+ 
+ WAYLANDTEST_MAIN(KWin::FractionalRepaintTest)
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 2c7d7a3..9bd9b99 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -279,6 +279,25 @@ static bool isCandidate(SurfaceItem *item, const Rect &deviceRect, bool isOpaque
+     return isOpaque && info->bitsPerPixel <= 32 && deviceRect.contains(view->deviceRect());
+ }
+ 
++static bool confinedToOtherOutput(SceneView *view, WindowItem *item)
++{
++    // A region screencast can cover more than its reference output.
++    if (!view->backendOutput()) {
++        return false;
++    }
++    const LogicalOutput *owner = item->window()->output();
++    const LogicalOutput *target = view->logicalOutput();
++    if (!owner || owner == target || owner->geometry().intersects(target->geometry())) {
++        return false;
++    }
++
++    // Adjacent logical outputs can share a column or row after device
++    // snapping. Respect both the integer layout and the fractional mode
++    // extent. Include shadows and subsurfaces so real overlap still paints.
++    const RectF bounds = item->mapToScene(item->boundingRect());
++    return owner->geometryF().united(owner->geometry()).contains(bounds);
++}
++
+ /**
+  * This returns
+  * - true if the search is complete and the visible parts of
+@@ -306,6 +325,9 @@ static std::optional<bool> findOverlayCandidates(SceneView *view, Item *item, ss
+         needsCompositedScene = true;
+         return std::nullopt;
+     }
++    if (auto window = qobject_cast<WindowItem *>(item); window && confinedToOtherOutput(view, window)) {
++        return std::nullopt;
++    }
+     opacity *= item->opacity();
+     if (opacity < 1.0) {
+         // TODO make the compositor handle this
+@@ -651,8 +673,11 @@ void WorkspaceScene::preparePaintSimpleScreen()
+ 
+         effects->prePaintWindow(painted_delegate, windowItem->effectWindow(), data);
+ 
++        // Keep collecting damage from the previous position when a window
++        // moves off this output, but don't let it paint or occlude the edge.
++        const bool outside = !(data.mask & PAINT_WINDOW_TRANSFORMED) && confinedToOtherOutput(painted_delegate, windowItem);
+         Region opaque;
+-        if (window->opacity() == 1.0 && !(data.mask & PAINT_WINDOW_TRANSLUCENT)) {
++        if (!outside && window->opacity() == 1.0 && !(data.mask & PAINT_WINDOW_TRANSLUCENT)) {
+             addOpaqueRegionRecursive(painted_delegate, windowItem, std::nullopt, opaque);
+         }
+         m_paintContext.phase2Data.append(Phase2Data{
+@@ -660,6 +685,7 @@ void WorkspaceScene::preparePaintSimpleScreen()
+             .deviceRegion = Region{},
+             .deviceOpaque = std::move(opaque),
+             .mask = data.mask,
++            .outside = outside,
+         });
+     }
+ }
+@@ -770,6 +796,10 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+     Region visible = deviceRegion;
+     for (int i = m_paintContext.phase2Data.size() - 1; i >= 0; --i) {
+         Phase2Data *data = &m_paintContext.phase2Data[i];
++        if (data->outside) {
++            data->deviceRegion = Region{};
++            continue;
++        }
+         data->deviceRegion = visible & viewport.deviceRect();
+ 
+         if (!(data->mask & PAINT_WINDOW_TRANSFORMED)) {
+diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
+index 21d56df..407c305 100644
+--- a/src/scene/workspacescene.h
++++ b/src/scene/workspacescene.h
+@@ -96,6 +96,7 @@ protected:
+         Region deviceRegion;
+         Region deviceOpaque;
+         int mask = 0;
++        bool outside = false;
+     };
+ 
+     struct PaintContext

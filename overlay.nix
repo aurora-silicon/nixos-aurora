@@ -177,6 +177,8 @@ in {
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
+        ./patches/kwin-output-viewport.patch
+        ./patches/kwin-output-boundary.patch
         # Learn how early the display controller needs a frame, so that frames
         # do not slip by a whole refresh (alarm-aurora#825)
         ./patches/kwin-drm-adaptive-async-commit-safety-margin.patch
