@@ -1,7 +1,7 @@
 {
   "version": "11-9",
   "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
-  "vkd3d_proton_commit": "b24492091c811f228d8eef76b702a23df027f12a",
+  "vkd3d_proton_commit": "5de423474aa66cea099385d19b66506b3ae6600d",
   "proton_patches_commit": "6ef14deeeb138eed85cc2fef336ddbdecd71f7dd",
   "archives": {
     "proton": {
@@ -60,9 +60,9 @@
       "hash": "sha256-fokIBclWNE2THoZcwvF67nC/Ogx26CMA2NkIsCRW0rI="
     },
     "vkd3d-proton": {
-      "name": "vkd3d-proton-b24492091c811f228d8eef76b702a23df027f12a.tar.gz",
-      "url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/b24492091c811f228d8eef76b702a23df027f12a",
-      "hash": "sha256-WvtbxKltOp15P9VmyuRUi2fjN9xtmwEmEepWJwiMpNs="
+      "name": "vkd3d-proton-5de423474aa66cea099385d19b66506b3ae6600d.tar.gz",
+      "url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/5de423474aa66cea099385d19b66506b3ae6600d",
+      "hash": "sha256-oM825vHQG3PlFSAsQU/KL7cMq4Glz4c03te4ysfC2j0="
     },
     "vkd3d-spirv-headers": {
       "name": "SPIRV-Headers-f88a2d766840fc825af1fc065977953ba1fa4a91.tar.gz",
