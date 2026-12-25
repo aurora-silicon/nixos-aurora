@@ -110,7 +110,7 @@ in {
     version = pins.libva-v4l2-request-avd.version;
   };
   plymouth = prev.plymouth.overrideAttrs (old: {
-    version = "${old.version}-aurora3";
+    version = "${old.version}-aurora4";
     # Keep the upstream archive tag when only changing the carry release.
     src = prev.plymouth.src;
     passthru = (old.passthru or { }) // { scriptKeyboardLifetime = 1; };
@@ -129,6 +129,18 @@ in {
       # Dirty only the copied areas: a full-buffer flush makes simpledrm copy the
       # whole boot framebuffer for every animation frame.
       (stableFile ./plymouth/0003-drm-Flush-only-the-damaged-areas.patch)
+      # Nine upstream fixes for memory errors in the terminal emulator, image,
+      # throbber and client/server code, as in Debian 26.134.222-3 (Debian bug
+      # 1142108).
+      (stableFile ./plymouth/0004-ply-terminal-emulator-fix-CUB-cursor-underflow.patch)
+      (stableFile ./plymouth/0005-ply-image-fix-integer-overflow-in-BMP-loader-dimension-handling.patch)
+      (stableFile ./plymouth/0006-ply-throbber-bound-scandir-cleanup-loop-by-entry-count.patch)
+      (stableFile ./plymouth/0007-ply-rich-text-bound-remove-move-character-indices-to-array-length.patch)
+      (stableFile ./plymouth/0008-ply-console-viewer-cancel-pending-timeouts-on-free.patch)
+      (stableFile ./plymouth/0009-ply-utils-check-open-result-in-check_secure_boot_settings.patch)
+      (stableFile ./plymouth/0010-ply-boot-client-validate-reply-sizes-for-both-answer-types.patch)
+      (stableFile ./plymouth/0011-ply-boot-server-drop-connections-that-send-partial-requests.patch)
+      (stableFile ./plymouth/0012-ply-boot-server-NUL-terminate-request-arguments-and-guard-NULL-derefs.patch)
     ];
     doCheck = true;
     postCheck = (old.postCheck or "") + ''

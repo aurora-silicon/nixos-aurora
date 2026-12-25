@@ -1,0 +1,39 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:03:56 -0500
+Subject: [PATCH] ply-console-viewer: cancel pending timeouts on free
+
+on_terminal_emulator_output() arms a one-shot event-loop timeout via
+ply_event_loop_watch_for_timeout() with update_console_messages as the
+handler and the console_viewer as user_data. ply_console_viewer_free()
+freed the line list and the struct but never cancelled this pending
+timeout. If the splash was torn down while a terminal-output update was
+still queued, the timeout would later fire against freed memory,
+resulting in a use-after-free.
+
+Cancel the pending timeout with ply_event_loop_stop_watching_for_timeout()
+before freeing, matching the pattern used by ply_throbber_free() and
+others.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/86c3ddf6f29a7184f75a8754f0ef8e1952483284
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/412
+---
+ src/libply-splash-graphics/ply-console-viewer.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/libply-splash-graphics/ply-console-viewer.c b/src/libply-splash-graphics/ply-console-viewer.c
+index fe25089..fd05d6d 100644
+--- a/src/libply-splash-graphics/ply-console-viewer.c
++++ b/src/libply-splash-graphics/ply-console-viewer.c
+@@ -150,6 +150,10 @@ ply_console_viewer_free (ply_console_viewer_t *console_viewer)
+         if (console_viewer == NULL)
+                 return;
+ 
++        ply_event_loop_stop_watching_for_timeout (ply_event_loop_get_default (),
++                                                  (ply_event_loop_timeout_handler_t)
++                                                  update_console_messages, console_viewer);
++
+         ply_list_foreach (console_viewer->message_labels, node) {
+                 console_message_label = ply_list_node_get_data (node);
+                 ply_label_free (console_message_label);

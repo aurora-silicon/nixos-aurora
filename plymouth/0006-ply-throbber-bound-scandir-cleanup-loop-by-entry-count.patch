@@ -1,0 +1,36 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:02:32 -0500
+Subject: [PATCH] ply-throbber: bound scandir cleanup loop by entry count
+
+ply_throbber_add_frames() cleaned up the scandir(3) result array on the
+error path with `while (entries[i] != NULL)`. scandir returns an array of
+exactly number_of_entries elements and does not NULL-terminate it, so this
+loop read and free()d past the end of the array (out-of-bounds read / wild
+free) whenever a frame PNG failed to decode.
+
+Bound the cleanup loop by number_of_entries, matching the success-path
+iteration bound. The success loop frees each entry and sets it to NULL as
+it advances, so resuming the free from the current index only releases the
+not-yet-freed entries and introduces no double free.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/a8d7556ac7a82560b38140d8c0db757fd3b3d4eb
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/407
+---
+ src/libply-splash-graphics/ply-throbber.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/libply-splash-graphics/ply-throbber.c b/src/libply-splash-graphics/ply-throbber.c
+index b0217be..ce2cc0b 100644
+--- a/src/libply-splash-graphics/ply-throbber.c
++++ b/src/libply-splash-graphics/ply-throbber.c
+@@ -274,7 +274,7 @@ out:
+         if (!load_finished) {
+                 ply_throbber_remove_frames (throbber);
+ 
+-                while (entries[i] != NULL) {
++                while (i < number_of_entries) {
+                         free (entries[i]);
+                         i++;
+                 }

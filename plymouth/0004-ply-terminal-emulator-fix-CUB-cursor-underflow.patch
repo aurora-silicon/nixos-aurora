@@ -1,0 +1,40 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:02:13 -0500
+Subject: [PATCH] ply-terminal-emulator: fix CUB cursor underflow
+
+The Cursor Back (CUB, ESC [ n D) handler bounded the requested step
+against string_length (the current line's allocated length) instead of
+against cursor_column. When the cursor was at column k but the line
+buffer was m > k chars long, sending ESC [ j D with k < j <= m took the
+else-branch and computed cursor_column = k - j. Since cursor_column is a
+size_t, this wrapped to ~SIZE_MAX, and the next printable byte then
+indexed the rich-text at that huge index, causing an out-of-bounds heap
+write.
+
+The emulator is fed from the boot console pty and /dev/kmsg, both
+reachable by unprivileged users.
+
+Bound the step against cursor_column instead, so the cursor clamps to
+column 0 rather than underflowing.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/12085162c539c2d4f3bc41778eef3b38a973cda5
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/405
+---
+ src/libply-splash-core/ply-terminal-emulator.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/libply-splash-core/ply-terminal-emulator.c b/src/libply-splash-core/ply-terminal-emulator.c
+index d4aebc9..623effb 100644
+--- a/src/libply-splash-core/ply-terminal-emulator.c
++++ b/src/libply-splash-core/ply-terminal-emulator.c
+@@ -502,7 +502,7 @@ on_control_sequence_move_cursor_left (ply_terminal_emulator_t *terminal_emulator
+                 parameter = 1;
+         }
+ 
+-        if (parameter > string_length) {
++        if (parameter > terminal_emulator->cursor_column) {
+                 terminal_emulator->cursor_column = 0;
+         } else {
+                 terminal_emulator->cursor_column -= parameter;

@@ -1,0 +1,68 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:02:58 -0500
+Subject: [PATCH] ply-rich-text: bound {remove,move}_character indices to
+ array length
+
+ply_rich_text_move_character() guarded old_index and new_index only
+against span.offset + span.range, a logical cursor window maintained by
+the terminal emulator that can be advanced past the physical allocation
+backing the ply_array_t. When an index fell between the array's element
+count and the span limit, the function dereferenced a pointer past the
+allocation and NULLed an arbitrary slot, an out-of-bounds write.
+
+Bound both indices against the actual number of allocated character
+slots via ply_array_get_size() in addition to the existing span checks.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/634ebdc4a76af4f34ab4e48059a07f819ada772f
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/408
+---
+ src/libply-splash-core/ply-rich-text.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/libply-splash-core/ply-rich-text.c b/src/libply-splash-core/ply-rich-text.c
+index 8e65b42..63c5641 100644
+--- a/src/libply-splash-core/ply-rich-text.c
++++ b/src/libply-splash-core/ply-rich-text.c
+@@ -186,8 +186,10 @@ ply_rich_text_remove_character (ply_rich_text_t *rich_text,
+                                 size_t           character_index)
+ {
+         ply_rich_text_character_t **characters;
++        size_t number_of_characters;
+ 
+         characters = ply_rich_text_get_characters (rich_text);
++        number_of_characters = ply_array_get_size (rich_text->characters);
+ 
+         if (character_index < rich_text->span.offset)
+                 return;
+@@ -195,6 +197,8 @@ ply_rich_text_remove_character (ply_rich_text_t *rich_text,
+         if (character_index >= rich_text->span.offset + rich_text->span.range)
+                 return;
+ 
++        if (character_index >= number_of_characters)
++                return;
+ 
+         if (characters[character_index] == NULL)
+                 return;
+@@ -209,6 +213,7 @@ ply_rich_text_move_character (ply_rich_text_t *rich_text,
+                               size_t           new_index)
+ {
+         ply_rich_text_character_t **characters = ply_rich_text_get_characters (rich_text);
++        size_t number_of_characters = ply_array_get_size (rich_text->characters);
+ 
+         if (old_index < rich_text->span.offset)
+                 return;
+@@ -222,6 +227,12 @@ ply_rich_text_move_character (ply_rich_text_t *rich_text,
+         if (new_index >= rich_text->span.offset + rich_text->span.range)
+                 return;
+ 
++        if (old_index >= number_of_characters)
++                return;
++
++        if (new_index >= number_of_characters)
++                return;
++
+ 
+         characters[new_index] = characters[old_index];
+         characters[old_index] = NULL;

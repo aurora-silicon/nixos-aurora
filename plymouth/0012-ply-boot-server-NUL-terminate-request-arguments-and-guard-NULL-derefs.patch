@@ -1,0 +1,114 @@
+From: Mario Limonciello <mario.limonciello@amd.com>
+Date: Thu, 9 Jul 2026 18:03:12 -0500
+Subject: [PATCH] ply-boot-server: NUL-terminate request arguments and guard
+ NULL derefs
+
+The wire protocol is [cmd][0x02][len][len bytes]. The receiver
+allocated exactly len bytes and read exactly len bytes, so a sender
+that fills all len bytes with non-NUL data produced a buffer that is
+not a valid C string. Downstream handlers treat the argument as a C
+string (strtol, strdup, display-message to the splash), leading to
+out-of-bounds reads.
+
+Additionally, some handlers dereferenced argument without verifying the
+0x02 marker was present. When it is absent argument is NULL, so the
+QUIT handler's argument[0] and the SYSTEM_UPDATE handler's strtol
+caused a NULL pointer dereference.
+
+Fix:
+- Allocate argument_size + 1 bytes so the calloc-zeroed trailing byte
+  always NUL-terminates the buffer. argument_size is a uint8_t, so the
+  +1 cannot overflow.
+- Guard the QUIT and SYSTEM_UPDATE handlers against a NULL argument.
+
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+
+Origin: upstream, https://gitlab.freedesktop.org/plymouth/plymouth/-/commit/a1acebf4e5307612dd85bcbf0a089095bdc68a2c
+Forwarded: https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/409
+---
+ src/client/ply-boot-client.c |  7 +++++--
+ src/ply-boot-server.c        | 31 ++++++++++++++++++++++++++-----
+ 2 files changed, 31 insertions(+), 7 deletions(-)
+
+diff --git a/src/client/ply-boot-client.c b/src/client/ply-boot-client.c
+index ee5d4e6..d7495cd 100644
+--- a/src/client/ply-boot-client.c
++++ b/src/client/ply-boot-client.c
+@@ -396,7 +396,10 @@ ply_boot_client_get_request_string (ply_boot_client_t         *client,
+                 return request_string;
+         }
+ 
+-        assert (strlen (request->argument) <= UCHAR_MAX);
++        /* The length byte is strlen + 1 (to include the trailing NUL), so
++         * the argument must be strictly shorter than UCHAR_MAX or the size
++         * byte would wrap to zero. */
++        assert (strlen (request->argument) < UCHAR_MAX);
+ 
+         request_string = NULL;
+         asprintf (&request_string, "%s\002%c%s", request->command,
+@@ -479,7 +482,7 @@ ply_boot_client_queue_request (ply_boot_client_t                 *client,
+         assert (client != NULL);
+         assert (client->loop != NULL);
+         assert (request_command != NULL);
+-        assert (request_argument == NULL || strlen (request_argument) <= UCHAR_MAX);
++        assert (request_argument == NULL || strlen (request_argument) < UCHAR_MAX);
+ 
+         if (client->daemon_can_take_request_watch == NULL &&
+             client->socket_fd >= 0) {
+diff --git a/src/ply-boot-server.c b/src/ply-boot-server.c
+index 3072659..8be4c2c 100644
+--- a/src/ply-boot-server.c
++++ b/src/ply-boot-server.c
+@@ -253,7 +253,23 @@ ply_boot_connection_read_request (ply_boot_connection_t *connection,
+                         return false;
+                 }
+ 
+-                *argument = calloc (argument_size, sizeof(char));
++                /* The wire length includes the trailing NUL, so a well
++                 * formed argument is always at least one byte. Reject a
++                 * zero length before reading so a malformed sender cannot
++                 * hand us an empty, unterminated buffer.
++                 */
++                if (argument_size == 0) {
++                        free (*command);
++                        return false;
++                }
++
++                /* Allocate one extra byte so the buffer is always NUL
++                 * terminated (calloc zero-fills, so reading argument_size
++                 * bytes leaves the trailing byte NUL) and downstream
++                 * handlers can safely treat it as a C string.
++                 * argument_size is a uint8_t so +1 cannot overflow.
++                 */
++                *argument = calloc (argument_size + 1, sizeof(char));
+ 
+                 if (!ply_read (connection->fd, *argument, argument_size)) {
+                         free (*argument);
+@@ -491,10 +507,15 @@ ply_boot_connection_on_request (ply_boot_connection_t *connection)
+                 long int value;
+                 char *endptr = NULL;
+ 
+-                value = strtol (argument, &endptr, 10);
+-                if (endptr == NULL || *endptr != '\0' || value < 0 || value > 100) {
+-                        ply_error ("failed to parse percentage %s", argument);
++                if (argument == NULL) {
++                        ply_error ("system-update notification missing percentage argument");
+                         value = 0;
++                } else {
++                        value = strtol (argument, &endptr, 10);
++                        if (endptr == NULL || *endptr != '\0' || value < 0 || value > 100) {
++                                ply_error ("failed to parse percentage %s", argument);
++                                value = 0;
++                        }
+                 }
+ 
+                 ply_trace ("got system-update notification %li%%", value);
+@@ -553,7 +574,7 @@ ply_boot_connection_on_request (ply_boot_connection_t *connection)
+                 bool retain_splash;
+                 ply_trigger_t *quit_trigger;
+ 
+-                retain_splash = (bool) argument[0];
++                retain_splash = argument != NULL ? (bool) argument[0] : false;
+ 
+                 ply_trace ("got quit %srequest", retain_splash ? "--retain-splash " : "");
+ 
