@@ -191,6 +191,9 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Don't composite fullscreen windows for 10-bit EDID chromaticity rounding
+        # on sRGB and Display P3 panels (fedora-aurora#1174)
+        ./patches/kwin-edid-standard-primaries.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
