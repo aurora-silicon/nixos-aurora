@@ -579,6 +579,18 @@ class NativeCacheInputsTests(unittest.TestCase):
         self.assertEqual(nars, ['first', 'mesa', 'rusticl'])
         self.assertEqual(proof['superseded_copies'][0]['skipped']['package'], 'rusticl')
 
+    def test_mesa_is_taken_from_its_own_job_before_the_copy_in_graphics(self):
+        mesa = '/nix/store/' + 'm' * 32 + '-mesa-27.0.0'
+        graphics = '/nix/store/' + 'g' * 32 + '-aurora-graphics'
+        packages = {
+            'graphics': {'outputs': [graphics], 'exports': {graphics: 'graphics', mesa: 'mesa'}},
+            'mesa': {'outputs': [mesa], 'exports': {mesa: 'mesa'}},
+        }
+        proof, served, nars = self.collect_rebuilt_copies(packages, ['graphics', 'mesa'])
+        self.assertEqual([record['package'] for record in proof['native_inputs']], ['mesa', 'graphics'])
+        self.assertEqual(served, {mesa: 'mesa', graphics: 'graphics'})
+        self.assertEqual(nars, ['graphics', 'mesa'])
+
     def test_two_builds_declaring_one_output_still_conflict(self):
         path = '/nix/store/' + 'p' * 32 + '-shared-output'
         packages = {

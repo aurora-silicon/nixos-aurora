@@ -1,0 +1,19 @@
+#!/bin/bash
+# verify-closure CLOSURE OTHER: verify in the Nix store a closure that contains another job's build.
+# Both files come from "nix path-info --json --recursive"; OTHER is the record of that job, from this same run.
+# Nix trusts a path that is signed or was built on this machine. The other job's build is neither, so accept
+# exactly the paths it recorded as built there, with the hash it recorded. Contents are checked for every path.
+set -euo pipefail
+closure=${1:?closure.json required} other=${2:?closure.json of the other job required}
+select='. as $here | $other[0] as $there | keys[]
+  | select(($there[.].ultimate == true and $there[.].narHash == $here[.].narHash) == $imported)'
+list() { jq -r --argjson imported "$1" --slurpfile other "$other" "$select" "$closure"; }
+imported=$(list true) own=$(list false)
+[[ -n $own ]] || { echo "$closure names no path of its own" >&2; exit 1; }
+mapfile -t paths <<< "$own"
+nix store verify "${paths[@]}"
+if [[ -n $imported ]]; then
+  mapfile -t paths <<< "$imported"
+  nix store verify --no-trust "${paths[@]}"
+  printf 'Built by the other job: %s\n' "${paths[@]}"
+fi

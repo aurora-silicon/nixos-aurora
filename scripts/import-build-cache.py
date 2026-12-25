@@ -182,7 +182,7 @@ def import_build(commit, packages):
                     raise ValueError('Conflicting authenticated NAR identities')
                 subprocess.run(['nix', 'copy', '--no-check-sigs', '--from', cache.as_uri(), *expected[package]['outputs']], check=True)
                 # Separate jobs rebuild shared, non-deterministic dependencies
-                # (for example graphics carries its own mesa/lavapipe/rusticl).
+                # (for example graphics carries its own lavapipe/rusticl).
                 # nix copy preserves paths already in /nix/store, so keep the
                 # already-admitted NAR identity for any shared dependency.
                 for path, value in hashes.items():
