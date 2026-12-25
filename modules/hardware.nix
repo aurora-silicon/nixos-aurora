@@ -109,7 +109,7 @@ in
         Install Aurora's hardware tools and rules (`aurora-bless`,
         `aurora-nvram`, `aurora-kbd-light`, `aurora-panel-nits`, M5 sleep
         policy, Neo Wi-Fi config, power defaults, mTHP tmpfiles, and udev
-        rules).
+        rules) and run `tiny-dfr` on Macs with a Touch Bar.
       '';
     };
     packages = {
@@ -350,6 +350,9 @@ in
     })
 
     (lib.mkIf cfg.platform.enable {
+      # As in platform.nix: without tiny-dfr the Touch Bar of the J293 and J493
+      # stays dark, with no Esc or function keys. Inert on every other Mac.
+      hardware.apple.touchBar.enable = lib.mkDefault true;
       environment.systemPackages = [
         auroraPkgs.aurora-bless
         auroraPkgs.aurora-nvram

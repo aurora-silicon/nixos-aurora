@@ -56,6 +56,9 @@ let
       "nixosModules.hardware must register aurora-stub-tools systemd units";
     assert lib.assertMsg (lib.any (p: (p.name or "") == "aurora-hide-apple-partitions-rules") baseHost.config.services.udev.packages)
       "nixosModules.hardware must install the internal Apple partition udisks2 ignore rule";
+    assert lib.assertMsg (lib.all (packages: lib.any (p: lib.getName p == "tiny-dfr") packages)
+      [ baseHost.config.services.udev.packages baseHost.config.systemd.packages ])
+      "nixosModules.hardware must run tiny-dfr on Macs with a Touch Bar";
     assert lib.assertMsg (baseHost.config.environment.etc."aurora/channel".text == "beta\n")
       "nixosModules.hardware must default /etc/aurora/channel to beta";
     assert lib.assertMsg (lib.elem "multi-user.target" baseHost.config.systemd.services.aurora-stub-finish.wantedBy)
