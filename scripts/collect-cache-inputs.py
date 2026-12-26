@@ -112,9 +112,6 @@ def collect(runs, output, previous, *, max_workers=COLLECT_WORKERS):
             pkg_name = match[1]
             gcp_invocations = gcp_build_invocations(metadata, pkg_name, api=fetch_jobs)
             candidates.append((pkg_name, artifact, gcp_invocations))
-        # graphics carries the mesa job's build. Take mesa from its own artifact
-        # first, so that the runner receipt covers the job that compiled it.
-        candidates.sort(key=lambda candidate: candidate[0] != 'mesa')
 
         workers = max(1, min(max_workers, len(candidates)))
 

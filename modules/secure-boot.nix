@@ -297,6 +297,15 @@ in {
             + "no Aurora-signed UKIs exist yet, and under keyOwner = \"aurora\" this Mac holds no key to sign its own.";
         }
         {
+          # The shared kernel trusts one key whose private half is gone, and a
+          # signed image refuses every module that key didn't sign.
+          assertion = config.boot.extraModulePackages == [ ]
+            || (config.boot.kernelPackages.kernel.auroraModuleCertificates or true);
+          message = "aurora.secureBoot: the shared Aurora kernel can't load the modules of boot.extraModulePackages "
+            + "in a signed image. Build the kernel on this Mac instead: "
+            + "boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);";
+        }
+        {
           assertion = !config.boot.loader.systemd-boot.enable;
           message = "aurora.secureBoot currently requires GRUB (boot.loader.grub.enable = true); systemd-boot is not yet supported with aurora.secureBoot.";
         }

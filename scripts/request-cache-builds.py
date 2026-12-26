@@ -92,9 +92,6 @@ def plan_rebuild(missing_packages, active_runs, jobs_for_run, *, head_sha, is_an
             for pkg, job in hw_jobs:
                 if job.get('status') != 'completed' or job.get('conclusion') == 'success':
                     in_flight.add(pkg)
-                # graphics waits for mesa, and GitHub lists no job for it until then.
-                if pkg == 'mesa' and job.get('status') != 'completed':
-                    in_flight.add('graphics')
     covered = sorted(missing & in_flight)
     if pending_runs:
         return {'action': 'wait', 'packages': [], 'in_flight': covered, 'pending_runs': sorted(pending_runs)}

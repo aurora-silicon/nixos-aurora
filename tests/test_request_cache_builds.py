@@ -184,16 +184,6 @@ class RequestCacheBuildsTests(unittest.TestCase):
         self.assertEqual(decision['in_flight'], [])
         self.assertEqual(decision['packages'], ['aura'])
 
-    def test_graphics_counts_as_building_while_its_mesa_job_runs(self):
-        active = [{'id': 307, 'event': 'push', 'head_sha': HEAD, 'status': 'in_progress'}]
-        for status, conclusion, action in (('in_progress', None, 'wait'), ('queued', None, 'wait'),
-                                           ('completed', 'failure', 'dispatch')):
-            jobs = [{'name': 'plan', 'status': 'completed', 'conclusion': 'success'},
-                    {'name': 'hardware (mesa)', 'status': status, 'conclusion': conclusion}]
-            decision = module.plan_rebuild(['graphics', 'mesa'], active, lambda _: jobs,
-                                           head_sha=HEAD, is_ancestor=lambda *_: True)
-            self.assertEqual(decision['action'], action, status)
-
     def test_checks_workflow_runs_hardware_from_plan_in_parallel_with_evaluate(self):
         text = (ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn('\n  plan:\n', text)

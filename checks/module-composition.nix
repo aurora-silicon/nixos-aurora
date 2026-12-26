@@ -83,6 +83,18 @@ let
   systemdBootSecboot = systemdBoot.extendModules {
     modules = [ { aurora.secureBoot.enable = true; } ];
   };
+  externalModule = { config, ... }: {
+    boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
+  };
+  signedExternalModule = installed.extendModules {
+    modules = [ externalModule { aurora.secureBoot.enable = true; } ];
+  };
+  signedExternalModuleFromSource = signedExternalModule.extendModules {
+    modules = [ ({ lib, pkgs, ... }: {
+      boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);
+    }) ];
+  };
+  unsignedExternalModule = installed.extendModules { modules = [ externalModule ]; };
   refusesSystemdBootSecboot = system: lib.any
     (entry: !entry.assertion && lib.hasInfix "aurora.secureBoot" entry.message)
     system.config.assertions;
@@ -121,6 +133,11 @@ assert lib.assertMsg
   (hasFailedAssertion "aurora.sep.greeterFingerprint.enable" greeterFpWithoutGdm
     && hasFailedAssertion "aurora.secureBoot.keyDir" adoptKeyInStore)
   "greeterFingerprint without GDM and store-backed secureBoot.keyDir during key adoption must fail assertions";
+assert lib.assertMsg
+  (hasFailedAssertion "boot.extraModulePackages" signedExternalModule
+    && !(hasFailedAssertion "boot.extraModulePackages" signedExternalModuleFromSource)
+    && !(hasFailedAssertion "boot.extraModulePackages" unsignedExternalModule))
+  "Signed images of the shared kernel must refuse external modules, and only those";
 assert lib.assertMsg
   (installed.config.aurora.speakerguardd.upgrade.enable
     && lib.elem upgradePackage installed.config.environment.systemPackages

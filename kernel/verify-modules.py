@@ -43,7 +43,7 @@ def read_module(path):
     return path.read_bytes()
 
 
-def verify(image, root, openssl):
+def verify(image, root, openssl, one_certificate=False):
     bundle = (root / 'modules.cer').read_bytes()
     if not bundle or bundle not in image.read_bytes():
         raise ValueError('module certificates missing from kernel image')
@@ -64,7 +64,12 @@ def verify(image, root, openssl):
         raise ValueError('inconsistent module lists')
     with tempfile.TemporaryDirectory() as tmp:
         pem, sig, body = (Path(tmp) / name for name in ('cert.pem', 'signature', 'body'))
-        for name, cert in zip(order, certificates(bundle), strict=True):
+        certs = list(certificates(bundle))
+        if one_certificate:
+            if len(certs) != 1:
+                raise ValueError('expected one certificate for every module')
+            certs *= len(order)
+        for name, cert in zip(order, certs, strict=True):
             data = read_module(paths[name])
             # Linux appends a 12-byte module_signature and the 28-byte marker.
             if len(data) <= 40 or not data.endswith(MARKER):
@@ -87,4 +92,7 @@ def verify(image, root, openssl):
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    # --one-certificate: the shared kernel build signs every module with one key.
+    one = sys.argv[1] == '--one-certificate'
+    arguments = sys.argv[1 + one:]
+    verify(Path(arguments[0]), Path(arguments[1]), arguments[2], one)

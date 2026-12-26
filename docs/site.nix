@@ -51,11 +51,7 @@ let
   revision = self.rev or self.dirtyRev or "worktree";
 in pkgs.runCommand "aurora-documentation-site" {
   nativeBuildInputs = [ pkgs.python3 ];
-  passthru = {
-    inherit guides options;
-    # Slow to build or fetch, and independent of the options: checks.yml caches them.
-    tools = [ self.inputs.nuschtos-search.inputs.ixx.packages.${system}.ixx options.pnpmDeps ];
-  };
+  passthru = { inherit guides options; };
 } ''
   mkdir -p $out/options
   cp -r ${guides}/. $out/

@@ -12,9 +12,6 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 # Keep the build matrix and the historical receipt allowlist in sync.
 from cache_inputs import GCP_PACKAGES as POOL_PACKAGES  # noqa: E402
 
-# checks.yml gives these a job each: graphics installs the build of the mesa job.
-OWN_JOBS = ('mesa', 'graphics')
-
 
 def select(current, previous=None, requested=(), changed_paths=()):
     if requested:
@@ -28,15 +25,6 @@ def select(current, previous=None, requested=(), changed_paths=()):
     if {'scripts/test-graphics-generation', 'scripts/testlib.sh'}.intersection(changed_paths):
         selected.add('graphics')
     return sorted(selected)
-
-
-def matrices(selected):
-    shared = [package for package in selected if package not in OWN_JOBS]
-    return {
-        'packages': [package for package in shared if package not in POOL_PACKAGES],
-        'pool': [package for package in shared if package in POOL_PACKAGES],
-        **{job: [job] if job in selected else [] for job in OWN_JOBS},
-    }
 
 
 def derivations(commit):
@@ -65,8 +53,8 @@ def main():
         changed_paths = subprocess.check_output([
             'git', 'diff', '--name-only', before, os.environ['GITHUB_SHA']], text=True).splitlines()
     selected = select(current, previous, requested, changed_paths)
-    for name, packages in matrices(selected).items():
-        print(f'{name}={json.dumps(packages)}')
+    print('packages=' + json.dumps([p for p in selected if p not in POOL_PACKAGES]))
+    print('pool=' + json.dumps([p for p in selected if p in POOL_PACKAGES]))
 
 
 if __name__ == '__main__':

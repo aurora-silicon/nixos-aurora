@@ -53,21 +53,22 @@ let
   # ~2.36 MiB of headroom under the 16 MiB CTXR slot without changing the
   # kernel build, while keeping /__symbols__ present so built-in overlays
   # compiled with -@ (e.g. T6030 PMP overlays) still apply in of/overlay.c.
+  # The shared kernel's trees have no /__symbols__. They get an empty one too:
+  # Stage 2 keeps the newest trees, and an older generation's kernel has such
+  # an overlay.
   uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
   dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
   combined = pkgs.runCommand "boot.bin" { nativeBuildInputs = [ pkgs.dtc ]; } ''
     cat ${aura}/lib/m1n1/m1n1.bin > $out
     tmp=$(mktemp)
     for dtb in ${dtbs}/t6*.dtb ${dtbs}/t81*.dtb; do
+      cat "$dtb" > "$tmp"
       subnodes=$(fdtget -l "$dtb" /)
       if printf '%s\n' "$subnodes" | grep -qx '__symbols__'; then
-        cat "$dtb" > "$tmp"
         fdtput -r "$tmp" /__symbols__
-        fdtput -c "$tmp" /__symbols__
-        dtc -q -a 8 -I dtb -O dtb "$tmp" >> $out
-      else
-        cat "$dtb" >> $out
       fi
+      fdtput -c "$tmp" /__symbols__
+      dtc -q -a 8 -I dtb -O dtb "$tmp" >> $out
     done
     rm -f -- "''${tmp:?}"
     cat ${uboot}/u-boot-nodtb.bin.gz >> $out
