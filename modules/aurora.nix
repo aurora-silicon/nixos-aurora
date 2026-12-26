@@ -237,12 +237,14 @@ in
       ManagedOOMMemoryPressure = lib.mkDefault "kill";
       ManagedOOMSwap = lib.mkDefault "kill";
     };
-    # Desktop images can print, as the stock NixOS graphical installer's
-    # configuration does (services.printing for every desktop choice): without
-    # CUPS, GNOME Settings' Printers page and KDE's printer settings report no
-    # printing service and print dialogs offer only "Print to File". Minimal
-    # images, like the installer's "No desktop" choice, leave it off.
+    # Desktop images can print and scan, and every profile supports USB smart
+    # card readers and cellular/modem USB mode switching.
     services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    services.ipp-usb.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    hardware.sane.enable = lib.mkDefault (config.aurora.desktop != "minimal");
+    hardware.sane.extraBackends = lib.mkIf (config.aurora.desktop != "minimal") [ pkgs.sane-airscan ];
+    services.pcscd.enable = lib.mkDefault true;
+    hardware.usb-modeswitch.enable = lib.mkDefault true;
     # Every image has the OpenSSH server, but nothing starts it at boot: no
     # unit at boot wants sshd or its host key generation, and port 22 stays
     # closed while sshd is off. Starting sshd (`sudo systemctl start sshd` or
@@ -275,7 +277,10 @@ in
     networking.firewall.extraCommands = lib.mkIf (dynamicSshFirewall && fwCfg.backend == "iptables") ''
       ${sshdFirewall}/bin/aurora-sshd-firewall --backend iptables sync ${sshPortsArgs}
     '';
-    environment.systemPackages = [ pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs ]
+    environment.systemPackages = [
+      pkgs.aurora-bless pkgs.aurora-nvram pkgs.aurora-stub-tools pkgs.git pkgs.cryptsetup pkgs.btrfs-progs
+      pkgs.dosfstools pkgs.exfatprogs pkgs.ntfs3g pkgs.f2fs-tools pkgs.xfsprogs pkgs.udftools
+    ]
       ++ lib.optional config.services.desktopManager.gnome.enable pkgs.aurora-gnome-topbar
       # GNOME 50 builds gnome-extensions-app inside pkgs.gnome-shell; GNOME 51+
       # splits it into a standalone package. Pull it in automatically once
