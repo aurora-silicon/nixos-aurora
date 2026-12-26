@@ -1227,6 +1227,18 @@ driver initialization before accepting the update.
 
 **Declared in:** [wifi-firmware.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifi-firmware.nix)
 
+## `aurora.wifiRegdom.enable`
+
+Use the geographic time zone selected at setup to fill an unset Wi-Fi
+country. UTC and unknown locations leave the world domain unchanged.
+Disable this if the selected time zone does not reflect your location.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [wifi-regdom.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/wifi-regdom.nix)
+
 ## `aurora.wifisync.enable`
 
 Use the Wi-Fi networks saved in macOS: when the NVRAM device appears,

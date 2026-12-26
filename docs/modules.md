@@ -285,6 +285,7 @@ settings; they do not need separate imports. Full option details are in the
 | `userpages.nix` | The kernel's per-process page-size launcher and `user4k=on`. `aurora.userpages.enable`; an explicit `user4k=off` kernel parameter takes precedence. |
 | `video.nix` | Puts aurora-gst-plugins-good's `video4linux2` plugin on `GST_PLUGIN_PATH_1_0`, ahead of an application's own copy, so GStreamer's hardware video encoders work at every frame height, such as 1080. |
 | `wifi-firmware.nix` | Stages Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware. Checks driver initialization after the next boot (`aurora.wifiFirmware.followMacOS`, enabled by default). See the [option reference](options.md). |
+| `wifi-regdom.nix` | Fills an unset Wi-Fi country from the selected geographic time zone before joining a network (`aurora.wifiRegdom.enable`). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 
 ## Troubleshooting

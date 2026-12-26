@@ -1,0 +1,281 @@
+#!/usr/bin/python3
+"""Set the cfg80211 regulatory country from the system timezone when unset.
+
+Desktops that stay on Ethernet never associate on 2.4/5 GHz Wi-Fi, so nothing
+sets a regulatory country and cfg80211 remains on world 00 (while firmware keeps
+its factory default, which hides 6 GHz Very Low Power networks in VLP-permitting
+countries).
+
+Leave Arch's WIRELESS_REGDOM setting to wireless-regdb. Otherwise use an
+explicit /etc/aurora/wifi-regdom override, or the exact geographic zone
+selected during setup. UTC, offsets and aliases are not country choices.
+Use "none" to opt out.
+
+Timezone-based selection fills in the world domain (00). Once a country is
+set, it stays in effect until cfg80211 returns to 00 or the administrator
+selects a country explicitly.
+
+Some drivers (MT7932 in the MacBook Neo) end the connection, or cancel a join,
+to apply a new country. While Wi-Fi is connected or joining, neither source sets
+one: a later timer run does once Wi-Fi is disconnected, or else the next start,
+where the service runs before NetworkManager.
+"""
+
+from __future__ import annotations
+
+# Based on fedora-aurora b65dccb, packages/aurora-platform/aurora-wifi-regdom.
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+SYS_IEEE80211 = Path('/sys/class/ieee80211')
+LOCALTIME = Path('/etc/localtime')
+ZONEINFO = Path('/etc/zoneinfo')
+OVERRIDE = Path('/etc/aurora/wifi-regdom')
+IW_BIN = 'iw'
+SYS_NET = Path('/sys/class/net')
+NMCLI_BIN = 'nmcli'
+SYSTEMCTL_BIN = 'systemctl'
+ARCH_CONFIG = Path('/etc/conf.d/wireless-regdom')
+
+COUNTRY_RE = re.compile(r'^[A-Z]{2}$')
+GLOBAL_COUNTRY_RE = re.compile(r'^country\s+([0-9A-Z]{2}):')
+DISABLE_TOKENS = frozenset({'none', 'off', 'disabled', '00'})
+
+
+def has_wifi_phy(sys_ieee80211: Path = SYS_IEEE80211) -> bool:
+    """Return True when at least one ieee80211 phy exists in sysfs."""
+    try:
+        return any(entry.name.startswith('phy') for entry in sys_ieee80211.iterdir())
+    except OSError:
+        return False
+
+
+def native_setting() -> bool:
+    """Leave Arch's own wireless-regdom service in charge when configured."""
+    try:
+        lines = ARCH_CONFIG.read_text(errors='replace').splitlines()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return any('WIRELESS_REGDOM' in line.partition('#')[0] for line in lines)
+
+
+def wifi_in_use() -> bool:
+    """Return True while a Wi-Fi interface is connected or joining a network."""
+    # Omarchy uses iwd directly. Its join can be in progress without a
+    # carrier or a NetworkManager device. Defer to the next boot in that case.
+    try:
+        status = subprocess.run(
+            [SYSTEMCTL_BIN, 'show', '-p', 'ActiveState', '--value', 'iwd.service'],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if status.returncode or status.stdout.strip() not in ('inactive', 'failed'):
+        return True
+
+    # The kernel's view covers a connection made by any program.
+    for phy in SYS_NET.glob('*/phy80211'):
+        try:
+            if (phy.parent / 'operstate').read_text().strip() in ('up', 'dormant'):
+                return True
+        except OSError:
+            continue
+
+    # A join has no carrier yet, and iw can't see it. NetworkManager's device
+    # state does: 40 (prepare) to 100 (activated), 110 while deactivating.
+    try:
+        result = subprocess.run(
+            [NMCLI_BIN, '-g', 'GENERAL.TYPE,GENERAL.STATE', 'device', 'show'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except FileNotFoundError:
+        return False
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if result.returncode == 8:  # NetworkManager isn't running
+        return False
+    if result.returncode != 0:
+        return True
+    states = re.findall(r'^wifi\n(\d+)', result.stdout, re.MULTILINE)
+    return any(40 <= int(state) <= 110 for state in states)
+
+
+def _extract_tz_name(target: str, base_dir: Path, zoneinfo: Path) -> str | None:
+    """Return the IANA timezone name if target points inside zoneinfo."""
+    norm = os.path.normpath(os.path.join(str(base_dir), target))
+    zi = os.path.normpath(str(zoneinfo))
+    prefix = zi.rstrip('/') + '/'
+    if not norm.startswith(prefix):
+        return None
+    rel = norm[len(prefix):]
+    for sub in ('posix/', 'right/'):
+        if rel.startswith(sub):
+            rel = rel[len(sub):]
+            break
+    if not rel or '..' in rel.split('/'):
+        return None
+    return rel
+
+
+def timezone_to_country(
+    localtime: Path = LOCALTIME,
+    zoneinfo: Path = ZONEINFO,
+) -> str | None:
+    """Use the selected place name, never the destination of a zone alias."""
+    try:
+        zone = _extract_tz_name(os.readlink(localtime), localtime.parent, zoneinfo)
+        if not zone or not localtime.is_file():
+            return None
+        entries = (zoneinfo / 'zone.tab').read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeError):
+        return None
+
+    countries = set()
+    for entry in entries:
+        fields = entry.split('\t')
+        if not entry.startswith('#') and len(fields) >= 3 and fields[2] == zone:
+            countries.add(fields[0])
+    if len(countries) != 1:
+        return None
+    country = countries.pop()
+    return country if COUNTRY_RE.fullmatch(country) else None
+
+
+def read_override(override: Path = OVERRIDE) -> tuple[bool, str | None]:
+    """Read /etc/aurora/wifi-regdom.
+
+    Returns (present, country):
+    - (False, None): no override file; derive from timezone.
+    - (True, None): override disables automatic setting or is invalid.
+    - (True, 'XX'): explicit 2-letter uppercase country code.
+    """
+    if not override.exists():
+        return (False, None)
+    try:
+        text = override.read_text(encoding='utf-8', errors='replace')
+    except OSError as exc:
+        print(f'aurora-wifi-regdom: cannot read {override}: {exc}', file=sys.stderr)
+        return (True, None)
+
+    for raw in text.splitlines():
+        token = raw.split('#', 1)[0].strip()
+        if not token:
+            continue
+        if token.lower() in DISABLE_TOKENS:
+            return (True, None)
+        upper = token.upper()
+        if COUNTRY_RE.fullmatch(upper):
+            return (True, upper)
+        print(
+            f'aurora-wifi-regdom: ignoring invalid country {token!r} in {override}',
+            file=sys.stderr,
+        )
+        return (True, None)
+    return (False, None)
+
+
+def parse_global_regdom(iw_output: str) -> str | None:
+    """Extract the global country code from `iw reg get` output."""
+    in_global = False
+    for raw in iw_output.splitlines():
+        line = raw.strip()
+        if line == 'global':
+            in_global = True
+            continue
+        if not in_global:
+            continue
+        if line.startswith('phy#'):
+            break
+        match = GLOBAL_COUNTRY_RE.match(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def run(
+    *,
+    sys_ieee80211: Path = SYS_IEEE80211,
+    localtime: Path = LOCALTIME,
+    zoneinfo: Path = ZONEINFO,
+    override: Path = OVERRIDE,
+    iw_bin: str = IW_BIN,
+) -> int:
+    if not has_wifi_phy(sys_ieee80211):
+        return 0
+
+    explicit, country = read_override(override)
+    if explicit and country is None:
+        return 0
+    if not explicit:
+        country = timezone_to_country(localtime, zoneinfo)
+        if country is None:
+            return 0
+
+    try:
+        reg_get = subprocess.run(
+            [iw_bin, 'reg', 'get'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'aurora-wifi-regdom: failed to run {iw_bin}: {exc}', file=sys.stderr)
+        return 0
+
+    if reg_get.returncode != 0:
+        print(
+            f'aurora-wifi-regdom: {iw_bin} reg get failed ({reg_get.returncode})',
+            file=sys.stderr,
+        )
+        return 0
+
+    current = parse_global_regdom(reg_get.stdout)
+    if current is None:
+        return 0
+
+    if current == country:
+        return 0
+
+    if not explicit and current != '00':
+        return 0
+
+    if native_setting() or wifi_in_use():
+        return 0
+
+    try:
+        reg_set = subprocess.run(
+            [iw_bin, 'reg', 'set', country],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'aurora-wifi-regdom: failed to run {iw_bin} reg set {country}: {exc}', file=sys.stderr)
+        return 0
+
+    if reg_set.returncode != 0:
+        err = reg_set.stderr.strip()
+        print(
+            f'aurora-wifi-regdom: {iw_bin} reg set {country} failed ({reg_set.returncode}): {err}',
+            file=sys.stderr,
+        )
+
+    return 0
+
+
+def main() -> int:
+    return run()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
