@@ -95,6 +95,8 @@ let
     aurora-rusticl = final.callPackage ./rusticl.nix hostArgs;
     aurora-fex-mesa = x86.callPackage ./pkgs/fex-mesa.nix {
       inherit pin;
+      guest64 = x86;
+      guest32 = x86_32;
       mesa64 = guestMesa x86;
       mesa32 = guestMesa x86_32;
     };
