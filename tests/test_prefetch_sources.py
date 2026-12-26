@@ -101,16 +101,14 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertIn('fex.commit == pin.commit', recipe)
         self.assertNotIn(self.pins['fex-emu']['commit'], recipe)
 
-    def test_proton_vkd3d_uses_root_steam_native_and_fex_vulkan_headers(self):
+    def test_proton_vkd3d_uses_fex_vulkan_headers_and_ntdll_uses_proton_patches(self):
         recipe = (ROOT / 'pkgs/proton/vkd3d-proton.nix').read_text()
         self.assertIn('builtins.readFile ../../sources.json', recipe)
-        self.assertIn('rootPins.aurora-steam-native', recipe)
         self.assertIn('rootPins.fex-emu.extra_sources.Vulkan-Headers', recipe)
-        self.assertNotIn(self.pins['aurora-steam-native']['commit'], recipe)
         ntdll = (ROOT / 'pkgs/proton/ntdll.nix').read_text()
-        self.assertIn('builtins.readFile ../../sources.json', ntdll)
-        self.assertIn('rootPins.aurora-steam-native', ntdll)
-        self.assertNotIn(self.pins['aurora-steam-native']['commit'], ntdll)
+        self.assertIn('source "proton-patches"', ntdll)
+        self.assertIn('wine-win32u-message-poll-yield.patch', ntdll)
+        self.assertIn('wine-share-unaligned-image-sections.patch', ntdll)
 
     def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
