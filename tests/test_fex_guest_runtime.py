@@ -47,11 +47,16 @@ class GuestRuntime(unittest.TestCase):
                 needed = subprocess.check_output(["patchelf", "--print-needed", driver], text=True)
                 expected = "expat.so.1" if symbol.startswith("XML_") else "display-info.so.4"
                 self.assertEqual(needed.strip(), "libaurora-fex-" + expected)
+                # The Vulkan loader can open the ICD by absolute path even
+                # when the guest does not search the layer's lib64 directory.
                 if bits == 64 and os.uname().machine == "x86_64":
                     subprocess.run(
                         [sys.executable, "-c",
                          "import ctypes,sys; assert ctypes.CDLL(sys.argv[1]).probe() == 42",
-                         driver], env=dict(os.environ, LD_LIBRARY_PATH=str(layer)), check=True)
+                         driver], env={}, check=True)
+
+                runpath = subprocess.check_output(["patchelf", "--print-rpath", driver], text=True)
+                self.assertEqual(runpath.strip(), "$ORIGIN")
 
     @unittest.skipUnless(os.uname().machine == "x86_64", "requires x86 multilib compiler")
     def test_64(self):

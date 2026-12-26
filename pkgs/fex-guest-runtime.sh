@@ -19,7 +19,9 @@ bundle() {
   while IFS= read -r -d "" file; do
     needed=$(patchelf --print-needed "$file")
     if grep -Fxq "$soname" <<< "$needed"; then
-      patchelf --replace-needed "$soname" "$private" "$file"
+      # Debian-style guests load the Vulkan ICD by absolute path but
+      # do not search /usr/lib64. Mesa's guest build removed its RPATH.
+      patchelf --replace-needed "$soname" "$private" --set-rpath '$ORIGIN' "$file"
     fi
   done < <(find "$layer" -type f -name '*.so*' -print0)
 }
