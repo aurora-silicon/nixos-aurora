@@ -20,6 +20,7 @@ class GuestRuntime(unittest.TestCase):
             layer = base / "layer"
             libs.mkdir()
             layer.mkdir()
+            (layer / "dri").mkdir()
 
             def build(path, code, *args):
                 subprocess.run(["gcc", f"-m{bits}", "-nostdlib", "-shared", "-fPIC",
@@ -33,6 +34,11 @@ class GuestRuntime(unittest.TestCase):
                 build(layer / (symbol + ".so"),
                       f"extern int {symbol}(void); int probe(void) {{ return {symbol}(); }}",
                       str(libs / name))
+            nested = layer / "dri" / "probe.so"
+            build(nested,
+                  "extern int XML_GetCurrentByteIndex64(void), di_info_parse_edid(void);"
+                  "int probe(void) { return XML_GetCurrentByteIndex64() + di_info_parse_edid(); }",
+                  libs / "libexpat.so.1", libs / "libdisplay-info.so.4")
             subprocess.run(["bash", SCRIPT, layer, libs, libs, str(bits)], check=True)
             for name in ("libexpat.so.1", "libdisplay-info.so.4"):
                 self.assertFalse((layer / name).exists())
@@ -47,16 +53,23 @@ class GuestRuntime(unittest.TestCase):
                 needed = subprocess.check_output(["patchelf", "--print-needed", driver], text=True)
                 expected = "expat.so.1" if symbol.startswith("XML_") else "display-info.so.4"
                 self.assertEqual(needed.strip(), "libaurora-fex-" + expected)
+                runpath = subprocess.check_output(["patchelf", "--print-rpath", driver], text=True)
+                self.assertEqual(runpath.strip(), "$ORIGIN")
+
+            needed = subprocess.check_output(["patchelf", "--print-needed", nested], text=True)
+            self.assertCountEqual(needed.splitlines(), [
+                "libaurora-fex-expat.so.1", "libaurora-fex-display-info.so.4",
+            ])
+            runpath = subprocess.check_output(["patchelf", "--print-rpath", nested], text=True)
+            self.assertEqual(runpath.strip(), "$ORIGIN/..")
+            for driver in layer.rglob("*.so"):
                 # The Vulkan loader can open the ICD by absolute path even
                 # when the guest does not search the layer's lib64 directory.
                 if bits == 64 and os.uname().machine == "x86_64":
                     subprocess.run(
                         [sys.executable, "-c",
-                         "import ctypes,sys; assert ctypes.CDLL(sys.argv[1]).probe() == 42",
-                         driver], env={}, check=True)
-
-                runpath = subprocess.check_output(["patchelf", "--print-rpath", driver], text=True)
-                self.assertEqual(runpath.strip(), "$ORIGIN")
+                         "import ctypes,sys; assert ctypes.CDLL(sys.argv[1]).probe() == int(sys.argv[2])",
+                         driver, "84" if driver == nested else "42"], env={}, check=True)
 
     @unittest.skipUnless(os.uname().machine == "x86_64", "requires x86 multilib compiler")
     def test_64(self):
