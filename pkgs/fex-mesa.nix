@@ -1,6 +1,7 @@
-{ runCommand, binutils, pin, mesa64, mesa32 }:
+{ runCommand, binutils, patchelf, lib, pin, mesa64, mesa32, guest64, guest32 }:
 runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}" {
-  nativeBuildInputs = [ binutils ];
+  nativeBuildInputs = [ binutils patchelf ];
+  allowedReferences = [ "out" ];
   passthru = { inherit (pin) commit; };
 } ''
   mkdir -p $out/usr
@@ -10,6 +11,11 @@ runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}
   # The manifest directory is shared by both guest architectures.
   chmod -R u+w $out/usr/share
   cp -a --update=none ${mesa32}/usr/share/. $out/usr/share/
+  chmod -R u+w $out/usr/lib64 $out/usr/lib
+  bash ${./fex-guest-runtime.sh} $out/usr/lib64 \
+    ${lib.getLib guest64.expat}/lib ${lib.getLib guest64.libdisplay-info}/lib 64
+  bash ${./fex-guest-runtime.sh} $out/usr/lib \
+    ${lib.getLib guest32.expat}/lib ${lib.getLib guest32.libdisplay-info}/lib 32
   echo ${pin.commit} > $out/.aurora-mesa-commit
   # Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; accept whichever it built.
   vulkan_driver() {
