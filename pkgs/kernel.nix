@@ -105,6 +105,7 @@ let
         chmod u+w "$buildRoot/.config"
         bash scripts/kconfig/merge_config.sh -m -O "$buildRoot" \
           "$buildRoot/.config" arch/arm64/configs/asahi.config \
+          ${stableFile ../kernel/hotplug.config} \
           ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
@@ -123,6 +124,7 @@ let
         python3 ${stableFile ../kernel/validate-config.py} arch/arm64/configs/asahi.config \
           ${stableFile ../kernel/nixos.config}${lib.optionalString (optionalRequests != [ ]) " \"$TMPDIR/aurora-kernel-optional.config\""}${lib.optionalString (requests != [ ]) " ${requiredOverrides}"} "$buildRoot/.config"
         python3 ${stableFile ../kernel/check-required.py} "$buildRoot/.config"
+        python3 ${stableFile ../kernel/check-hotplug-config.py} ${stableFile ../kernel/hotplug.config} "$buildRoot/.config"
         grep -qx 'CONFIG_RUST=y' "$buildRoot/.config"
         grep -qx 'CONFIG_ARM64_16K_PAGES=y' "$buildRoot/.config"
         ctxr=false

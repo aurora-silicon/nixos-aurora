@@ -112,6 +112,15 @@ class SharedDistributionConfig(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_hotplug_peripheral_gate_is_wired_and_passes(self):
+        kernel_nix = (ROOT / "pkgs/kernel.nix").read_text()
+        self.assertIn("../kernel/hotplug.config", kernel_nix)
+        self.assertIn("../kernel/check-hotplug-config.py", kernel_nix)
+        result = subprocess.run([sys.executable, str(ROOT / "kernel/check-hotplug-config.py"),
+                                 str(ROOT / "kernel/hotplug.config"), str(ROOT / "kernel/config")],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_drm_aurora_coexists_with_drm_asahi(self):
         config = config_values(ROOT / "kernel/config")
         self.assertEqual(config.get("CONFIG_DRM_AURORA"), "m")
