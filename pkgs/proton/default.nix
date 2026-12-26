@@ -31,7 +31,6 @@ stdenvNoCC.mkDerivation {
     diff -u original-symbols patched-symbols
     python3 ${./verify-fex-wine.py} files/lib/wine ${fexWine}/lib/wine ${patchedNtdll}/lib/winepulse.so \
       --win32u ${patchedNtdll}/lib/win32u.so \
-      --wineserver ${patchedNtdll}/bin/wineserver \
       --vkd3d ${vkd3dProton}/lib/wine/vkd3d-proton/aarch64-windows
     mkdir -p "$out"
     cp -a . "$out/"
@@ -39,7 +38,6 @@ stdenvNoCC.mkDerivation {
     cp ${patchedNtdll}/lib/ntdll.so "$out/$original"
     install -m755 ${patchedNtdll}/lib/winepulse.so "$out/files/lib/wine/aarch64-unix/winepulse.so"
     install -m755 ${patchedNtdll}/lib/win32u.so "$out/files/lib/wine/aarch64-unix/win32u.so"
-    install -m755 ${patchedNtdll}/bin/wineserver "$out/files/bin-arm64/wineserver"
     for name in libarm64ecfex libwow64fex; do
       for path in "aarch64-windows/$name.dll" "aarch64-unix/$name.so"; do
         install -m755 "${fexWine}/lib/wine/$path" "$out/files/lib/wine/$path"
@@ -57,10 +55,6 @@ stdenvNoCC.mkDerivation {
     install -m644 ${./wine-pulse-cap-8ch.patch} "$out/aurora-wine-pulse-cap-8ch.patch"
     install -m644 ${patchedNtdll}/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch \
       "$out/aurora-wine-win32u-vulkan-vr-ext-null-guard.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-win32u-message-poll-yield.patch \
-      "$out/aurora-wine-win32u-message-poll-yield.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-share-unaligned-image-sections.patch \
-      "$out/aurora-wine-share-unaligned-image-sections.patch"
     install -m644 ${patchedNtdll}/share/doc/wine-arm64-yield-spin-backoff.patch \
       "$out/aurora-wine-arm64-yield-spin-backoff.patch"
     install -m644 ${patchedNtdll}/share/licenses/LGPL-2.1 "$out/aurora-wine-LGPL-2.1"

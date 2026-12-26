@@ -413,6 +413,12 @@ class CompareTests(unittest.TestCase):
                           'commits': [{'sha': B, 'subject': 'subject'}]})
         self.assertEqual([c[1] for c in calls], ['repos/o/r/compare/' + A + '...' + B])
 
+    def test_a_published_build_is_compared_on_its_tag(self):
+        # The shared kernel's tag stays on its commit while main moves on.
+        run, calls = self.runner(RuntimeError(self.DIFF_ERROR), self.branch(B, 'BEHIND', 0, 1, history=[B, A]))
+        self.assertEqual(lib.compare('o/r', A, B, branch='refs/tags/dist-1', run=run)['status'], 'ahead')
+        self.assertIn('ref=refs/tags/dist-1', calls[1])
+
     def test_an_unavailable_diff_is_compared_on_the_branch_in_reverse(self):
         C = 'c' * 40
         # The branch at B is two commits ahead of the pin A: GraphQL reports A behind.

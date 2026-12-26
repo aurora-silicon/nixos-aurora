@@ -165,7 +165,7 @@ let
         printf '%s\n' ${lib.escapeShellArg (finalAttrs.src.rev or "unknown")} > "$out/aurora-source-commit"
       '';
     });
-in lib.makeOverridable buildKernel {
+  defaults = {
   pname = "linux-aurora";
   inherit (pin) version;
   modDirVersion = kernelRelease;
@@ -196,4 +196,16 @@ in lib.makeOverridable buildKernel {
     efiBootStub = (baseConfig.CONFIG_EFI_STUB or "n") == "y";
   };
   inherit kernelPatches;
-}
+  };
+  # NixOS sets these for every kernel; neither changes a kernel without patches.
+  changes = args: builtins.removeAttrs args [ "features" "randstructSeed" ] // { rev = args.src.rev or null; };
+  # Any other override (a patch, an option, a source) compiles the kernel.
+  selectKernel = args:
+    if pin ? payload_release && kernelPatches == [ ] && changes args == changes defaults
+    then callPackage ./kernel-shared.nix {
+      compiled = buildKernel (args // { modDirVersion = pin.payload_release; });
+      fromSource = lib.makeOverridable buildKernel defaults;
+      inherit pin src;
+    }
+    else buildKernel args;
+in lib.makeOverridable selectKernel defaults

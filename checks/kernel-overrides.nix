@@ -1,7 +1,10 @@
 { pkgs }:
 let
   inherit (pkgs) lib;
-  base = pkgs.linux-asahi.kernel;
+  default = pkgs.linux-asahi.kernel;
+  # Every override compiles the kernel (pkgs/kernel.nix), so they are tested
+  # against the compiled one and not the build shared by every distribution.
+  base = default.fromSource or default;
   revision = "1111111111111111111111111111111111111111";
   sourceOverride = base.override { src = base.src // { rev = revision; }; };
   attrsSourceOverride = base.overrideAttrs { src = base.src // { rev = revision; }; };
@@ -187,6 +190,15 @@ let
   '';
 
 in
+assert lib.assertMsg (!(default ? fromSource)
+  || (!default.auroraModuleCertificates && structured.auroraModuleCertificates
+    && (default.override { inherit (structured) kernelPatches; }).drvPath == structured.drvPath
+    && (default.override { features.auroraTest = true; }).drvPath == default.drvPath
+    && (default.override { src = base.src // { rev = revision; }; }).auroraModuleCertificates))
+  "The shared kernel build must be used unchanged, and any override must compile the kernel";
+assert lib.assertMsg (default.auroraSourceCommit == default.src.rev
+  && (manifest default).kernelCommit == default.src.rev)
+  "The packaged kernel and parity manifest must identify their source";
 assert lib.assertMsg (lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.makeFlags
   && lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.commonMakeFlags)
   "In-tree and external modules must use the same deterministic signing command";

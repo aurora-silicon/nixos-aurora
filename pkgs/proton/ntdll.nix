@@ -23,9 +23,15 @@
   vulkan-loader,
 }:
 let
+  rootPins = builtins.fromJSON (builtins.readFile ../../sources.json);
   pin = builtins.fromJSON (builtins.readFile ./sources.json);
   source = name: fetchurl pin.archives.${name};
-  protonPatchesArchive = source "proton-patches";
+  steamNativePin = rootPins.aurora-steam-native;
+  steamNativeArchive = fetchurl {
+    name = "aurora-steam-native-${steamNativePin.commit}.tar.gz";
+    url = steamNativePin.source_url;
+    hash = steamNativePin.nix_hash;
+  };
   vkXml = source "vk-xml";
   videoXml = source "video-xml";
   geSource = source "ge-source";
@@ -67,16 +73,12 @@ stdenv.mkDerivation {
     cd "$wineSource"
     patch -Np1 < ${./wine-sve-guard.patch}
     patch -Np1 < ${./wine-pulse-cap-8ch.patch}
-    patchDir="aurora-steam-native-${pin.proton_patches_commit}/proton"
-    tar -xzf ${protonPatchesArchive} -C "$TMPDIR" --strip-components=2 \
+    patchDir="aurora-steam-native-${steamNativePin.commit}/proton"
+    tar -xzf ${steamNativeArchive} -C "$TMPDIR" --strip-components=2 \
       "$patchDir/wine-win32u-vulkan-vr-ext-null-guard.patch" \
-      "$patchDir/wine-win32u-message-poll-yield.patch" \
-      "$patchDir/wine-share-unaligned-image-sections.patch" \
       "$patchDir/wine-arm64-yield-spin-backoff.patch" \
       "$patchDir/test-yield-spin-backoff.sh" "$patchDir/yield-spin-backoff-test.c"
     patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-message-poll-yield.patch"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-share-unaligned-image-sections.patch"
     patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-arm64-yield-spin-backoff.patch"
     bash "$TMPDIR/test-yield-spin-backoff.sh" "$wineSource"
     perl tools/make_requests
@@ -103,37 +105,29 @@ stdenv.mkDerivation {
   '';
   buildPhase = ''
     runHook preBuild
-    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so \
-      dlls/win32u/win32u.so server/wineserver
+    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so dlls/win32u/win32u.so
     runHook postBuild
   '';
   installPhase = ''
-    mkdir -p "$out/lib" "$out/bin"
+    mkdir -p "$out/lib"
     cp dlls/ntdll/ntdll.so "$out/lib/ntdll.so"
     cp dlls/winepulse.drv/winepulse.so "$out/lib/winepulse.so"
     cp dlls/win32u/win32u.so "$out/lib/win32u.so"
-    install -m755 server/wineserver "$out/bin/wineserver"
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
     install -Dm644 "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch" \
       "$out/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch"
-    install -Dm644 "$TMPDIR/wine-win32u-message-poll-yield.patch" \
-      "$out/share/doc/wine-win32u-message-poll-yield.patch"
-    install -Dm644 "$TMPDIR/wine-share-unaligned-image-sections.patch" \
-      "$out/share/doc/wine-share-unaligned-image-sections.patch"
     install -Dm644 "$TMPDIR/wine-arm64-yield-spin-backoff.patch" \
       "$out/share/doc/wine-arm64-yield-spin-backoff.patch"
-    patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so" \
-      "$out/lib/win32u.so" "$out/bin/wineserver"
-    patchelf --set-interpreter /lib/ld-linux-aarch64.so.1 "$out/bin/wineserver"
+    patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so" "$out/lib/win32u.so"
     # Nix glibc links -pthread to a compatibility DSO. GE and our glibc
     # resolve the pthread symbols in libc. Keep GE's exact dependency set.
-    for target in "$out/lib/winepulse.so" "$out/lib/win32u.so" "$out/bin/wineserver"; do
-      LC_ALL=C readelf --version-info --wide "$target" > "$(basename "$target").versions"
-      if grep -Fq 'File: libpthread.so.0' "$(basename "$target").versions"; then
-        echo "$target requires versioned symbols from libpthread.so.0" >&2
+    for lib in winepulse.so win32u.so; do
+      LC_ALL=C readelf --version-info --wide "$out/lib/$lib" > "$lib.versions"
+      if grep -Fq 'File: libpthread.so.0' "$lib.versions"; then
+        echo "$lib requires versioned symbols from libpthread.so.0" >&2
         exit 1
       fi
-      patchelf --remove-needed libpthread.so.0 "$target"
+      patchelf --remove-needed libpthread.so.0 "$out/lib/$lib"
     done
     for soname in libfreetype.so.6 libfontconfig.so.1 libdbus-1.so.3 libEGL.so.1 libvulkan.so.1 liblsteamclient_overlay_bridge.so.1; do
       grep -aFq "$soname" "$out/lib/win32u.so"

@@ -9,6 +9,7 @@ See docs/updates.md.
 """
 from pathlib import Path
 import configparser
+import hashlib
 import os
 import json
 import subprocess
@@ -28,7 +29,7 @@ RECIPES = {'kernel-aurora': 'kernel', 'aura': 'aura', 'mesa-aurora': 'mesa',
            'aurora-speaker-upgrade': 'speaker-upgrade', 'camera-denoise': 'camera-denoise'}
 KINDS = {'kernel-aurora': 'kernel', 'mesa-aurora': 'mesa'}
 CI_WORKFLOWS = ['checks.yml']
-PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json',
+PATCH_PATHS = [r'sources\.json', r'kernel/provenance\.json', r'kernel/config',
                r'locks/aura\.Cargo\.lock', r'locks/speakerguardd-v2\.Cargo\.lock']
 # Files that record a source commit outside sources.json.
 COMMIT_FILES = {'kernel-aurora': ['kernel/provenance.json'], 'aura': [], 'mesa-aurora': [],
@@ -82,12 +83,27 @@ def refresh_fex_submodules(root, item):
     return notes
 
 
+def refresh_kernel_config(root, item):
+    """kernel/config is the configuration of the shared build; NixOS reads its options at evaluation."""
+    payload = item['payload']
+    path = Path(item['archive_path']).parent / f'kernel-dist-{payload["payload_release"]}.tar.xz'
+    lib.download([payload['payload_url']], path, sha256=payload['payload_sha256'], token=os.environ.get('GH_TOKEN'))
+    config = lib.read_members(path, ['config'])['config']
+    (root / 'kernel/config').write_bytes(config)
+    provenance = json.loads((root / 'kernel/provenance.json').read_text())
+    provenance['config_upstream'].update(release=f'dist-{payload["payload_release"]}',
+                                         config_sha256=hashlib.sha256(config).hexdigest())
+    (root / 'kernel/provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
+
+
 def update_recipe(root, item, today):
     key = item['key']
     notes = []
     for name in COMMIT_FILES[key]:
         path = root / name
         path.write_text(tl.replace_commit(path.read_text(), item['old'], item['new']))
+    if key == 'kernel-aurora':
+        refresh_kernel_config(root, item)
     if key in CARGO_LOCKS:
         inner, target = CARGO_LOCKS[key]
         found = lib.read_members(item['archive_path'], [inner])

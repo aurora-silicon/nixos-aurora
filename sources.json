@@ -1,12 +1,15 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "1ce5def3908e21552866975449f133e45f7e7183",
-    "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/1ce5def3908e21552866975449f133e45f7e7183",
-    "archive_root": "linux-1ce5def3908e21552866975449f133e45f7e7183",
-    "sha256": "273f343d16ac2065d9fe7f727e559ec8dfc6b9345aac58ca855398eb0fb9fb6b",
-    "nix_hash": "sha256-Jz80PRasIGXZ/n9yflWeyN/GuTRarFjKhVOY6w+5+2s="
+    "commit": "de3d42b76e4f3aaf6b47159955504a79853859b9",
+    "version": "7.4.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/de3d42b76e4f3aaf6b47159955504a79853859b9",
+    "archive_root": "linux-de3d42b76e4f3aaf6b47159955504a79853859b9",
+    "sha256": "04f7950886348d1c9a8e29658d52ed872f1a36d72fa537b76b10508f9eb2a5b0",
+    "nix_hash": "sha256-BPeVCIY0jRyajilljVLthy8aNtcvpTe3axBQj56ypbA=",
+    "payload_release": "7.4.0-aurora22",
+    "payload_url": "https://github.com/aurora-silicon/linux/releases/download/dist-release-7.4.0-aurora22/kernel-dist-7.4.0-aurora22.tar.xz",
+    "payload_sha256": "8c301d9dee6841405a8d73ede4d680ae0c8b30d3717b520d14f2ba459724d78d"
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
@@ -361,13 +364,13 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
-    "archive_root": "fex-22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
-    "sha256": "061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c",
+    "commit": "aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
+    "archive_root": "fex-aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
+    "sha256": "cfc76c3c1650b79f4422e91adc7611493df547c90f3a852fbedaede0b19e3081",
     "version": "2610",
-    "nix_hash": "sha256-Bhypij74t9nEo8xVlDRZ2HkmMxMNLQmx6qBXJUlP6Hw=",
-    "submodules_commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "nix_hash": "sha256-z8dsPBZQt59EIuka3HYRST31R8kPOoUvvtrt4LGeMIE=",
+    "submodules_commit": "aa9bc3c5009a4b69dda18cac7a321c9ff74aba97",
     "extra_sources": {
       "cpp-optparse": {
         "repository": "https://github.com/Sonicadvance1/cpp-optparse",

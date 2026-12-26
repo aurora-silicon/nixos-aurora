@@ -214,7 +214,7 @@ def compare(slug, base, head, branch=None, run=gh):
 
     The REST comparison also builds the diff, which GitHub refuses for a large
     range. When `head` is the tip of `branch`, the branch's GraphQL comparison
-    gives the same relation without one.
+    gives the same relation without one. `branch` may also be a full tag ref.
     """
     if base == head:
         return {'status': 'identical', 'ahead_by': 0, 'behind_by': 0, 'commits': []}
@@ -248,8 +248,9 @@ def compare_on_branch(slug, base, head, branch, run=gh):
     ahead, which is close to the REST list without being exact.
     """
     owner, name = slug.split('/')
+    qualified = branch if branch.startswith('refs/') else f'refs/heads/{branch}'
     output = run('api', 'graphql', '-f', f'query={COMPARE_ON_BRANCH}', '-f', f'owner={owner}',
-                 '-f', f'name={name}', '-f', f'ref=refs/heads/{branch}', '-f', f'base={base}').stdout
+                 '-f', f'name={name}', '-f', f'ref={qualified}', '-f', f'base={base}').stdout
     ref = (json.loads(output).get('data') or {}).get('repository', {}).get('ref')
     if not ref:
         raise RuntimeError(f'{slug}: branch {branch} not found')
