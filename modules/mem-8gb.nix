@@ -78,7 +78,7 @@ in
     };
 
     systemd.units."systemd-journald.service" = {
-      overrideStrategy = "asDropin";
+      overrideStrategy = "asDropinIfExists";
       text = ''
         [Unit]
         Wants=aurora-journald-8gb.service
@@ -91,7 +91,7 @@ in
     systemd.user.units = lib.genAttrs
       [ "kde-baloo.service" "localsearch-3.service" "tracker-miner-fs-3.service" ]
       (_: {
-        overrideStrategy = "asDropin";
+        overrideStrategy = "asDropinIfExists";
         text = indexerDropinText;
       });
   };
