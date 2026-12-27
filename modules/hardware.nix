@@ -310,7 +310,8 @@ in
     (lib.mkIf cfg.firmware.enable {
       hardware.enableRedistributableFirmware = lib.mkDefault true;
       hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
-      hardware.firmware = [ avdFirmware ];
+      # A host may already supply the same AVD filenames (see platform.nix).
+      hardware.firmware = lib.mkBefore [ avdFirmware ];
       boot.kernelParams = [ "firmware_class.path=/run/aurora-firmware/vendorfw" ];
       system.activationScripts.auroraFirmwarePath = lib.mkIf config.boot.kernel.enable {
         deps = [ "udevd" ];
