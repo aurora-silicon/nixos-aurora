@@ -191,6 +191,8 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Survive a graphics reset that leaves KWin without a shader
+        ./patches/kwin-opengl-guard-null-shader-after-reset.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
