@@ -84,6 +84,17 @@ let
             && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled - - - - always" (package.text or "")
             && lib.hasInfix "w- /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none - - - - 256" (package.text or ""))
             config.systemd.tmpfiles.packages;
+        "low-RAM (<= 9 GiB) memory diet tunes mTHP, glibc arenas, volatile journald, and desktop indexers, as on Fedora, ALARM and Debian" =
+          config.systemd.services.aurora-mem-8gb.enable
+          && config.systemd.services.aurora-mem-8gb.unitConfig.ConditionMemory == "<=9G"
+          && config.systemd.services.aurora-journald-8gb.enable
+          && config.systemd.services.aurora-journald-8gb.unitConfig.ConditionMemory == "<=9G"
+          && config.environment.etc ? "systemd/system-environment-generators/50-aurora-mem-8gb"
+          && config.environment.etc ? "systemd/user-environment-generators/50-aurora-mem-8gb"
+          && lib.all (unit:
+            builtins.hasAttr unit config.systemd.user.units
+            && lib.hasInfix "ConditionMemory=|>9G" config.systemd.user.units.${unit}.text)
+            [ "kde-baloo.service" "localsearch-3.service" "tracker-miner-fs-3.service" ];
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
         "internal Apple Silicon system and APFS partitions are hidden from udisks2 on every profile, as on Fedora and ALARM" =
