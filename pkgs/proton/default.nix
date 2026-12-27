@@ -24,11 +24,15 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     original=files/lib/wine/aarch64-unix/ntdll.so
+    originalDll=files/lib/wine/aarch64-windows/ntdll.dll
     test -f "$original"
+    test -f "$originalDll"
     # Refuse to combine Wine builds with different exported interfaces.
     nm -D --defined-only --format=posix "$original" | awk '{print $1}' | sort > original-symbols
     nm -D --defined-only --format=posix ${patchedNtdll}/lib/ntdll.so | awk '{print $1}' | sort > patched-symbols
     diff -u original-symbols patched-symbols
+    python3 ${patchedNtdll}/share/aurora/verify-ntdll.py \
+      "$originalDll" ${patchedNtdll}/lib/ntdll.dll
     python3 ${./verify-fex-wine.py} files/lib/wine ${fexWine}/lib/wine ${patchedNtdll}/lib/winepulse.so \
       --win32u ${patchedNtdll}/lib/win32u.so \
       --wineserver ${patchedNtdll}/bin/wineserver \
@@ -37,6 +41,7 @@ stdenvNoCC.mkDerivation {
     cp -a . "$out/"
     chmod u+w "$out/$original"
     cp ${patchedNtdll}/lib/ntdll.so "$out/$original"
+    install -m755 ${patchedNtdll}/lib/ntdll.dll "$out/$originalDll"
     install -m755 ${patchedNtdll}/lib/winepulse.so "$out/files/lib/wine/aarch64-unix/winepulse.so"
     install -m755 ${patchedNtdll}/lib/win32u.so "$out/files/lib/wine/aarch64-unix/win32u.so"
     install -m755 ${patchedNtdll}/bin/wineserver "$out/files/bin-arm64/wineserver"
@@ -55,14 +60,9 @@ stdenvNoCC.mkDerivation {
     rm "$out/original-symbols" "$out/patched-symbols"
     install -Dm644 ${./wine-sve-guard.patch} "$out/aurora-wine-sve-guard.patch"
     install -m644 ${./wine-pulse-cap-8ch.patch} "$out/aurora-wine-pulse-cap-8ch.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch \
-      "$out/aurora-wine-win32u-vulkan-vr-ext-null-guard.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-win32u-message-poll-yield.patch \
-      "$out/aurora-wine-win32u-message-poll-yield.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-share-unaligned-image-sections.patch \
-      "$out/aurora-wine-share-unaligned-image-sections.patch"
-    install -m644 ${patchedNtdll}/share/doc/wine-arm64-yield-spin-backoff.patch \
-      "$out/aurora-wine-arm64-yield-spin-backoff.patch"
+    for patchName in ${lib.escapeShellArgs (map builtins.baseNameOf patchedNtdll.protonPatches)}; do
+      install -m644 "${patchedNtdll}/share/doc/$patchName" "$out/aurora-$patchName"
+    done
     install -m644 ${patchedNtdll}/share/licenses/LGPL-2.1 "$out/aurora-wine-LGPL-2.1"
     install -m644 ${fexWine}/share/licenses/FEX-LICENSE "$out/aurora-fex-LICENSE"
     install -m644 ${vkd3dProton}/share/licenses/vkd3d-proton-LICENSE "$out/aurora-vkd3d-proton-LICENSE"
