@@ -77,13 +77,7 @@ in
       };
     };
 
-    systemd.units."systemd-journald.service" = {
-      overrideStrategy = "asDropinIfExists";
-      text = ''
-        [Unit]
-        Wants=aurora-journald-8gb.service
-      '';
-    };
+    systemd.services.systemd-journald.wants = [ "aurora-journald-8gb.service" ];
 
     environment.etc."systemd/system-environment-generators/50-aurora-mem-8gb".source = envGenerator;
     environment.etc."systemd/user-environment-generators/50-aurora-mem-8gb".source = envGenerator;
