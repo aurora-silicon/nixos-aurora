@@ -63,6 +63,7 @@ NEEDS = {
     'attestation-client': ['aurora-secboot'],
     'attestation-verifier': ['aurora-secboot'],
     'cec': ['aurora-cec'],
+    'memory-pager': ['aurora-memory-pager'],
     'control': ['aurora-control'],
     'libinput': [],  # overlay.nix pins both the release and patch archive directly
     'libfprint': ['libfprint'],
