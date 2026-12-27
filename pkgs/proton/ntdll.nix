@@ -1,5 +1,6 @@
 # Reproduce the exact Wine preparation for the GE release; see README.md.
 {
+  lib,
   stdenv,
   fetchurl,
   autoconf,
@@ -8,6 +9,7 @@
   perl,
   python3,
   pkg-config,
+  autoPatchelfHook,
   patchelf,
   clang-unwrapped,
   lld,
@@ -26,18 +28,72 @@ let
   pin = builtins.fromJSON (builtins.readFile ./sources.json);
   source = name: fetchurl pin.archives.${name};
   protonPatchesArchive = source "proton-patches";
+  llvmMingw = source "llvm-mingw";
   vkXml = source "vk-xml";
   videoXml = source "video-xml";
   geSource = source "ge-source";
   wineStaging = source "wine-staging";
   restoreConfigure = source "restore-configure";
+  patchDir = "aurora-steam-native-${pin.proton_patches_commit}/proton";
+  # Applied in exact order on the GE-Proton11-9 prepared Wine tree after
+  # wine-sve-guard.patch and wine-pulse-cap-8ch.patch.
+  # wine-arm64-alert-adaptive-spin.patch requires wine-arm64-alert-futex.patch first.
+  # wine-arm64ec-exception-record.patch is omitted on GE-Proton11-9: this Wine
+  # tree predates fc0d79cf5b and already agrees on the 0xcd0 exception frame
+  # offset on both ARM64EC and x64 (see arm64ec-exception-record.md).
+  protonPatches = [
+    "wine-win32u-vulkan-vr-ext-null-guard.patch"
+    "wine-win32u-message-poll-yield.patch"
+    "wine-share-unaligned-image-sections.patch"
+    "wine-arm64-yield-spin-backoff.patch"
+    # Unix-side ARM64 ntdll patches (aurora-steam-native#50):
+    "wine-arm64-alert-futex.patch"
+    "wine-arm64-alert-adaptive-spin.patch"
+    "wine-arm64-slim-syscall-dispatcher.patch"
+    "wine-ntdll-virtual-query-seqlock.patch"
+    "wine-uninterrupted-section-abort.patch"
+    # PE-side ARM64X ntdll patches (aurora-steam-native#51):
+    "wine-arm64-el0-qpc.patch"
+    "ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch"
+    "wine-ntdll-unwind-seqlock-cache.patch"
+  ];
+  protonExtract = protonPatches ++ [
+    "test-yield-spin-backoff.sh"
+    "yield-spin-backoff-test.c"
+    "ge-proton11-9/verify-ntdll.py"
+  ];
 in
 stdenv.mkDerivation {
   pname = "aurora-proton-sme-ntdll";
   inherit (pin) version;
   src = source "wine";
-  nativeBuildInputs = [ autoconf bison flex perl python3 pkg-config patchelf clang-unwrapped lld llvm util-linux ];
-  buildInputs = [ libpulseaudio alsa-lib udev freetype fontconfig dbus libglvnd vulkan-loader ];
+  nativeBuildInputs = [
+    autoconf
+    bison
+    flex
+    perl
+    python3
+    pkg-config
+    autoPatchelfHook
+    patchelf
+    clang-unwrapped
+    lld
+    llvm
+    util-linux
+  ];
+  buildInputs = [
+    stdenv.cc.cc.lib
+    libpulseaudio
+    alsa-lib
+    udev
+    freetype
+    fontconfig
+    dbus
+    libglvnd
+    vulkan-loader
+  ];
+  dontAutoPatchelf = true;
+  dontStrip = true;
   configurePhase = ''
     runHook preConfigure
     export XDG_CACHE_HOME="$TMPDIR/cache"
@@ -67,25 +123,29 @@ stdenv.mkDerivation {
     cd "$wineSource"
     patch -Np1 < ${./wine-sve-guard.patch}
     patch -Np1 < ${./wine-pulse-cap-8ch.patch}
-    patchDir="aurora-steam-native-${pin.proton_patches_commit}/proton"
-    tar -xzf ${protonPatchesArchive} -C "$TMPDIR" --strip-components=2 \
-      "$patchDir/wine-win32u-vulkan-vr-ext-null-guard.patch" \
-      "$patchDir/wine-win32u-message-poll-yield.patch" \
-      "$patchDir/wine-share-unaligned-image-sections.patch" \
-      "$patchDir/wine-arm64-yield-spin-backoff.patch" \
-      "$patchDir/test-yield-spin-backoff.sh" "$patchDir/yield-spin-backoff-test.c"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-win32u-message-poll-yield.patch"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-share-unaligned-image-sections.patch"
-    patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/wine-arm64-yield-spin-backoff.patch"
-    bash "$TMPDIR/test-yield-spin-backoff.sh" "$wineSource"
+    mkdir -p "$TMPDIR/proton-patches"
+    tar -xzf ${protonPatchesArchive} -C "$TMPDIR/proton-patches" --strip-components=2 \
+      ${lib.escapeShellArgs (map (p: "${patchDir}/${p}") protonExtract)}
+    for p in ${lib.escapeShellArgs protonPatches}; do
+      patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/proton-patches/$p"
+    done
+    bash "$TMPDIR/proton-patches/test-yield-spin-backoff.sh" "$wineSource"
     perl tools/make_requests
     perl tools/make_specfiles
     (cd dlls/winevulkan && python3 make_vulkan -x ${vkXml} -X ${videoXml})
     autoreconf -if
+    # Patch only Linux host tools and their libraries, leaving the Windows SDK intact.
+    mingw="$TMPDIR/llvm-mingw"
+    mkdir "$mingw"
+    tar -xf ${llvmMingw} --strip-components=1 -C "$mingw"
+    patchShebangs --build "$mingw/bin"
+    autoPatchelf --no-recurse "$mingw/bin" "$mingw/lib"
+    # Append llvm-mingw after Nix's stdenv so Unix libraries keep Nix's compiler
+    # while Wine configure finds *-w64-mingw32-clang for ARM64X PE ntdll.dll.
+    export PATH="$PATH:$mingw/bin"
     mkdir build
     cd build
-    ../configure --enable-archs=aarch64 --disable-tests --without-x --without-wayland \
+    ../configure --enable-archs=arm64ec,aarch64 --disable-tests --without-x --without-wayland \
       --with-freetype --with-fontconfig --with-dbus --with-opengl --with-vulkan \
       --with-pulse --with-udev --with-alsa
     for macro in \
@@ -103,25 +163,23 @@ stdenv.mkDerivation {
   '';
   buildPhase = ''
     runHook preBuild
-    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so \
-      dlls/win32u/win32u.so server/wineserver
+    make -j "$NIX_BUILD_CORES" dlls/ntdll/ntdll.so dlls/ntdll/aarch64-windows/ntdll.dll \
+      dlls/winepulse.drv/winepulse.so dlls/win32u/win32u.so server/wineserver
     runHook postBuild
   '';
   installPhase = ''
     mkdir -p "$out/lib" "$out/bin"
     cp dlls/ntdll/ntdll.so "$out/lib/ntdll.so"
+    cp dlls/ntdll/aarch64-windows/ntdll.dll "$out/lib/ntdll.dll"
     cp dlls/winepulse.drv/winepulse.so "$out/lib/winepulse.so"
     cp dlls/win32u/win32u.so "$out/lib/win32u.so"
     install -m755 server/wineserver "$out/bin/wineserver"
     install -Dm644 ../COPYING.LIB "$out/share/licenses/LGPL-2.1"
-    install -Dm644 "$TMPDIR/wine-win32u-vulkan-vr-ext-null-guard.patch" \
-      "$out/share/doc/wine-win32u-vulkan-vr-ext-null-guard.patch"
-    install -Dm644 "$TMPDIR/wine-win32u-message-poll-yield.patch" \
-      "$out/share/doc/wine-win32u-message-poll-yield.patch"
-    install -Dm644 "$TMPDIR/wine-share-unaligned-image-sections.patch" \
-      "$out/share/doc/wine-share-unaligned-image-sections.patch"
-    install -Dm644 "$TMPDIR/wine-arm64-yield-spin-backoff.patch" \
-      "$out/share/doc/wine-arm64-yield-spin-backoff.patch"
+    install -Dm644 "$TMPDIR/proton-patches/ge-proton11-9/verify-ntdll.py" \
+      "$out/share/aurora/verify-ntdll.py"
+    for p in ${lib.escapeShellArgs protonPatches}; do
+      install -Dm644 "$TMPDIR/proton-patches/$p" "$out/share/doc/$(basename "$p")"
+    done
     patchelf --remove-rpath "$out/lib/ntdll.so" "$out/lib/winepulse.so" \
       "$out/lib/win32u.so" "$out/bin/wineserver"
     patchelf --set-interpreter /lib/ld-linux-aarch64.so.1 "$out/bin/wineserver"
@@ -139,5 +197,5 @@ stdenv.mkDerivation {
       grep -aFq "$soname" "$out/lib/win32u.so"
     done
   '';
-  dontStrip = true;
+  passthru = { inherit protonPatches; };
 }
