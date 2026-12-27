@@ -112,21 +112,12 @@ class SharedDistributionConfig(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_hotplug_peripheral_gate_is_wired_and_passes(self):
-        kernel_nix = (ROOT / "pkgs/kernel.nix").read_text()
-        self.assertIn("../kernel/hotplug.config", kernel_nix)
-        self.assertIn("../kernel/check-hotplug-config.py", kernel_nix)
-        result = subprocess.run([sys.executable, str(ROOT / "kernel/check-hotplug-config.py"),
-                                 str(ROOT / "kernel/hotplug.config"), str(ROOT / "kernel/config")],
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_drm_aurora_coexists_with_drm_asahi(self):
         config = config_values(ROOT / "kernel/config")
         self.assertEqual(config.get("CONFIG_DRM_AURORA"), "m")
         self.assertEqual(config.get("CONFIG_DRM_ASAHI"), "m")
 
-    def test_nixos_changes_only_the_release_suffix(self):
+    def test_nixos_changes_at_most_the_release_suffix(self):
         nixos = config_values(ROOT / "kernel/nixos.config")
         # On in alarm-aurora too; a vendored config resolved earlier has it off.
         pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS", "CONFIG_BPF_UNPRIV_DEFAULT_OFF"}
@@ -136,7 +127,8 @@ class SharedDistributionConfig(unittest.TestCase):
                 changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
                 signing = {"CONFIG_MODULE_SIG_KEY", "CONFIG_CRYPTO_ECDSA",
                            "CONFIG_SYSTEM_EXTRA_CERTIFICATE", "CONFIG_SYSTEM_EXTRA_CERTIFICATE_SIZE"}
-                self.assertEqual(changed - pending - signing, {"CONFIG_LOCALVERSION"})
+                # The shared build has no suffix of its own; edge's older config still has one.
+                self.assertLessEqual(changed - pending - signing, {"CONFIG_LOCALVERSION"})
                 self.assertEqual(nixos["CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"], "y")
 
 

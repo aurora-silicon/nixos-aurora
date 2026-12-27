@@ -4,9 +4,16 @@ Every supported Mac uses the same source-pinned Apple hardware fragment. A
 retained distribution base supplies desktop/security/filesystem/peripheral
 policy; a device name never selects a different kernel configuration.
 
+The default kernel package compiles nothing. It unpacks the kernel that the
+linux repository's `kernel-dist` workflow builds once for every distribution,
+and checks each module's signature against the one certificate that comes with
+it. `kernel/config` is that build's resolved configuration. Overriding the
+kernel (patches, extra configuration, another source) builds from source with
+`kernel/config` plus `nixos.config`, as does `kernel.fromSource`.
+
 | Configuration input | Before | After |
 | --- | --- | --- |
-| Shared hardware | ALARM resolved snapshot plus local common copy | Canonical ALARM resolved snapshot; strict source-fragment validation |
+| Shared hardware | ALARM resolved snapshot plus local common copy | Resolved configuration of the shared kernel build; strict source-fragment validation |
 | Per-device fragments | None | None |
 | Local common hardware copy | 80 requests in `common.config` | Removed; generic peripheral policy retained in the distro base |
 | Distribution policy | Full distro base + `nixos.config` | Retained |
@@ -40,13 +47,13 @@ KUnit options added by these source changes are test options, not hardware
 admission switches. Configuration resolution and source checks do not prove
 device boot, runtime PM, encoding, radio or tunnel operation.
 
-NixOS continues DJ's [#51](https://github.com/aurora-silicon/nixos-aurora/pull/51)
-resolved-config inheritance. ALARM is the configuration authority: NixOS
-vendors its committed resolved snapshot with the exact ALARM commit, kernel
-pin and SHA256, then applies only `nixos.config`. It validates the matching
-kernel fragment, but does not merge a separate hardware overlay. A source
-pin change requires a refreshed ALARM snapshot; evaluation rejects stale
-kernel provenance or a changed snapshot hash.
+The linux repository is the configuration authority: `kernel/config` comes from
+the pinned `dist-<release>` payload, recorded with its commit and SHA256 in
+`kernel/provenance.json`, and `track-sources.py` refreshes it with the pin.
+It continues the resolved-config inheritance of
+[#51](https://github.com/aurora-silicon/nixos-aurora/pull/51). Source builds
+apply only `nixos.config` and validate the matching kernel fragment. Evaluation
+rejects stale kernel provenance or a changed snapshot hash.
 
 This builds on DJ's [ALARM #44](https://github.com/aurora-silicon/alarm-aurora/pull/44)
 distribution-base restoration and [NixOS #48](https://github.com/aurora-silicon/nixos-aurora/pull/48)

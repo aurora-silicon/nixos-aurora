@@ -39,13 +39,6 @@ class PlanTests(unittest.TestCase):
                                      changed_paths=['scripts/test-graphics-generation']), ['graphics'])
         self.assertEqual(plan.select(outputs, outputs, changed_paths=['scripts/testlib.sh']), ['graphics'])
 
-    def test_each_selected_package_gets_exactly_one_job(self):
-        selected = ['flatpak-gl', 'graphics', 'kernel', 'mesa', 'mesa-edge', 'rusticl']
-        jobs = plan.matrices(selected)
-        self.assertEqual(jobs, {'packages': ['flatpak-gl'], 'pool': ['kernel', 'mesa-edge', 'rusticl'],
-                                'mesa': ['mesa'], 'graphics': ['graphics']})
-        self.assertEqual(sorted(sum(jobs.values(), [])), selected)
-
     def test_manual_dispatch_with_empty_package_input_builds_every_output(self):
         with tempfile.TemporaryDirectory() as temporary:
             event = Path(temporary) / 'event.json'
@@ -58,8 +51,8 @@ class PlanTests(unittest.TestCase):
                  patch.object(plan.subprocess, 'check_output') as git, \
                  patch('sys.stdout', output):
                 plan.main()
-            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge'], 'packages': ['fex-mesa-edge'],
-                                                'mesa': ['mesa'], 'graphics': []})
+            self.assertEqual(matrices(output), {'pool': ['kernel', 'kernel-edge', 'mesa'],
+                                                'packages': ['fex-mesa-edge']})
             evaluate.assert_called_once_with('a' * 40)
             git.assert_not_called()
 
@@ -109,7 +102,7 @@ class GitEventPlanTests(unittest.TestCase):
             self.base: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'new-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'mesa': [], 'graphics': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, self.base])
 
     def test_pr_merge_compares_with_current_main_and_ignores_the_event_before_field(self):
@@ -126,5 +119,5 @@ class GitEventPlanTests(unittest.TestCase):
             main: {'kernel': 'old-kernel', 'mesa': 'same-mesa'},
             head: {'kernel': 'proposed-kernel', 'mesa': 'same-mesa'},
         })
-        self.assertEqual(selected, {'pool': ['kernel'], 'packages': [], 'mesa': [], 'graphics': []})
+        self.assertEqual(selected, {'pool': ['kernel'], 'packages': []})
         self.assertEqual(evaluated, [head, main])

@@ -52,6 +52,18 @@ class ModuleSignatures(unittest.TestCase):
     def test_in_tree_and_external(self):
         self.verify()
 
+    def test_one_certificate_covers_only_modules_signed_with_its_key(self):
+        # The kernel built once for every distribution signs with one key.
+        self.dep.write_text('driver.ko:\n')
+        self.extra.unlink()
+        self.embed(self.first)
+        verifier.verify(self.image, self.root, 'openssl', True)
+        self.order.write_text('driver.ko\nother.ko\n')
+        self.dep.write_text('driver.ko:\nother.ko:\n')
+        self.sign(self.root / 'other.ko')
+        with self.assertRaisesRegex(ValueError, 'other.ko: signature verification failed'):
+            verifier.verify(self.image, self.root, 'openssl', True)
+
     def test_compressed_module_in_symlinked_directory(self):
         source = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / 'kernel').symlink_to(source, target_is_directory=True)

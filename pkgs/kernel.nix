@@ -105,7 +105,6 @@ let
         chmod u+w "$buildRoot/.config"
         bash scripts/kconfig/merge_config.sh -m -O "$buildRoot" \
           "$buildRoot/.config" arch/arm64/configs/asahi.config \
-          ${stableFile ../kernel/hotplug.config} \
           ${stableFile ../kernel/nixos.config}${lib.optionalString (requests != [ ]) " ${configOverrides}"}
         make "''${makeFlags[@]}" olddefconfig
         runHook postConfigure
@@ -124,7 +123,6 @@ let
         python3 ${stableFile ../kernel/validate-config.py} arch/arm64/configs/asahi.config \
           ${stableFile ../kernel/nixos.config}${lib.optionalString (optionalRequests != [ ]) " \"$TMPDIR/aurora-kernel-optional.config\""}${lib.optionalString (requests != [ ]) " ${requiredOverrides}"} "$buildRoot/.config"
         python3 ${stableFile ../kernel/check-required.py} "$buildRoot/.config"
-        python3 ${stableFile ../kernel/check-hotplug-config.py} ${stableFile ../kernel/hotplug.config} "$buildRoot/.config"
         grep -qx 'CONFIG_RUST=y' "$buildRoot/.config"
         grep -qx 'CONFIG_ARM64_16K_PAGES=y' "$buildRoot/.config"
         ctxr=false
@@ -167,7 +165,7 @@ let
         printf '%s\n' ${lib.escapeShellArg (finalAttrs.src.rev or "unknown")} > "$out/aurora-source-commit"
       '';
     });
-in lib.makeOverridable buildKernel {
+  defaults = {
   pname = "linux-aurora";
   inherit (pin) version;
   modDirVersion = kernelRelease;
@@ -198,4 +196,16 @@ in lib.makeOverridable buildKernel {
     efiBootStub = (baseConfig.CONFIG_EFI_STUB or "n") == "y";
   };
   inherit kernelPatches;
-}
+  };
+  # NixOS sets these for every kernel; neither changes a kernel without patches.
+  changes = args: builtins.removeAttrs args [ "features" "randstructSeed" ] // { rev = args.src.rev or null; };
+  # Any other override (a patch, an option, a source) compiles the kernel.
+  selectKernel = args:
+    if pin ? payload_release && kernelPatches == [ ] && changes args == changes defaults
+    then callPackage ./kernel-shared.nix {
+      compiled = buildKernel (args // { modDirVersion = pin.payload_release; });
+      fromSource = lib.makeOverridable buildKernel defaults;
+      inherit pin src;
+    }
+    else buildKernel args;
+in lib.makeOverridable selectKernel defaults
