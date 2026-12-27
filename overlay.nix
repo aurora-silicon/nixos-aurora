@@ -460,6 +460,7 @@ in {
   aurora-attestation-client = final.callPackage ./attestation-client.nix { };
   aurora-attestation-verifier = final.callPackage ./attestation-verifier.nix { };
   aurora-cec = final.callPackage ./cec.nix { };
+  aurora-memory-pager = final.callPackage ./memory-pager.nix { };
   aurora-control = final.callPackage ./control.nix { };
   # The installed macOS's Wi-Fi firmware onto the ESP (modules/wifi-firmware.nix).
   aurora-wifi-firmware = final.callPackage ./aurora-wifi-firmware.nix {

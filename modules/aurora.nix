@@ -31,7 +31,7 @@ in
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
     ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./control.nix ./m5-platform.nix
-    ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ./video.nix ];
+    ./memory-pager.nix ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ./video.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
     default = "kde";
@@ -225,7 +225,7 @@ in
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
     # Use Fedora's zram sizing on desktops that have no configured disk swap.
     zramSwap = lib.mkIf (config.aurora.desktop != "minimal" && config.swapDevices == [ ]) {
-      enable = lib.mkDefault true;
+      enable = lib.mkDefault (!config.services.aurora-memory-pager.enable);
       memoryPercent = lib.mkDefault 100;
       memoryMax = lib.mkDefault (8 * 1024 * 1024 * 1024);
     };

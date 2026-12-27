@@ -249,6 +249,15 @@
     "sha256": "e2bbbcc308991b922ee8e2f022c1be03e7b745a1a2557156cbcdedeab3c7bbff",
     "nix_hash": "sha256-4ru8wwiZG5Iu6OLwIsG+A+e3RaGiVXFWy83t6rPHu/8="
   },
+  "aurora-memory-pager": {
+    "repository": "https://github.com/aurora-silicon/aurora-platform",
+    "commit": "235b64c98229ac00f8dd722e5127b534f33289b8",
+    "version": "0.1.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/235b64c98229ac00f8dd722e5127b534f33289b8",
+    "archive_root": "aurora-platform-235b64c98229ac00f8dd722e5127b534f33289b8",
+    "sha256": "d3eea11a485da646fdbc69d889209fdfd938ff604ea9ec0e2ac701f3e513ead4",
+    "nix_hash": "sha256-0+6hGkhdpkb9vGnYiSCf39k4/2BOqewOKscB8+UT6tQ="
+  },
   "aurora-control": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
     "commit": "3f043377f356aea704b4f393d6e276401c6e2da9",
