@@ -51,6 +51,9 @@ in {
         ../patches/upower/0001-kbd-backlight-clamp-brightness.patch
         ../patches/upower/0002-kbd-backlight-external-changes.patch
         ../patches/upower/0003-kbd-backlight-init-fd.patch
+        # aurora-silicon/upower#11 and #13
+        ../patches/upower/0004-linux-use-the-capacity-of-macsmc-battery-on-MacBooks.patch
+        ../patches/upower/0005-linux-battery-keep-the-last-values-when-the-kernel-cannot-read-the-charge.patch
       ];
       postConfigure = (old.postConfigure or "") + ''
         meson test --list | grep kbd-backlight-watch

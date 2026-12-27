@@ -1,0 +1,190 @@
+From c3ffbcc3187b89f8a5e3c1c3191abfa8f021a086 Mon Sep 17 00:00:00 2001
+From: Nick <nekreshen@yandex.ru>
+Date: Fri, 25 Dec 2026 17:16:29 +0300
+Subject: [PATCH] linux: battery: keep the last values when the kernel cannot
+ read the charge (#13)
+
+When the driver cannot reach the battery for a moment, reads of its
+charge values fail with an I/O error. UPower takes every failed read as
+0, reports 0 % and guesses the state "empty", and the desktop then warns
+about a critical battery or starts its critical action.
+
+If the kernel has charge values but none of them can be read, keep the
+last values and try again at the next poll. Without any earlier value
+the battery stays unknown and not present until a read works.
+
+Signed-off-by: Nick <nekreshen@yandex.ru>
+---
+ src/linux/integration-test.py        | 78 +++++++++++++++++++++++++++-
+ src/linux/up-device-supply-battery.c | 41 +++++++++++++++
+ 2 files changed, 117 insertions(+), 2 deletions(-)
+
+diff --git a/src/linux/integration-test.py b/src/linux/integration-test.py
+index 77bd745..df4e71d 100755
+--- a/src/linux/integration-test.py
++++ b/src/linux/integration-test.py
+@@ -2956,7 +2956,7 @@ def test_battery_charge_threshold_unsupported(self):
+         self.stop_daemon()
+ 
+     def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
+-                                empty="3600", full="0", power="0", capacity="80"):
++                                empty="3600", full="0", power="0", capacity="80", warns=False):
+         attrs = ["type", "Battery", "present", "1", "model_name", "synthetic",
+                  "status", status, "energy_full", "40000000", "energy_full_design", "40000000",
+                  "energy_now", "32000000", "voltage_now", "12000000", "capacity", capacity,
+@@ -2966,7 +2966,7 @@ def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
+         if full is not None:
+             attrs += ["time_to_full_now", full]
+         self.testbed.add_device("power_supply", name, None, attrs, [])
+-        self.start_daemon()
++        self.start_daemon(warns=warns)
+         devices = self.proxy.EnumerateDevices()
+         self.assertEqual(len(devices), 1)
+         return devices[0]
+@@ -2986,6 +2986,80 @@ def test_macsmc_kernel_time_at_zero_rate(self):
+         self.assertEqual(self.get_dbus_dev_property(device, "TimeToEmpty"), 3600)
+         self.assertEqual(self.get_dbus_dev_property(device, "TimeToFull"), 0)
+ 
++    def set_battery_readable(self, readable, attributes, name="macsmc-battery"):
++        """Let reads of these attributes fail, or work again"""
++        path = f"/sys/class/power_supply/{name}"
++        real = os.path.realpath(self.testbed.get_root_dir() + path)
++        for attribute, value in attributes.items():
++            if readable:
++                os.rmdir(os.path.join(real, attribute))
++                self.testbed.set_attribute(path, attribute, value)
++            else:
++                # The attribute stays, but reading a directory is an error.
++                os.unlink(os.path.join(real, attribute))
++                os.mkdir(os.path.join(real, attribute))
++        self.testbed.uevent(path, "change")
++        time.sleep(0.5)
++
++    def test_battery_read_errors_keep_the_last_values(self):
++        """A battery the kernel cannot read is not an empty battery"""
++        charge = {"capacity": "80", "energy_now": "32000000"}
++        others = {"status": "Discharging", "energy_full": "40000000",
++                  "energy_full_design": "40000000", "voltage_now": "12000000"}
++        device = self.add_kernel_time_battery(warns=True)
++
++        def check(percentage, energy):
++            self.assertEqual(self.get_dbus_dev_property(device, "IsPresent"), True)
++            self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), percentage)
++            self.assertEqual(self.get_dbus_dev_property(device, "Energy"), energy)
++            self.assertEqual(self.get_dbus_dev_property(device, "EnergyFull"), 40.0)
++            self.assertEqual(self.get_dbus_dev_property(device, "State"), UP_DEVICE_STATE_DISCHARGING)
++            self.assertEqual(self.get_dbus_dev_property(device, "WarningLevel"), UP_DEVICE_LEVEL_NONE)
++            self.assertEqual(self.get_dbus_display_property("Percentage"), percentage)
++            self.assertEqual(self.get_dbus_display_property("State"), UP_DEVICE_STATE_DISCHARGING)
++            self.assertEqual(self.get_dbus_display_property("WarningLevel"), UP_DEVICE_LEVEL_NONE)
++
++        check(80.0, 32.0)
++        self.set_battery_readable(False, {**charge, **others})
++        check(80.0, 32.0)
++
++        # The driver answers again.
++        charge = {"capacity": "75", "energy_now": "30000000"}
++        self.set_battery_readable(True, {**charge, **others})
++        check(75.0, 30.0)
++
++    def test_battery_read_errors_need_every_charge_value(self):
++        """One charge value that can still be read is enough"""
++        device = self.add_kernel_time_battery()
++        self.set_battery_readable(False, {"capacity": "80"})
++        self.testbed.set_attribute("/sys/class/power_supply/macsmc-battery", "energy_now", "20000000")
++        self.testbed.uevent("/sys/class/power_supply/macsmc-battery", "change")
++        time.sleep(0.5)
++        self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), 50.0)
++        self.assertEqual(self.get_dbus_dev_property(device, "Energy"), 20.0)
++
++    def test_battery_read_errors_at_start(self):
++        """Without any earlier value the battery is unknown, not empty"""
++        charge = {"capacity": "80", "energy_now": "32000000"}
++        self.testbed.add_device(
++            "power_supply", "macsmc-battery", None,
++            ["type", "Battery", "present", "1", "model_name", "synthetic",
++             "status", "Discharging", "energy_full", "40000000",
++             "energy_full_design", "40000000", "energy_now", "32000000",
++             "voltage_now", "12000000", "capacity", "80"], [])
++        self.set_battery_readable(False, charge)
++        self.start_daemon(warns=True)
++        devices = self.proxy.EnumerateDevices()
++        self.assertEqual(len(devices), 1)
++        self.assertEqual(self.get_dbus_dev_property(devices[0], "State"), UP_DEVICE_STATE_UNKNOWN)
++        self.assertEqual(self.get_dbus_dev_property(devices[0], "IsPresent"), False)
++        self.assertEqual(self.get_dbus_display_property("WarningLevel"), UP_DEVICE_LEVEL_NONE)
++
++        self.set_battery_readable(True, charge)
++        self.assertEqual(self.get_dbus_dev_property(devices[0], "IsPresent"), True)
++        self.assertEqual(self.get_dbus_dev_property(devices[0], "Percentage"), 80.0)
++        self.assertEqual(self.get_dbus_dev_property(devices[0], "State"), UP_DEVICE_STATE_DISCHARGING)
++
+     def test_macsmc_kernel_time_charge_units(self):
+         """Kernel estimates coexist with charge-based capacity and live limits."""
+         # Synthetic values, independent of any particular machine.
+diff --git a/src/linux/up-device-supply-battery.c b/src/linux/up-device-supply-battery.c
+index 084db35..135df5e 100644
+--- a/src/linux/up-device-supply-battery.c
++++ b/src/linux/up-device-supply-battery.c
+@@ -74,6 +74,7 @@ struct _UpDeviceSupplyBattery
+ 	guint			 supported_charge_types;
+ 	gboolean		 charge_threshold_by_charge_type;
+ 	gboolean		 shown_invalid_voltage_warning;
++	gboolean		 shown_unreadable_warning;
+ 	gboolean		 ignore_system_percentage;
+ 	gboolean		 support_charge_limit;
+ };
+@@ -402,6 +403,28 @@ up_device_supply_battery_read_kernel_time (GUdevDevice *native, const gchar *att
+ 	return seconds;
+ }
+ 
++/* Whether the kernel has charge values for this battery but fails to read all of them. */
++static gboolean
++up_device_supply_battery_is_unreadable (GUdevDevice *native)
++{
++	static const gchar * const attributes[] = { "capacity", "energy_now", "energy_avg", "charge_now" };
++	gboolean failed = FALSE;
++
++	for (guint i = 0; i < G_N_ELEMENTS (attributes); i++) {
++		g_autofree gchar *path = g_build_filename (g_udev_device_get_sysfs_path (native), attributes[i], NULL);
++		g_autofree gchar *text = NULL;
++		g_autoptr(GError) error = NULL;
++
++		if (g_file_get_contents (path, &text, NULL, &error))
++			return FALSE;
++
++		if (!g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
++			failed = TRUE;
++	}
++
++	return failed;
++}
++
+ static gboolean
+ up_device_supply_battery_refresh (UpDevice *device,
+ 				  UpRefreshReason reason)
+@@ -419,6 +442,24 @@ up_device_supply_battery_refresh (UpDevice *device,
+ 
+ 	native = G_UDEV_DEVICE (up_device_get_native (device));
+ 
++	/* A failed read says nothing about the charge. Taken as 0 it would look like
++	 * an empty battery, so keep the last values and try again at the next poll. */
++	if (up_device_supply_battery_is_unreadable (native)) {
++		gint poll_timeout;
++
++		if (!self->shown_unreadable_warning) {
++			g_warning ("the kernel cannot read the charge of %s, keeping the last values",
++				   g_udev_device_get_name (native));
++			self->shown_unreadable_warning = TRUE;
++		}
++
++		g_object_get (self, "poll-timeout", &poll_timeout, NULL);
++		if (poll_timeout == 0)
++			g_object_set (self, "poll-timeout", UP_DAEMON_SHORT_TIMEOUT, NULL);
++		return TRUE;
++	}
++	self->shown_unreadable_warning = FALSE;
++
+ 	/*
+ 	 * Reload battery information.
+ 	 * NOTE: If we assume that a udev event is guaranteed to happen, then
