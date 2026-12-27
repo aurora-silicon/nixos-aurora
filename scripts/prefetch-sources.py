@@ -78,6 +78,7 @@ NEEDS = {
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
     'hyprland': [],  # nixpkgs' pinned release, with the local alpha scanout fallback patch
+    'waydroid': [],  # nixpkgs' pinned release, with the local Apple Silicon patches
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch

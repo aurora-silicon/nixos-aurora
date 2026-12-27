@@ -1,0 +1,240 @@
+From 7ed28beb1f40a2a23b2c3d69b87fc842cf8282ec Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Sun, 27 Dec 2026 07:16:59 -0500
+Subject: [PATCH 2/4] lxc: run 4K containers under userpages on larger-page
+ hosts
+
+On hosts running with >4 KiB pages (such as Apple Silicon 16 KiB kernels),
+inspect the container rootfs ELF PT_LOAD alignment and wrap lxc-start and
+lxc-attach with 'userpages 4k' when the container image requires 4 KiB
+userspace pages. Native 16 KiB Android images run without wrapping in
+default 'auto' mode, and users can override with user_pagesize = 4k|native.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ tools/config/__init__.py |   5 +-
+ tools/helpers/lxc.py     | 164 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 168 insertions(+), 1 deletion(-)
+
+diff --git a/tools/config/__init__.py b/tools/config/__init__.py
+index 8fce3be..10c5d06 100644
+--- a/tools/config/__init__.py
++++ b/tools/config/__init__.py
+@@ -23,7 +23,8 @@ config_keys = ["arch",
+                "vendor_datetime",
+                "suspend_action",
+                "mount_overlays",
+-               "auto_adb"]
++               "auto_adb",
++               "user_pagesize"]
+ 
+ # Config file/commandline default values
+ # $WORK gets replaced with the actual value for args.work (which may be
+@@ -41,6 +42,8 @@ defaults = {
+     "suspend_action": "freeze",
+     "mount_overlays": "True",
+     "auto_adb": "False",
++    "user_pagesize": "auto",
++    "userpages_launcher": "/usr/bin/userpages",
+     "container_xdg_runtime_dir": "/run/xdg",
+     "container_wayland_display": "wayland-0",
+ }
+diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
+index 1b6ff49..02ff3df 100644
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -7,6 +7,7 @@ import glob
+ import shutil
+ import signal
+ import stat
++import struct
+ import sys
+ import time
+ import platform
+@@ -397,9 +398,170 @@ def wait_for_running(args):
+     if lxc_status != "RUNNING":
+         raise OSError("container failed to start")
+ 
++def host_page_size():
++    return os.sysconf("SC_PAGE_SIZE")
++
++def _resolve_in_rootfs(rootfs, rel_path, max_depth=8):
++    root = os.path.realpath(rootfs)
++    current = os.path.normpath("/" + rel_path.lstrip("/"))
++    for _ in range(max_depth):
++        parts = [p for p in current.split("/") if p and p != "."]
++        candidate = os.path.join(root, *parts)
++        if not os.path.lexists(candidate):
++            return None
++        if os.path.islink(candidate):
++            target = os.readlink(candidate)
++            if os.path.isabs(target):
++                current = os.path.normpath(target)
++            else:
++                parent = os.path.dirname(current)
++                current = os.path.normpath(os.path.join(parent, target))
++            continue
++        real_candidate = os.path.realpath(candidate)
++        try:
++            if os.path.commonpath([root, real_candidate]) != root:
++                return None
++        except ValueError:
++            return None
++        if os.path.isfile(real_candidate):
++            return real_candidate
++        return None
++    return None
++
++def elf_min_load_align(path):
++    PT_LOAD = 1
++    try:
++        with open(path, "rb") as f:
++            ident = f.read(16)
++            if len(ident) < 16 or ident[:4] != b"\x7fELF":
++                return None
++            elf_class = ident[4]
++            elf_data = ident[5]
++            if elf_class not in (1, 2) or elf_data not in (1, 2):
++                return None
++            endian = "<" if elf_data == 1 else ">"
++            if elf_class == 2:
++                header = f.read(48)
++                if len(header) < 48:
++                    return None
++                e_phoff = struct.unpack_from(endian + "Q", header, 16)[0]
++                e_phentsize, e_phnum = struct.unpack_from(endian + "HH", header, 38)
++                align_off, align_fmt = 48, endian + "Q"
++                min_entsize = 56
++            else:
++                header = f.read(36)
++                if len(header) < 36:
++                    return None
++                e_phoff = struct.unpack_from(endian + "I", header, 12)[0]
++                e_phentsize, e_phnum = struct.unpack_from(endian + "HH", header, 26)
++                align_off, align_fmt = 28, endian + "I"
++                min_entsize = 32
++            if e_phnum == 0 or e_phentsize < min_entsize:
++                return None
++            min_align = None
++            for idx in range(e_phnum):
++                f.seek(e_phoff + idx * e_phentsize)
++                phdr = f.read(e_phentsize)
++                if len(phdr) < min_entsize:
++                    return None
++                p_type = struct.unpack_from(endian + "I", phdr, 0)[0]
++                if p_type != PT_LOAD:
++                    continue
++                p_align = struct.unpack_from(align_fmt, phdr, align_off)[0]
++                eff_align = p_align if p_align > 1 else 1
++                if min_align is None or eff_align < min_align:
++                    min_align = eff_align
++            return min_align
++    except OSError:
++        return None
++
++def container_needs_4k_pages(args):
++    host_ps = host_page_size()
++    if host_ps <= 4096:
++        return False
++
++    mode = tools.config.defaults["user_pagesize"]
++    with suppress(Exception):
++        cfg = tools.config.load(args)
++        mode = cfg["waydroid"].get("user_pagesize", mode)
++    mode = str(mode).strip().lower()
++
++    if mode == "native":
++        return False
++    if mode == "4k":
++        return True
++    if mode != "auto":
++        raise ValueError(
++            "Invalid user_pagesize {!r}; expected auto, 4k, or native".format(mode)
++        )
++
++    rootfs = tools.config.defaults["rootfs"]
++    candidates = (
++        "system/bin/bootstrap/linker64",
++        "system/bin/linker64",
++        "system/bin/init",
++        "init",
++        "system/bin/sh",
++    )
++    for rel_path in candidates:
++        binary = _resolve_in_rootfs(rootfs, rel_path)
++        if binary is None:
++            continue
++        min_align = elf_min_load_align(binary)
++        if min_align is not None:
++            return min_align < host_ps
++    return True
++
++def find_userpages_launcher():
++    candidates = []
++    env_launcher = os.environ.get("AURORA_USERPAGES_LAUNCHER")
++    if env_launcher:
++        candidates.append(env_launcher)
++    default_launcher = tools.config.defaults.get("userpages_launcher")
++    if default_launcher:
++        candidates.append(default_launcher)
++    which_launcher = shutil.which("userpages")
++    if which_launcher:
++        candidates.append(which_launcher)
++    for path in candidates:
++        if os.path.isfile(path) and os.access(path, os.X_OK):
++            return path
++    return None
++
++def wrap_userpages_command(args, command):
++    if not container_needs_4k_pages(args):
++        return list(command)
++
++    host_ps = host_page_size()
++    launcher = find_userpages_launcher()
++    if not launcher:
++        raise OSError(
++            "This host uses {0}-byte pages and the Waydroid container requires "
++            "4 KiB userspace pages, but the 'userpages' launcher was not found "
++            "(install aurora-userpages, use a {0}-byte Android image, or set "
++            "user_pagesize = native).".format(host_ps)
++        )
++
++    true_bin = shutil.which("true") or "/bin/true"
++    probe = subprocess.run([launcher, "4k", true_bin],
++                           stdout=subprocess.DEVNULL,
++                           stderr=subprocess.PIPE)
++    if probe.returncode != 0:
++        detail = probe.stderr.decode(errors="replace").strip()
++        msg = (
++            "Kernel refused 4 KiB userspace pages via '{} 4k' on this {}-byte host"
++            .format(launcher, host_ps)
++        )
++        if detail:
++            msg += ": " + detail
++        raise OSError(msg)
++
++    return [launcher, "4k", *command]
++
+ def start(args):
+     command = ["lxc-start", "-P", tools.config.defaults["lxc"],
+                "-F", "-n", "waydroid", "--", "/init"]
++    command = wrap_userpages_command(args, command)
+     tools.helpers.run.user(args, command, output="background")
+     wait_for_running(args)
+     # Workaround lxc-start changing stdout/stderr permissions to 700
+@@ -440,6 +602,7 @@ def android_env_attach_options(args):
+                "/system/bin/cat" ,"/data/system/environ/classpath"]
+     allowed = ["CLASSPATH", "SYSTEMSERVER"]
+     with suppress(Exception):
++        command = wrap_userpages_command(args, command)
+         p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+         out, _ = p.communicate()
+         if p.returncode == 0:
+@@ -492,6 +655,7 @@ def shell(args):
+         command.extend(args.COMMAND)
+     else:
+         command.append("/system/bin/sh")
++    command = wrap_userpages_command(args, command)
+ 
+     def mock_sigint(signum, frame):
+         raise KeyboardInterrupt

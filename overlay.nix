@@ -814,6 +814,32 @@ in {
       ./patches/hyprland-alpha-format-fallback.patch
     ];
   });
+  # Waydroid with Apple Silicon support: map Apple DRM drivers to Vulkan HAL
+  # "aurora", launch 4 KiB Android containers under aurora-userpages on > 4 KiB
+  # kernels (keeping 16 KiB Android images native), layer packaged system
+  # vendor overlays for Android Mesa, and avoid redundant binderfs mounts or
+  # dangling /dev/*binder symlinks.
+  waydroid = prev.waydroid.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/waydroid/0001-gpu-map-apple-silicon-aurora-vulkan-drivers.patch
+      ./patches/waydroid/0002-lxc-run-4k-containers-under-userpages.patch
+      ./patches/waydroid/0003-images-support-system-vendor-overlays.patch
+      ./patches/waydroid/0004-drivers-symlink-only-allocated-binderfs-nodes.patch
+    ];
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace tools/config/__init__.py \
+        --replace-fail '"/usr/bin/userpages"' '"${final.aurora-userpages}/bin/userpages"' \
+        --replace-fail '"/usr/lib/waydroid/overlay/vendor"' '"/run/current-system/sw/lib/waydroid/overlay/vendor", "/usr/lib/waydroid/overlay/vendor"'
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      grep -qF '${final.aurora-userpages}/bin/userpages' "$out/lib/waydroid/tools/config/__init__.py"
+      grep -qF '/run/current-system/sw/lib/waydroid/overlay/vendor' "$out/lib/waydroid/tools/config/__init__.py"
+      ${final.python3.interpreter} -I ${stableFile ./patches/waydroid/test-waydroid.py} "$out/lib/waydroid"
+      runHook postInstallCheck
+    '';
+  });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
   # decoder and the four media/request ioctls libva-v4l2-request needs, so
   # VA-API decodes on the AVD with the sandbox on (Mozilla bug 2080696; the
