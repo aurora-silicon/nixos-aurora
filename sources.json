@@ -564,11 +564,11 @@
     "extra_sources": {
       "aurora-installer": {
         "repository": "https://github.com/aurora-silicon/aurora-installer",
-        "commit": "6b6126d4a91da6ceb02a99e99c8666d8372cefc7",
-        "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/6b6126d4a91da6ceb02a99e99c8666d8372cefc7",
-        "archive_root": "aurora-installer-6b6126d4a91da6ceb02a99e99c8666d8372cefc7",
-        "sha256": "ce2818ef36ea4eed30d3ee8f8824b262f26d85f2dd95f7281577a9854ea5794d",
-        "nix_hash": "sha256-zigY7zbqTu0w0+6PiCSyYvJthfLdlfcoFXephU6leU0="
+        "commit": "c3c05e2cecbcdc47c4c83e6f4e6e86e7b6f117f5",
+        "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/c3c05e2cecbcdc47c4c83e6f4e6e86e7b6f117f5",
+        "archive_root": "aurora-installer-c3c05e2cecbcdc47c4c83e6f4e6e86e7b6f117f5",
+        "sha256": "13fc403feb4e47368cab3baec162ab915f19b31ba5291de1ad48102e52252498",
+        "nix_hash": "sha256-E/xAP+tORzaMqzuuwWKrkV8ZsxulKR3hrUgQLlIlJJg="
       }
     }
   }
