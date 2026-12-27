@@ -1159,6 +1159,19 @@ drop-ins and retains their packaged behavior.
 
 **Declared in:** [system-fixes.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/system-fixes.nix)
 
+## `aurora.systemFixes.mem8gbDiet`
+
+Apply low-RAM (<= 9 GiB) memory defaults: 2 MiB mTHP in madvise mode with
+khugepaged max_ptes_none=0, glibc malloc arena/THP/trim environment
+generators, 32 MiB volatile journald cap, and > 9 GiB gating for
+background desktop content indexers. Larger Macs are unaffected.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [mem-8gb.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/mem-8gb.nix)
+
 ## `aurora.systemFixes.wakeForNetwork`
 
 Wake for network access (magic packet on wired interfaces that support
