@@ -203,9 +203,20 @@ in
       ];
     };
     systemd.services."user@" = lib.mkIf config.services.displayManager.gdm.enable {
+      wants = [ "aurora-gdm-monitors-sync-logout@%i.service" ];
       serviceConfig = {
         ExecStartPre = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --uid %i" ];
-        ExecStopPost = [ "+-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i" ];
+      };
+    };
+    systemd.services."aurora-gdm-monitors-sync-logout@" = lib.mkIf config.services.displayManager.gdm.enable {
+      description = "Sync monitors.xml to the GDM greeter when UID %i logs out";
+      bindsTo = [ "user@%i.service" ];
+      after = [ "user@%i.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.coreutils}/bin/true";
+        ExecStop = "-${pkgs.aurora-gnome-topbar}/libexec/aurora-gdm-monitors-sync --from-uid %i";
       };
     };
     systemd.user.services.aurora-gnome-topbar-enable = lib.mkIf config.services.desktopManager.gnome.enable {

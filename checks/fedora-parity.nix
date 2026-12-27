@@ -63,7 +63,21 @@ let
             && lib.elem "org.gnome.Shell@user.service"
               config.systemd.user.services.aurora-gnome-topbar-enable.before
             && lib.any (lib.hasInfix "aurora-gdm-monitors-sync")
-              (config.systemd.services.display-manager.serviceConfig.ExecStartPre or [ ]));
+              (config.systemd.services.display-manager.serviceConfig.ExecStartPre or [ ])
+            && lib.elem "aurora-gdm-monitors-sync-logout@%i.service"
+              (config.systemd.services."user@".wants or [ ])
+            && lib.any (lib.hasInfix "aurora-gdm-monitors-sync --uid %i")
+              (config.systemd.services."user@".serviceConfig.ExecStartPre or [ ])
+            && !(config.systemd.services."user@".serviceConfig ? ExecStopPost)
+            && lib.elem "user@%i.service"
+              (config.systemd.services."aurora-gdm-monitors-sync-logout@".bindsTo or [ ])
+            && lib.elem "user@%i.service"
+              (config.systemd.services."aurora-gdm-monitors-sync-logout@".after or [ ])
+            && (config.systemd.services."aurora-gdm-monitors-sync-logout@".serviceConfig.Type or "") == "oneshot"
+            && (config.systemd.services."aurora-gdm-monitors-sync-logout@".serviceConfig.RemainAfterExit or false)
+            && !(config.systemd.services."aurora-gdm-monitors-sync-logout@".serviceConfig ? User)
+            && lib.hasInfix "aurora-gdm-monitors-sync --from-uid %i"
+              (config.systemd.services."aurora-gdm-monitors-sync-logout@".serviceConfig.ExecStop or ""));
         "GNOME installs include the Extensions app, as on Fedora, ALARM and Debian" =
           config.aurora.desktop != "gnome"
           || (if value.pkgs ? gnome-extensions-app
