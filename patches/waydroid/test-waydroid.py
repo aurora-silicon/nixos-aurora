@@ -26,8 +26,40 @@ def _make_elf64(aligns, endian="<"):
     return ident + bytes(ehdr) + bytes(phdrs)
 
 
-def _load_modules():
+def _install_stub_modules():
     sys.modules.setdefault("gbinder", types.ModuleType("gbinder"))
+    if "dbus" not in sys.modules:
+        dbus_mod = types.ModuleType("dbus")
+        dbus_ml = types.ModuleType("dbus.mainloop")
+        dbus_glib = types.ModuleType("dbus.mainloop.glib")
+        dbus_exc = types.ModuleType("dbus.exceptions")
+        dbus_svc = types.ModuleType("dbus.service")
+        dbus_exc.DBusException = Exception
+        dbus_exc.NameExistsException = Exception
+        dbus_svc.Object = object
+        dbus_svc.method = lambda *a, **kw: (lambda fn: fn)
+        dbus_svc.signal = lambda *a, **kw: (lambda fn: fn)
+        dbus_mod.DBusException = Exception
+        dbus_mod.mainloop = dbus_ml
+        dbus_mod.exceptions = dbus_exc
+        dbus_mod.service = dbus_svc
+        dbus_ml.glib = dbus_glib
+        sys.modules["dbus"] = dbus_mod
+        sys.modules["dbus.mainloop"] = dbus_ml
+        sys.modules["dbus.mainloop.glib"] = dbus_glib
+        sys.modules["dbus.exceptions"] = dbus_exc
+        sys.modules["dbus.service"] = dbus_svc
+    if "gi" not in sys.modules:
+        gi_mod = types.ModuleType("gi")
+        gi_repo = types.ModuleType("gi.repository")
+        gi_repo.GLib = types.SimpleNamespace()
+        gi_mod.repository = gi_repo
+        sys.modules["gi"] = gi_mod
+        sys.modules["gi.repository"] = gi_repo
+
+
+def _load_modules():
+    _install_stub_modules()
     import tools.config
     import tools.helpers.drivers as drivers
     import tools.helpers.gpu as gpu
