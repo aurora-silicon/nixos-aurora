@@ -297,10 +297,32 @@ in {
             + "no Aurora-signed UKIs exist yet, and under keyOwner = \"aurora\" this Mac holds no key to sign its own.";
         }
         {
+          # The shared kernel trusts one key whose private half is gone, and a
+          # signed image refuses every module that key didn't sign.
+          assertion = config.boot.extraModulePackages == [ ]
+            || (config.boot.kernelPackages.kernel.auroraModuleCertificates or true);
+          message = "aurora.secureBoot: the shared Aurora kernel can't load the modules of boot.extraModulePackages "
+            + "in a signed image. Build the kernel on this Mac instead: "
+            + "boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);";
+        }
+        {
           assertion = !config.boot.loader.systemd-boot.enable;
           message = "aurora.secureBoot currently requires GRUB (boot.loader.grub.enable = true); systemd-boot is not yet supported with aurora.secureBoot.";
         }
       ];
+      # Hold boot-complete.target (and therefore systemd-bless-boot.service on
+      # counted boots) until systemd-boot-check-no-failures.service confirms no
+      # failed units, matching aurora-platform's boot-complete-readiness drop-in.
+      # NixOS does not include systemd-boot-check-no-failures.service in
+      # upstreamSystemUnits by default, so pull it in explicitly. Without
+      # LoaderBootCountPath, systemd-bless-boot-generator does not pull in
+      # boot-complete.target, so uncounted boots see no extra unit.
+      systemd.additionalUpstreamSystemUnits = [ "systemd-boot-check-no-failures.service" ];
+      systemd.targets.boot-complete = {
+        overrideStrategy = "asDropin";
+        requires = [ "systemd-boot-check-no-failures.service" ];
+        after = [ "systemd-boot-check-no-failures.service" ];
+      };
       # After GRUB and the core image rebuild, so BOOTAA64.EFI is final.
       boot.loader.grub.extraInstallCommands = lib.mkAfter ''
         ${install}/bin/aurora-secboot-install "''${1:-}"

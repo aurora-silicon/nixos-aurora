@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# Hide internal Apple Silicon system and APFS partitions from desktop file
+# managers and docks (udisks2).
+#
+# On Apple Silicon Macs, the internal NVMe SSD (transport == "apple-nvme")
+# holds firmware/boot containers (iBootSystemContainer, RecoveryOSContainer,
+# Apple Boot), Aurora's APFS stub container(s), and macOS's sealed/encrypted
+# APFS container. Exposing them as clickable drives in the dock or file
+# manager invites accidental reformatting and cannot mount macOS's internal
+# container today.
+#
+# External Thunderbolt/PCIe NVMe (transport == "pcie") and USB APFS drives do
+# not match ATTRS{transport}=="apple-nvme" and stay visible.
+#
+# Runs at priority 85 (after 80-udisks2.rules) so distribution udisks2 rules
+# cannot clear the ignore flag.
+
+ACTION!="add|change", GOTO="aurora_apple_partitions_end"
+SUBSYSTEM!="block", GOTO="aurora_apple_partitions_end"
+ENV{DEVTYPE}!="partition", GOTO="aurora_apple_partitions_end"
+ENV{ID_PART_ENTRY_SCHEME}!="gpt", GOTO="aurora_apple_partitions_end"
+
+# Only the built-in Apple Silicon NVMe SSD.
+SUBSYSTEMS=="nvme", ATTRS{transport}=="apple-nvme", GOTO="aurora_apple_internal_nvme"
+GOTO="aurora_apple_partitions_end"
+
+LABEL="aurora_apple_internal_nvme"
+
+# Apple iBootSystemContainer (ISC), RecoveryOSContainer, and Apple Boot.
+ENV{ID_PART_ENTRY_TYPE}=="69646961-6700-11aa-aa11-00306543ecac|52637672-7900-11aa-aa11-00306543ecac|426f6f74-0000-11aa-aa11-00306543ecac", ENV{UDISKS_IGNORE}="1"
+
+# Apple APFS containers on the internal SSD (stub containers and macOS container).
+ENV{ID_PART_ENTRY_TYPE}=="7c3457ef-0000-11aa-aa11-00306543ecac", ENV{UDISKS_IGNORE}="1"
+
+LABEL="aurora_apple_partitions_end"

@@ -1234,9 +1234,9 @@ class ReadyRepairTests(unittest.TestCase):
             (self.bin / tool).chmod(0o755)
         self.kmsg = self.root / 'kmsg'
 
-    def ready(self, attach, kmsg=''):
+    def ready(self, attach, kmsg='', restore='restored'):
         for name, value in {'touchid': 'ready', 'sensor_attach': attach,
-                            'restore': 'restored', 'matching': 'usable', 'sensor': 'online'}.items():
+                            'restore': restore, 'matching': 'usable', 'sensor': 'online'}.items():
             (self.diag / name).write_text(value + '\n')
         self.kmsg.write_text(kmsg)
         done = subprocess.run(['sh', str(self.READY)], capture_output=True, text=True, env={
@@ -1263,12 +1263,54 @@ class ReadyRepairTests(unittest.TestCase):
         self.assertNotIn('systemctl', calls)
         self.assertIn('already ran this boot', err)
 
+    def test_a_refused_restore_names_the_identity_mirror_not_re_enrolment(self):
+        status, calls, err = self.ready('attached', restore='refused')
+        self.assertEqual(status, 1)
+        self.assertIn('refused the stored enrolment', err)
+        self.assertIn('aurora-sep-identity-mirror.service', err)
+        self.assertIn('do NOT re-enrol', err)
+        self.assertNotIn('did not run', err)
+        self.assertNotIn('systemctl', calls)
+
     def test_an_attach_failure_without_a_refusal_starts_nothing(self):
         status, calls, _ = self.ready('not-ready', 'apple_sep: sensor: the power cycle failed\n')
         self.assertEqual(status, 1)
         self.assertIn('journalctl', calls)
         self.assertNotIn('systemctl', calls)
         self.assertFalse((self.run / 'calibration-refused').exists())
+
+
+class MainNoSensorTests(unittest.TestCase):
+    def test_main_skips_system_container_when_device_tree_has_no_sensor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dt = root / 'dt'
+            dt.mkdir()
+            (dt / 'compatible').write_bytes(b'apple,j773g\0apple,t8132\0')
+            state = root / 'state'
+            run = root / 'run'
+            fw = root / 'firmware'
+            fw.mkdir()
+            out = io.StringIO()
+            with patch.object(helper, 'DT', dt), \
+                 patch.object(helper, 'STATE', state), \
+                 patch.object(helper, 'RUN', run), \
+                 patch.object(helper, 'DEFAULT_FIRMWARE', fw), \
+                 patch.object(helper, 'FIRMWARE_PATH', root / 'missing-fw-path'), \
+                 patch.object(helper.os, 'geteuid', return_value=0), \
+                 patch.object(helper, 'private_directory',
+                              side_effect=lambda p: p.mkdir(mode=0o700, parents=True, exist_ok=True)), \
+                 patch.object(helper, 'system_container',
+                              side_effect=helper.Refused('the system ESP is not known')) as sc, \
+                 contextlib.redirect_stdout(out), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                rc = helper.main(['--auto', '--json'])
+            self.assertEqual(rc, 0)
+            sc.assert_not_called()
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['status'], 'no-sensor')
+            self.assertFalse(payload['sensor'])
+            self.assertEqual((state / helper.FILES).read_text(), '')
 
 
 if __name__ == '__main__':

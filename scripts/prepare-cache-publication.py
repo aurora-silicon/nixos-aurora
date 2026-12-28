@@ -12,17 +12,23 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cache_inputs import (TRANSPORT_FIELDS, cache_fields, expected_outputs, require_coverage,
-                          signed_identity, store_paths)
+from cache_inputs import (TRANSPORT_FIELDS, cache_fields, expected_outputs, normalize_cache_info,
+                          require_coverage, signed_identity, store_paths)
 
 BASE = r'https://github\.com/aurora-silicon/nixos-aurora/releases/download/cache-[A-Za-z0-9._-]+'
+# GitHub Releases caps assets at 1,000 per release and actions/attest-build-provenance
+# caps statements at 1,024 subjects. Keep each release well below both limits.
+MAX_ASSETS_PER_RELEASE = 900
 
 
-def prepare(source, destination, asset_base, previous_metadata=None, *, commit=None, expected=None):
+def prepare(source, destination, asset_base, previous_metadata=None, *, commit=None, expected=None,
+            max_assets_per_release=MAX_ASSETS_PER_RELEASE):
     if destination.exists():
         raise ValueError('output exists; use a new snapshot directory')
     if not re.fullmatch(BASE, asset_base):
         raise ValueError('expected an immutable Aurora NixOS release asset base')
+    if max_assets_per_release < 1:
+        raise ValueError('max_assets_per_release must be at least 1')
     if source is None and previous_metadata is None:
         raise ValueError('metadata reuse requires a previous cache snapshot')
     previous_entries = {}
@@ -35,6 +41,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
     site.mkdir(parents=True)
     assets.mkdir()
     records = []
+    placed_new = {}
     for info in sorted(source.glob('*.narinfo')) if source is not None else []:
         if info.is_symlink() or not re.fullmatch(r'[a-z0-9]{32}\.narinfo', info.name):
             raise ValueError('unsafe cache metadata path')
@@ -46,7 +53,6 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
         path = source / nar
         if not path.is_file() or path.is_symlink():
             raise ValueError('missing NAR archive')
-        target = assets / path.name
         transport = asset_base + '/' + path.name
         reused = None
         if info.name in previous_entries:
@@ -59,9 +65,22 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
                     and all(previous[name] == values[name] for name in TRANSPORT_FIELDS)):
                 reused = transport = previous['URL']
         if reused is None:
-            if target.exists() and target.read_bytes() != path.read_bytes():
-                raise ValueError('conflicting NAR asset identity')
-            shutil.copyfile(path, target)
+            if path.name in placed_new:
+                target, transport = placed_new[path.name]
+                if target.read_bytes() != path.read_bytes():
+                    raise ValueError('conflicting NAR asset identity')
+            else:
+                shard_idx = len(placed_new) // max_assets_per_release
+                if shard_idx == 0:
+                    target = assets / path.name
+                    transport = asset_base + '/' + path.name
+                else:
+                    shard_dir = destination / 'shards' / f'part{shard_idx}'
+                    shard_dir.mkdir(parents=True, exist_ok=True)
+                    target = shard_dir / path.name
+                    transport = f'{asset_base}.part{shard_idx}/{path.name}'
+                shutil.copyfile(path, target)
+                placed_new[path.name] = (target, transport)
         # A Nix cache signature covers path, NAR digest/size and references.
         # Transport location is independent; clients verify the signed NAR.
         text = text.replace('URL: ' + nar + '\n', 'URL: ' + transport + '\n')
@@ -76,7 +95,7 @@ def prepare(source, destination, asset_base, previous_metadata=None, *, commit=N
     if not records and source is not None:
         raise ValueError('no signed cache entries')
     origin = source if source is not None else previous_metadata
-    shutil.copyfile(origin / 'nix-cache-info', site / 'nix-cache-info')
+    (site / 'nix-cache-info').write_text(normalize_cache_info((origin / 'nix-cache-info').read_text()))
     (destination / 'site/index.html').write_text('Aurora NixOS development binary cache\n')
     if previous_metadata is not None:
         for previous, previous_fields in previous_entries.values():

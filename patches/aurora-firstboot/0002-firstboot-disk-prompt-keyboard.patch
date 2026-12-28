@@ -1,0 +1,280 @@
+From: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:10:15 +1100
+Subject: [PATCH] firstboot: give the disk prompt the owner's keyboard before
+ the key changes
+
+The initrds were rebuilt only when KEYMAP in vconsole.conf changed. Plymouth's
+prompt goes by XKBLAYOUT, on Debian and Ubuntu from /etc/default/keyboard, so
+there the prompt kept the US keyboard after another one was chosen in the first
+setup, and refused the right password.
+
+Compare every setting the prompt uses. Do it, rebuild and read the initrds back
+before the owner's password replaces the temporary key; when that fails, the
+key stays and the next sign-in tries again.
+
+Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
+---
+ libexec/aurora-firstboot             | 150 +++++++++++++++++++++------
+ systemd/aurora-initrd-keymap.path    |   6 +-
+ systemd/aurora-initrd-keymap.service |   4 +-
+ 3 files changed, 123 insertions(+), 37 deletions(-)
+
+diff --git a/libexec/aurora-firstboot b/libexec/aurora-firstboot
+index bdef423..8ff4788 100755
+--- a/libexec/aurora-firstboot
++++ b/libexec/aurora-firstboot
+@@ -813,6 +813,11 @@ protect_disk_for() {
+     fi
+   fi
+   if ! disk_sealed; then
++    # The temporary key opens the disk without a question. It goes only when the
++    # prompt types what the owner typed; otherwise the next sign-in tries again.
++    # (Sealing always rebuilds the initrds before it removes the key.)
++    prompt_follows_keyboard certain ||
++      fail 'The disk password prompt does not have your keyboard yet; keeping the temporary key'
+     protect_disk "$password"
+   fi
+   [[ -z $user || ! -f $recovery_key || -f $recovery_key-user ]] || write_recovery_owner "$user"
+@@ -829,12 +834,19 @@ allow_wheel() {
+ }
+ 
+ # BEGIN keyboard
+-# The disk password is typed at the initrd prompt with the console keymap,
+-# which every Aurora initrd copies from /etc/vconsole.conf when it is built,
+-# and at the greeter with the desktop's keyboard layout. When the two differ,
++# The disk password is typed at the initrd prompt. With a splash, Plymouth asks:
++# it uses XKBLAYOUT and its companions, and KEYMAP only without them. Without a
++# splash the console keymap counts. Both come from the initrd's copy of
++# /etc/vconsole.conf, or of /etc/default/keyboard on Debian and Ubuntu, as it was
++# when the initrd was built. The greeter uses the desktop's keyboard layout. When
++# the two differ,
+ # the same keys give different characters, and the password the greeter
+ # hands over would not be what the person types at the next start.
+ vconsole_conf=${AURORA_VCONSOLE_CONF:-/etc/vconsole.conf}
++# Debian and Ubuntu keep the keyboard here; vconsole.conf is a link to it, or
++# holds only KEYMAP=us, and their Plymouth doesn't read it.
++debian_keyboard=${AURORA_DEBIAN_KEYBOARD:-/etc/default/keyboard}
++debian_marker=${AURORA_DEBIAN_MARKER:-/etc/debian_version}
+ x11_keyboard_conf=${AURORA_X11_KEYBOARD_CONF:-/etc/X11/xorg.conf.d/00-keyboard.conf}
+ # A distribution whose localed is read-only declares its layout here (NixOS).
+ declared_keyboard=${AURORA_DECLARED_KEYBOARD:-/etc/aurora/keyboard}
+@@ -848,6 +860,10 @@ setting() {
+   sed -n "s/^[[:space:]]*$2=//p" "$1" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+ }
+ 
++follows_debian_keyboard() {
++  [[ -e $debian_marker && -f $debian_keyboard ]]
++}
++
+ # The desktop's keyboard layout and variant, as the greeter uses them: the
+ # first of each list. systemd 255 and later keep them in vconsole.conf;
+ # older ones and Xorg in 00-keyboard.conf.
+@@ -860,6 +876,9 @@ desktop_keyboard() {
+   if [[ -f $declared_keyboard ]]; then
+     kb_layout=$(setting "$declared_keyboard" layout)
+     kb_variant=$(setting "$declared_keyboard" variant)
++  elif follows_debian_keyboard; then
++    kb_layout=$(setting "$debian_keyboard" XKBLAYOUT)
++    kb_variant=$(setting "$debian_keyboard" XKBVARIANT)
+   elif [[ -n $(setting "$vconsole_conf" XKBLAYOUT) ]]; then
+     kb_layout=$(setting "$vconsole_conf" XKBLAYOUT)
+     kb_variant=$(setting "$vconsole_conf" XKBVARIANT)
+@@ -940,6 +959,8 @@ follow_desktop_keyboard() {
+     log 'the desktop keyboard layout is unknown; the disk password prompt uses the console keymap'
+     return 0
+   fi
++  # The prompt reads the same file as the desktop; localed refuses set-keymap.
++  ! follows_debian_keyboard || return 0
+   keymap=$(console_keymap)
+   if ! keymap_matches "$kb_layout" "$kb_variant" "$keymap" && [[ $keymap == us && ! -e /etc/NIXOS ]] &&
+      converted=$(converted_keymap) && command -v localectl >/dev/null 2>&1; then
+@@ -952,59 +973,122 @@ follow_desktop_keyboard() {
+   warn "the desktop keyboard layout ($kb_layout${kb_variant:+ $kb_variant}) differs from the console keymap ($keymap) that the disk password prompt uses at every start; type the password there as on a $keymap keyboard, or set a matching keymap with localectl set-keymap"
+ }
+ 
+-# The keymap an initrd image was built with, from its copy of vconsole.conf
+-# (dracut's lsinitrd, mkinitcpio's lsinitcpio). An image without one uses the
+-# kernel's default keymap.
+-initrd_keymap() {
+-  local text='' extract
++# The settings the prompt uses, one line, from the text of a configuration file.
++# A keyboard that nobody configured is a US one.
++keyboard_settings() {
++  local text key value line=''
++  text=$(cat)
++  for key in KEYMAP XKBMODEL XKBLAYOUT XKBVARIANT XKBOPTIONS; do
++    value=$(sed -n "s/^[[:space:]]*$key=//p" <<<"$text" | tail -n 1 |
++      sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
++    case $key=$value in
++      *=|KEYMAP=us|XKBLAYOUT=us|XKBMODEL=pc105) ;;
++      *) line+="${line:+ }$key=$value" ;;
++    esac
++  done
++  printf '%s\n' "${line:-us}"
++}
++
++prompt_keyboard_file() {
++  if follows_debian_keyboard; then printf '%s\n' "$debian_keyboard"; else printf '%s\n' "$vconsole_conf"; fi
++}
++
++# The same settings in an initrd image (dracut's lsinitrd, mkinitcpio's
++# lsinitcpio). Status 1: the image can't be read. Status 2: it carries no such
++# file, so its prompt types US and no rebuild changes that.
++initrd_keyboard() {
++  local text='' extract name=etc/vconsole.conf listing
++  ! follows_debian_keyboard || name=etc/default/keyboard
+   if command -v lsinitrd >/dev/null 2>&1; then
+-    text=$(lsinitrd "$1" -f etc/vconsole.conf 2>/dev/null) || return 1
++    listing=$(lsinitrd "$1" 2>/dev/null) || return 1
++    grep -qE "[[:space:]]$name( -> |\$)" <<<"$listing" || return 2
++    text=$(lsinitrd "$1" -f "$name" 2>/dev/null) || return 1
+   elif command -v lsinitcpio >/dev/null 2>&1; then
++    listing=$(lsinitcpio "$1" 2>/dev/null) || return 1
++    grep -qx "$name" <<<"$listing" || return 2
+     extract=$(mktemp -d) || return 1
+-    if (cd "$extract" && lsinitcpio -x "$1" etc/vconsole.conf) >/dev/null 2>&1; then
+-      text=$(cat -- "$extract/etc/vconsole.conf" 2>/dev/null || true)
++    if (cd "$extract" && lsinitcpio -x "$1" "$name") >/dev/null 2>&1; then
++      text=$(cat -- "$extract/$name" 2>/dev/null || true)
+     fi
+     rm -rf -- "$extract"
+   else
+     return 1
+   fi
+-  printf '%s\n' "$text" | sed -n 's/^[[:space:]]*KEYMAP=//p' | tail -n 1 | tr -d "\"'"
++  keyboard_settings <<<"$text"
+ }
+ 
+-# aurora-initrd-keymap.service: rebuild the initrds when the console keymap
+-# they carry is not the system's, so the disk password prompt always uses
+-# the system keymap. NixOS builds its initrd from console.keyMap itself.
+-sync_initrd_keymap() {
+-  local wanted image current stale=0
+-  [[ ! -e /etc/NIXOS ]] || return 0
+-  [[ -f $journal ]] && ! grep -qx 'phase=declined' "$journal" || return 0
+-  exec 8> "$run_dir/aurora-initrd-keymap.lock"
+-  flock 8
+-  wanted=$(console_keymap)
++# Do all initrds carry the keyboard $1? Status 1: one has another keyboard.
++# Status 2: at least one can't be read, or there is none (Limine starts unified
++# kernel images from the EFI partition). Images without any keyboard file are
++# only reported.
++initrds_have_keyboard() {
++  local wanted=$1 image current status result=0 seen=0
+   # dracut names the image initramfs-<kernel>.img. Debian's dracut sets initrdname
+   # in its 01-debian.conf, so there it writes initrd.img-<kernel>.
+   for image in "$initrd_dir"/initramfs-*.img "$initrd_dir"/initrd.img-*; do
+     [[ -f $image && $image != *rescue* && $image != *kdump* ]] || continue
+-    if ! current=$(initrd_keymap "$image"); then
+-      warn "cannot read the console keymap in $image"
+-      continue
+-    fi
+-    [[ ${current:-us} == "$wanted" ]] && continue
+-    log "$image has the console keymap ${current:-us}; the system uses $wanted"
+-    stale=1
++    seen=1 status=0
++    current=$(initrd_keyboard "$image") || status=$?
++    case $status in
++      0) [[ $current != "$wanted" ]] || continue
++         log "$image asks for the disk password with the keyboard '$current'; the system uses '$wanted'"
++         return 1 ;;
++      2) [[ $wanted == us ]] ||
++           warn "$image has no keyboard settings; it asks for the disk password with the US keyboard" ;;
++      *) warn "cannot read the keyboard settings in $image"
++         result=2 ;;
++    esac
+   done
+-  (( stale )) || return 0
++  (( seen )) || result=2
++  return $result
++}
++
++rebuild_initrds() {
+   if command -v dracut >/dev/null 2>&1; then
+     # --regenerate-all writes each kernel's image under dracut's configured
+     # name, which on Debian is initrd.img-<kernel> only because its
+     # 01-debian.conf sets initrdname. The tests stub dracut and don't see this.
+-    dracut --regenerate-all --force && return 0
++    dracut --regenerate-all --force
+   elif command -v mkinitcpio >/dev/null 2>&1; then
+-    mkinitcpio -P && return 0
++    mkinitcpio -P
++  else
++    return 1
++  fi
++}
++
++# Rebuild the initrds when the keyboard they carry is not the system's, and
++# read them back. Status 1: the prompt still has another keyboard. With
++# "certain", initrds that can't be read are rebuilt too.
++# NixOS builds its initrd from its configuration.
++prompt_follows_keyboard() {
++  local wanted status=0
++  [[ ! -e ${nixos_marker:-/etc/NIXOS} ]] || return 0
++  exec 8> "$run_dir/aurora-initrd-keymap.lock" || return 1
++  flock 8 || { exec 8>&-; return 1; }
++  wanted=$(keyboard_settings < <(cat -- "$(prompt_keyboard_file)" 2>/dev/null))
++  initrds_have_keyboard "$wanted" || status=$?
++  if (( status == 1 )) || { (( status == 2 )) && [[ ${1:-} == certain ]]; }; then
++    status=0
++    if rebuild_initrds; then
++      initrds_have_keyboard "$wanted" || status=$?
++      (( status != 2 )) || status=0
++    else
++      status=1
++    fi
++  else
++    status=0
+   fi
+-  warn "could not rebuild the initrd with the console keymap $wanted; the disk password prompt still uses the previous one"
++  exec 8>&-
++  (( status == 0 )) && return 0
++  warn "could not rebuild the initrd with the keyboard '$wanted'; the disk password prompt still uses the previous one"
+   return 1
+ }
++
++# aurora-initrd-keymap.service: the prompt follows later changes too.
++sync_initrd_keymap() {
++  [[ -f $journal ]] && ! grep -qx 'phase=declined' "$journal" || return 0
++  prompt_follows_keyboard
++}
+ # END keyboard
+ 
+ # The owner's password reaches the disk through PAM, when the owner first
+diff --git a/systemd/aurora-initrd-keymap.path b/systemd/aurora-initrd-keymap.path
+index 0650b6e..ad4e7d2 100644
+--- a/systemd/aurora-initrd-keymap.path
++++ b/systemd/aurora-initrd-keymap.path
+@@ -1,11 +1,13 @@
+ [Unit]
+ Description=Follow console keymap changes in the Aurora initrd
+-# The disk password prompt runs in the initrd, which carries vconsole.conf as
+-# it was when the initrd was built.
++# The disk password prompt runs in the initrd, which carries the keyboard
++# settings as they were when the initrd was built.
+ ConditionPathExists=/etc/aurora/image-layout
+ 
+ [Path]
+ PathChanged=/etc/vconsole.conf
++# Debian and Ubuntu
++PathChanged=/etc/default/keyboard
+ 
+ [Install]
+ WantedBy=paths.target
+diff --git a/systemd/aurora-initrd-keymap.service b/systemd/aurora-initrd-keymap.service
+index c658e11..eca4806 100644
+--- a/systemd/aurora-initrd-keymap.service
++++ b/systemd/aurora-initrd-keymap.service
+@@ -1,7 +1,7 @@
+ [Unit]
+ Description=Give the Aurora disk password prompt the system keymap
+-# Rebuilds the initrds only when the keymap they carry is not the one in
+-# /etc/vconsole.conf. Started by aurora-initrd-keymap.path and after the
++# Rebuilds the initrds only when the keyboard they carry is not the one in
++# /etc/vconsole.conf (Debian, Ubuntu: /etc/default/keyboard). Started by aurora-initrd-keymap.path and after the
+ # owner's password first unlocks the disk.
+ ConditionPathExists=/etc/aurora/image-layout
+ RequiresMountsFor=/boot
+-- 
+2.98.0
+

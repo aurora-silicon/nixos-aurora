@@ -13,6 +13,10 @@ stdenvNoCC.mkDerivation {
     for f in bin/aurora-diag bin/aurora-panic-log; do
       substituteInPlace $f --replace-fail "#!/usr/bin/python3 -I" "#!${py.interpreter} -I"
     done
+    # In a Linux build sandbox the owner of / can be unmapped. Use its
+    # visible owner in the test fixtures alongside the build user.
+    substituteInPlace tests/test_demos.py \
+      --replace-fail '(0, os.getuid())' '(os.stat("/").st_uid, os.getuid())'
   '';
   dontBuild = true;
   doCheck = true;

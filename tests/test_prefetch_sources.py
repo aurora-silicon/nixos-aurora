@@ -22,6 +22,15 @@ class PrefetchSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
+    def test_camera_variants_share_one_pinned_archive(self):
+        for packages in (['camera-denoise'], ['camera-denoise-framing'],
+                         ['camera-denoise', 'camera-denoise-framing']):
+            with self.subTest(packages=packages):
+                self.assertEqual(module.select_sources(packages, self.archives), ['camera-denoise'])
+
+    def test_libinput_fetches_its_sources_directly_in_the_overlay(self):
+        self.assertEqual(module.select_sources(['libinput'], self.archives), [])
+
     def test_userpages_and_steam_fetch_only_their_pinned_sources(self):
         self.assertEqual(module.select_sources(['userpages'], self.archives), ['kernel-aurora'])
         self.assertEqual(module.select_sources(['steam'], self.archives), ['aurora-steam-native'])
@@ -65,7 +74,7 @@ class PrefetchSourcesTests(unittest.TestCase):
             self.assertEqual(self.archives[key][1], [self.pins[key]['source_url']])
 
     def test_aura_prefetches_stage2_and_pinned_stage1_archives(self):
-        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1'])
+        self.assertEqual(module.select_sources(['aura'], self.archives), ['aura', 'aura/aura-stage1', 'aura/aura-stage1-release'])
         aura = self.pins['aura']
         stage1 = aura['extra_sources']['aura-stage1']
         name, urls, digest = self.archives['aura']
@@ -78,6 +87,12 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertEqual(s1_urls, [stage1['source_url']])
         self.assertEqual(s1_digest, stage1['sha256'])
         self.assertEqual(module.lib.sri_from_hex(s1_digest), stage1['nix_hash'])
+        rel = aura['extra_sources']['aura-stage1-release']
+        r_name, r_urls, r_digest = self.archives['aura/aura-stage1-release']
+        self.assertEqual(r_name, rel['archive_file'])
+        self.assertEqual(r_urls, [rel['source_url']])
+        self.assertEqual(r_digest, rel['sha256'])
+        self.assertEqual(module.lib.sri_from_hex(r_digest), rel['nix_hash'])
 
     def test_proton_build_uses_host_fex_source(self):
         recipe = (ROOT / 'pkgs/proton/fex-wine.nix').read_text()
@@ -86,15 +101,38 @@ class PrefetchSourcesTests(unittest.TestCase):
         self.assertIn('fex.commit == pin.commit', recipe)
         self.assertNotIn(self.pins['fex-emu']['commit'], recipe)
 
+    def test_proton_vkd3d_uses_root_steam_native_and_fex_vulkan_headers(self):
+        recipe = (ROOT / 'pkgs/proton/vkd3d-proton.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json', recipe)
+        self.assertIn('rootPins.aurora-steam-native', recipe)
+        self.assertIn('rootPins.fex-emu.extra_sources.Vulkan-Headers', recipe)
+        self.assertNotIn(self.pins['aurora-steam-native']['commit'], recipe)
+        ntdll = (ROOT / 'pkgs/proton/ntdll.nix').read_text()
+        self.assertIn('builtins.readFile ../../sources.json', ntdll)
+        self.assertIn('rootPins.aurora-steam-native', ntdll)
+        self.assertNotIn(self.pins['aurora-steam-native']['commit'], ntdll)
+
     def test_proton_prefetches_exact_manifest_archives_and_host_fex(self):
         manifest = json.loads((ROOT / 'pkgs/proton/sources.json').read_text())
         selected = module.select_sources(['proton'], self.archives)
         expected = {'proton/' + key for key in manifest['archives']}
         expected.add('fex-emu')
+        expected.add('aurora-steam-native')
         expected.update('fex-emu/' + key for key in self.pins['fex-emu']['extra_sources'])
         self.assertEqual(selected, sorted(expected))
         self.assertEqual({key for key in manifest['archives'] if key.startswith('fex-')},
                          {'fex-fmt', 'fex-xxhash'})
+        self.assertEqual(
+            {key for key in manifest['archives'] if key.startswith('vkd3d-')},
+            {
+                'vkd3d-proton',
+                'vkd3d-spirv-headers',
+                'vkd3d-dxil-spirv',
+                'vkd3d-dxil-spirv-headers',
+                'vkd3d-dxbc-spirv',
+                'vkd3d-dxbc-spirv-headers',
+            },
+        )
         self.assertIn('llvm-mingw', manifest['archives'])
         for key, record in manifest['archives'].items():
             name, urls, digest = self.archives['proton/' + key]

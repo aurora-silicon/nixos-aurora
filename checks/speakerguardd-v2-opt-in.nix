@@ -23,6 +23,9 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      "enable = true must install speakerguardd 1.0";
    assert lib.assertMsg (builtins.elem "multi-user.target" (unit "speakerguardd-v2.service").wantedBy)
      "speakerguardd-v2.service must be wanted by multi-user.target when enabled";
+   assert lib.assertMsg (builtins.elem "graphical-session-pre.target"
+     on.systemd.user.units."speakerguardd-v2-ready.service".wantedBy)
+     "the first desktop must wait for first-boot speaker setup (speakerguardd#498)";
    assert lib.assertMsg ((on.systemd.units ? "speakersafetyd.service")
      && !on.systemd.units."speakersafetyd.service".enable
      && !(on.systemd.units ? "speakerguardd.service")
@@ -32,13 +35,17 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      && builtins.elem "multi-user.target" (unit "aurora-speaker-upgrade.service").wantedBy)
      "aurora-speaker-upgrade must run at boot on the image";
    pkgs.runCommand "speakerguardd-v2-package-check" { } ''
-     p=${pkgs.speakerguardd-v2}
+     p=${pkg}
      lx=$p/libexec/speakerguardd-v2
      test -x $lx/speakerguardd
      test -x $lx/speakerguardd-provision
      test -x $lx/speakerguardd-gate
      test -x $lx/speakerguardd-selfcheck
      test -x $p/bin/aurora-speaker-tuning
+     up=${enabled.pkgs.aurora-speaker-upgrade}
+     test -x $up/bin/aurora-speaker-upgrade
+     grep -qF '${pkg}/bin' $up/bin/aurora-speaker-upgrade
+     grep -qF '${enabled.pkgs.pipewire}/bin' $up/bin/aurora-speaker-upgrade
      test -f $p/lib/lv2/sgv2.lv2/manifest.ttl
      test -f $p/lib/lv2/sgv2.lv2/libsgv2_lv2.so
      test -f $p/share/speakerguardd/gate.json
@@ -78,6 +85,13 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      grep -qx "ExecStart=$lx/speakerguardd-provision run" $p/lib/systemd/system/speakerguardd-v2-provision.service
      test -f $p/lib/systemd/system/speakerguardd-v2-seat.path
      test -f $p/lib/systemd/user/speakerguardd-v2-graph.service
+     # Real-time limits for the user manager and the sound programs, read from
+     # the package: the system's own unit tree would pull in every package.
+     for d in pipewire wireplumber; do
+       grep -qx 'LimitRTPRIO=20' $p/lib/systemd/user/$d.service.d/50-speakerguardd-rt.conf
+     done
+     grep -qx 'LimitRTPRIO=0:20' $p/lib/systemd/system/user@.service.d/50-speakerguardd-rt.conf
+     test -f $p/lib/systemd/user/speakerguardd-v2-ready.service
      grep -q "$p/share/speakerguardd/gate.json" $lx/speakerguardd-gate
      test ! -e $p/bin/speakerguardd
      # nixos-apple-silicon's sound module adds speakersafetyd: it is empty here.

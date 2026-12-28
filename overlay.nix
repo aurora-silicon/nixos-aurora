@@ -58,7 +58,8 @@ let
   kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
     final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
-      inherit (final) lib callPackage path writeText openssl binutils aurora-bindgen;
+      inherit (final) lib callPackage path writeText writeShellScriptBin ccache openssl binutils aurora-bindgen;
+      apfsEngine = final.aurora-apfs-engine;
       inherit configDir kernelCtxrExecmem;
       src = source sourceName // { rev = pins.${sourceName}.commit; };
       pin = pins.${sourceName};
@@ -172,19 +173,43 @@ in {
     # Ambient white point in Night Light (AmbientWhitePoint in kwinrc, on by
     # default where a light sensor with a colour channel is present), fed by
     # iio-sensor-proxy's ColorTemperature. The same
-    # patch is in fedora-aurora's and alarm-aurora's kwin packages. Also
-    # upstream c9d72079 (6.8 branch), as in Fedora's kwin 6.8.2-3: no crash on
-    # a scanout device without a render device (DisplayLink).
+    # patch is in fedora-aurora's and alarm-aurora's kwin packages.
     kwin = kdePrev.kwin.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kwin-nightlight-ambient-white-point.patch
-        ./patches/kwin-handle-missing-render-device.patch
+        # Learn how early the display controller needs a frame, so that frames
+        # do not slip by a whole refresh (alarm-aurora#825)
+        ./patches/kwin-drm-adaptive-async-commit-safety-margin.patch
+        # Brightness steps on built-in panels that look even
+        ./patches/kwin-perceived-brightness.patch
+        # A saved HDR setting on a display that doesn't offer HDR: keep brightness
+        # control
+        ./patches/kwin-hdr-not-offered.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ map stableFile [
         ./patches/kinfocenter-unknown-memory.patch
       ];
+    });
+    ksystemstats = kdePrev.ksystemstats.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ map stableFile [
+        ./patches/ksystemstats-apple-silicon.patch
+      ];
+    });
+    plasma-login-manager = kdePrev.plasma-login-manager.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        (stableFile ./patches/plasma-login-manager/0001-greeter-keep-user-selection.patch)
+        (stableFile ./patches/plasma-login-manager/0002-greeter-no-letter-shortcuts.patch)
+        (stableFile ./patches/plasma-login-manager/0003-greeter-ask-before-shutdown.patch)
+      ];
+      postPatch = (old.postPatch or "") + ''
+        QML_IMPORT_PATH=${final.buildPackages.qt6.qtdeclarative}/${final.buildPackages.qt6.qtbase.qtQmlPrefix} \
+          sh ${stableFile ./patches/plasma-login-manager/run-selection.sh} \
+          ${stableFile ./patches/plasma-login-manager/SessionManagementScreen.qml} \
+          ${stableFile ./patches/plasma-login-manager/tst_selection.qml} \
+          ${final.buildPackages.qt6.qtdeclarative}/bin/qmltestrunner
+      '';
     });
     # NixOS paths: the completion flag in /etc (not the package's etc), and the
     # system profile for the account helper's useradd, usermod and chpasswd.
@@ -253,6 +278,7 @@ in {
     doCheck = true;
     checkPhase = ''
       runHook preCheck
+      glib-compile-schemas data
       export XDG_DATA_DIRS="${final.gsettings-desktop-schemas}/share/gsettings-schemas/${final.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
       meson test --no-rebuild --print-errorlogs gcm-self-test ambient-policy ambient-service
       runHook postCheck
@@ -264,24 +290,53 @@ in {
   # capture_privacy_indicator and the top bar sits on the lit, open, un-mirrored
   # built-in panel as the primary display. The same patch is in fedora-aurora's
   # and alarm-aurora's gnome-shell packages.
-  gnome-shell = prev.gnome-shell.overrideAttrs (old: {
+  # The screencast service gets pipewiresrc from Shell's recording inputs.
+  # Use the patched plugin here without replacing libpipewire globally.
+  gnome-shell = (prev.gnome-shell.override {
+    pipewire = final.aurora-pipewire;
+  }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-superseded-begin.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-mechanisms-changed.patch)
     ];
   });
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
     mesonFlags = map (flag: if final.lib.hasPrefix "-Dvendor-conf-file=" flag
       then "-Dvendor-conf-file=${gnomeInitialSetupVendor}" else flag) old.mesonFlags;
   });
-  # GDM looks for GNOME Initial Setup's session in its own store path. Only the
-  # display manager's daemon uses this build (modules/gnome-initial-setup.nix),
-  # so gnome-shell, which links GDM's library, is not rebuilt.
-  aurora-gdm = prev.gdm.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ map stableFile [
-      ./patches/gdm-initial-setup-session-path.patch
-    ];
-  });
   aurora-sep = final.callPackage ./sep/package.nix { };
+  # Use the same libinput release and ordered patches as alarm-aurora.
+  libinput = prev.libinput.overrideAttrs (old: let
+    version = "1.32.0";
+    revision = "be012da2ee6d1a734b73100db87d07a0ed69a33e";
+    series = final.fetchurl {
+      name = "alarm-aurora-${revision}.tar.gz";
+      url = "https://codeload.github.com/aurora-silicon/alarm-aurora/tar.gz/${revision}";
+      hash = "sha256-cJHyDXGiZHqgZXq4HPVwsPXjqYNuFcoDXVhnBLCSVOk=";
+    };
+  in {
+    inherit version;
+    src = final.fetchurl {
+      url = "https://gitlab.freedesktop.org/libinput/libinput/-/archive/${version}/libinput-${version}.tar.gz";
+      hash = "sha256-fdbBypZMhutoEMzWY5zaY05ovcpDvzr+w56U6UL6yNQ=";
+    };
+    postPatch = (old.postPatch or "") + ''
+      tar -xzf ${series} -C "$TMPDIR" alarm-aurora-${revision}/packages/libinput
+      series="$TMPDIR/alarm-aurora-${revision}/packages/libinput"
+      for p in "$series"/[0-9]*.patch; do
+        patch -p1 --fuzz=0 < "$p"
+      done
+    '';
+    postBuild = (old.postBuild or "") + final.lib.optionalString
+      (final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform) ''
+        $CC -std=c11 -Wall -Wextra -Werror -I../src \
+          "$TMPDIR/alarm-aurora-${revision}/packages/libinput/test-apple-landing.c" \
+          -lm -o test-apple-landing
+        ./test-apple-landing
+      '';
+  });
+
   libfprint = prev.libfprint.overrideAttrs (old: {
     src = source "libfprint";
     version = pins.libfprint.version;
@@ -402,7 +457,10 @@ in {
   aurora-firstboot = final.callPackage ./firstboot.nix { };
   aurora-power-budget = final.callPackage ./power-budget.nix { };
   aurora-secboot = final.callPackage ./secboot.nix { };
+  aurora-attestation-client = final.callPackage ./attestation-client.nix { };
+  aurora-attestation-verifier = final.callPackage ./attestation-verifier.nix { };
   aurora-cec = final.callPackage ./cec.nix { };
+  aurora-control = final.callPackage ./control.nix { };
   # The installed macOS's Wi-Fi firmware onto the ESP (modules/wifi-firmware.nix).
   aurora-wifi-firmware = final.callPackage ./aurora-wifi-firmware.nix {
     src = source "aurora-wifi-firmware";
@@ -449,8 +507,11 @@ in {
   # Drive.Size for NVMe controllers that leave TNVMCAP at zero, such as the
   # Apple silicon SSDs, from their namespaces (udisks f032f09cc760 for 2.11.x),
   # so GNOME's About page and desktop tools show the internal disk's capacity.
+  # udisks 2.12.0 has f032f09cc760 itself and the backport no longer applies,
+  # so a nixpkgs bump past 2.11 drops it instead of failing the build.
   udisks = prev.udisks.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ (stableFile ./patches/udisks-nvme-namespace-size.patch) ];
+    patches = (old.patches or [ ]) ++ final.lib.optional (final.lib.versionOlder old.version "2.12.0")
+      (stableFile ./patches/udisks-nvme-namespace-size.patch);
   });
   # PipeWire with the patches fedora-aurora and alarm-aurora carry, for the
   # daemon (modules/audio.nix sets it as services.pipewire.package). It is a
@@ -470,7 +531,10 @@ in {
   # reactivating mid-cycle no longer stalls the graph cycle (speaker XRUN and
   # pop on a seek or short sound). 1015: a filter-graph volume control with
   # soft-mute = false carries the mute itself, so a mute no longer cuts the
-  # speaker graph's input and makes its filters ring.
+  # speaker graph's input and makes its filters ring. 1016: an async node
+  # moving to another driver keeps its buffer slot parity, so the first quantum
+  # of a stream that starts the speaker graph is neither silence nor dropped
+  # (speakerguardd#417).
   # 1000-1004: AirPlay (RAOP)
   # sender fixes. nixpkgs runs the meson suite, with both new tests.
   aurora-pipewire = prev.pipewire.overrideAttrs (old: {
@@ -491,8 +555,25 @@ in {
       ./patches/pipewire/1013-impl-node-don-t-update-the-driver-pending-state.patch
       ./patches/pipewire/1014-impl-node-remove-pending-from-peers-of-inactive-node.patch
       ./patches/pipewire/1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
+      ./patches/pipewire/1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
+      ./patches/pipewire/1018-gst-report-incompatible-source-caps.patch
     ];
     doCheck = true;
+  });
+  # GStreamer's V4L2 plugin with the patches fedora-aurora, alarm-aurora and
+  # debian-aurora carry: ProRes, a supported capture format before allocation,
+  # timestamps with B-frames, and the encoder crash at heights that are not a
+  # multiple of 16, such as 1080 (aurora-silicon/linux#7297). A separate
+  # attribute, not a replacement: Qt Multimedia links gst-plugins-good, so
+  # replacing it would rebuild most of the desktop instead of using nixpkgs'
+  # cached builds. modules/video.nix puts its video4linux2 plugin in front.
+  aurora-gst-plugins-good = prev.gst_all_1.gst-plugins-good.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/gst-plugins-good/0001-v4l2-add-ProRes-decoder-and-encoder.patch
+      ./patches/gst-plugins-good/0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch
+      ./patches/gst-plugins-good/0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch
+      ./patches/gst-plugins-good/0004-v4l2-preserve-mplane-output-plane-offsets.patch
+    ];
   });
   # AirPlay 2 receivers (services.shairport-sync with nqptp): nqptp's main loop
   # polled with a 10 ms select() timeout, so its SCHED_FIFO thread woke 100
@@ -536,22 +617,33 @@ in {
     aurora-userpages = userpages "kernel-aurora-edge";
   };
   aurora-bindgen = final.callPackage ./bindgen { llvmPackages = kernelLLVM; };
+  # apfs.ko's Rust engine; both kernels link it (pkgs/kernel.nix).
+  aurora-apfs-engine = final.callPackage ./pkgs/apfs-engine.nix {
+    src = source "apfs";
+    pin = pins.apfs;
+  };
   linux-asahi = kernelPackages "kernel-aurora" ./kernel;
   # Keep m1n1.override { customLogo = ...; } available to installed systems.
   m1n1 = assert final.lib.assertMsg (auraMonitorFree -> kernelCtxrExecmem)
     "aura without the monitor needs a kernel built with CONFIG_ARM64_CTXR_EXECMEM=y";
     let
       stage1Pin = pins.aura.extra_sources.aura-stage1;
+      stage1ReleasePin = pins.aura.extra_sources.aura-stage1-release;
     in
     import ./pkgs/aura.nix {
     inherit (final) lib rustPlatform buildPackages;
     inherit (prev) m1n1;
-    inherit auraMonitorFree stage1Pin;
+    inherit auraMonitorFree stage1Pin stage1ReleasePin;
     src = source "aura";
     stage1Src = final.fetchurl {
       name = "aura-stage1-${stage1Pin.commit}.tar.gz";
       url = stage1Pin.source_url;
       hash = stage1Pin.nix_hash;
+    };
+    stage1ReleaseZip = final.fetchurl {
+      name = stage1ReleasePin.archive_file;
+      url = stage1ReleasePin.source_url;
+      hash = stage1ReleasePin.nix_hash;
     };
     pin = pins.aura;
     llvmPackages = kernelLLVM;
@@ -589,7 +681,7 @@ in {
   });
   asahi-audio = prev.asahi-audio.overrideAttrs (old: {
     src = source "aurora-audio";
-    version = "${pins.aurora-audio.version}-aurora22";
+    version = "${pins.aurora-audio.version}-aurora29";
     # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning: no
     # speaker graph, speaker FIR or raw speaker volume lock is installed (the
     # same patch as fedora-aurora and alarm-aurora aurora-audio).
@@ -607,17 +699,18 @@ in {
     # nixpkgs' fixup phase rewrites /usr paths to this output first.
     postFixup = (old.postFixup or "") + ''
       wp="$out/share/wireplumber/wireplumber.conf.d/99-asahi.conf"
-      # No speaker graph, speaker FIR or speaker rule of the Asahi stack.
+      # No speaker graph, speaker FIR or speaker rule of the Asahi stack (ignore comments).
       test -z "$(find "$out/share/asahi-audio" \( -name 'graph*.json' -o -name '*.wav' \) -print)"
-      if grep -Eq 'graph[^"/]*\.json|RawSpeakers|asahi-lock-volume' "$wp"; then
+      if grep -Ev '^[[:space:]]*#' "$wp" | grep -Eq 'graph[^"/]*\.json|RawSpeakers|asahi-lock-volume'; then
         echo '99-asahi.conf still creates or locks a speaker path' >&2; exit 1
       fi
       test ! -e "$out/share/wireplumber/scripts/device/asahi-lock-volume.lua"
       grep -qF 'session.dont-restore-off-profile = true' "$wp"
       grep -qF 'event:get_properties () ["node.name"]' \
         "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
-      ! grep -qF 'event:get_subject ().properties' \
-        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+      ! awk '/asahi-jack-switch-node-removed/,/\}:register \(\)/' \
+        "$out/share/wireplumber/scripts/device/asahi-jack-switch.lua" \
+        | grep -qF 'event:get_subject ().properties'
       # Every filter the rules create is installed: the microphone graphs.
       for f in $(grep -o "$out/share/asahi-audio/[^\"]*" "$wp"); do
         test -s "$f"
@@ -627,6 +720,9 @@ in {
       test -s "$out/share/wireplumber/scripts/device/asahi-headphone-law.lua"
       test -s "$out/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
       test -s "$out/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+      test -s "$out/share/wireplumber/scripts/default-nodes/aurora-raw-speakers.lua"
+      test -s "$out/share/wireplumber/scripts/node/aurora-speaker-default.lua"
+      grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
       test -s "$out/share/asahi-audio/j714/headphones.json"
       for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
         test -s "$out/share/asahi-audio/$board/mic.json"
@@ -702,10 +798,20 @@ in {
       ./patches/mutter-power-save-onscreens-dispose.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
-      ./patches/mutter-ctm-night-light-fallback.patch
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+    ];
+  });
+  # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose
+  # alpha-only primary planes (ARGB/ABGR without XRGB8888/XRGB2101010). Fall
+  # back to supported alpha scanout formats when XRGB is missing so Hyprland
+  # can modeset those outputs instead of looping on XR24 swapchain errors.
+  # Same fix as omarchy-pkgs's pkgbuilds/hyprland/alpha-format-fallback.patch,
+  # in its v0.57.2 form (formatToString moved to src/ipc/s1/Commands.cpp).
+  hyprland = prev.hyprland.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/hyprland-alpha-format-fallback.patch
     ];
   });
   # Firefox's RDD sandbox admits the media controller node of an allowed M2M
@@ -756,7 +862,7 @@ in {
     crates = [ "-p" "sgv2-core" "-p" "sgv2-lv2" "-p" "sgv2-supervisor" "-p" "aurora-speaker-tuning" ];
     units = [ "speakerguardd.service" "speakerguardd-provision.service" "speakerguardd-selfcheck.service"
               "speakerguardd-switchtest.service" "speakerguardd-seat.service" "speakerguardd-seat.path" "speakerguardd-sleep.service" ];
-    userUnits = [ "speakerguardd-session.service" "speakerguardd-graph.service" ];
+    userUnits = [ "speakerguardd-session.service" "speakerguardd-graph.service" "speakerguardd-ready.service" ];
   in rustPackage "speakerguardd-v2" ./locks/speakerguardd-v2.Cargo.lock {
     cargoBuildFlags = crates;
     cargoTestFlags = crates;
@@ -834,6 +940,13 @@ in {
       }
       for u in ${toString units}; do rename packaging/systemd/$u $out/lib/systemd/system/''${u/speakerguardd/speakerguardd-v2}; done
       for u in ${toString userUnits}; do rename packaging/systemd/$u $out/lib/systemd/user/''${u/speakerguardd/speakerguardd-v2}; done
+      # Real-time limits for the user manager and for the programs that need them.
+      install -Dm644 packaging/systemd/user@.service.d/50-speakerguardd-rt.conf -t $out/lib/systemd/system/user@.service.d
+      for d in pipewire.service.d wireplumber.service.d; do
+        install -Dm644 packaging/systemd/$d/50-speakerguardd-rt.conf -t $out/lib/systemd/user/$d
+      done
+      # The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
+      grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 30" $out/lib/systemd/user/speakerguardd-v2-ready.service
       sd=$out/lib/systemd/system
       grep -qx "ExecStart=$lx/speakerguardd \$SGV2_ARGS" $sd/speakerguardd-v2.service
       grep -qx 'Requires=speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service' $sd/speakerguardd-v2.service
@@ -884,6 +997,10 @@ in {
     doCheck = true;
     checkPhase = "sh tests/run.sh";
     installFlags = [ "PREFIX=$(out)" ];
+    # Older pins install a board-specific palm override alongside Wi-Fi settings.
+    postInstall = ''
+      rm -f "$out/share/libinput/60-aurora-neo-j700.quirks"
+    '';
   };
   # The logind lid policy for kernel-selected deep sleep: the files of
   # fedora-aurora's aurora-m5-platform-config (m5-platform/provenance.json),
@@ -918,11 +1035,15 @@ in {
   # The camera denoise filter, a PipeWire user daemon. Backends load from the
   # package's own lib/aurora-camera-denoise: cdn-backend-ave.so (the video
   # encoder's temporal filter, the default where the kernel has it) and
-  # cdn-backend-ane.so (the Neural Engine low-light stage) are built here. Settings come from /etc, which
-  # modules/camera-denoise.nix writes.
+  # cdn-backend-ane.so (the Neural Engine low-light stage) are built here.
+  # aurora-camera-denoise-framing adds the OpenCV YuNet Center Stage framing
+  # plugin and model. Settings come from /etc, which modules/camera-denoise.nix writes.
   aurora-camera-denoise = final.callPackage ./pkgs/camera-denoise.nix {
     src = source "camera-denoise";
     pin = pins.camera-denoise;
+  };
+  aurora-camera-denoise-framing = final.aurora-camera-denoise.override {
+    enableFraming = true;
   };
   # The keyboard backlight that follows the ambient light sensor, a system
   # service. modules/kbd-light.nix enables it and writes its settings.
@@ -1224,6 +1345,175 @@ in {
   # Trial-then-commit Stage 2 updates (modules/installed.nix): fedora-aurora's
   # updater logic with its NixOS adapter.
   aurora-stage2 = final.callPackage ./stage2/package.nix { };
+  # APFS inspection (apfuse) and boot-stub upgrade tools (aurora-stub,
+  # aurora-upgrade, aurora-esp-check, Recovery shell helpers).
+  aurora-stub-tools = let
+    installerPin = pins.aurora-stub-tools.extra_sources.aurora-installer;
+    installerSrc = final.fetchurl {
+      name = "aurora-installer-${installerPin.commit}.tar.gz";
+      url = installerPin.source_url;
+      hash = installerPin.nix_hash;
+    };
+    runtimePath = final.lib.makeBinPath [
+      final.util-linux
+      final.curl
+      final.aurora-bless
+      final.aurora-nvram
+      final.cryptsetup
+      final.e2fsprogs
+      final.openssl
+      final.systemd
+      final.coreutils
+      final.bash
+      final.zstd
+    ];
+  in rustPackage "aurora-stub-tools" ./locks/aurora-stub-tools.Cargo.lock {
+    cargoBuildFlags = [ "-p" "aurora-stub" "-p" "apfuse-cli" ];
+    cargoTestFlags = [ "-p" "apfuse-cli" ];
+    nativeBuildInputs = [ final.python3 final.makeWrapper final.zstd ];
+    # Bind trust roots, OpenSSL, and Nix store normalized file mode (0444)
+    # immutably at compile time; never read trust roots from caller env.
+    preBuild = ''
+      substituteInPlace crates/aurora-stub/src/stage1_catalog.rs \
+        --replace-fail 'Path::new("/usr/share/aurora-stub/keys/stage1-metadata")' \
+          "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")"
+      grep -Fq "Path::new(\"$out/share/aurora-stub/keys/stage1-metadata\")" crates/aurora-stub/src/stage1_catalog.rs
+      substituteInPlace crates/aurora-stub/src/stage1_catalog/hybrid.rs \
+        --replace-fail 'Command::new("/usr/bin/openssl")' \
+          'Command::new("${final.lib.getExe final.openssl}")' \
+        --replace-fail 'meta.mode() & 0o7777 != 0o644' \
+          'meta.mode() & 0o7777 != 0o444'
+    '';
+    postCheck = ''
+      cargo test --locked -p aurora-stub -- stage1_catalog::
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      mkdir -p "$installer"
+      tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      substituteInPlace "$installer/tests/test_stage1_owner_enrol.py" \
+        --replace-fail '#!/usr/bin/env python3' '#!${final.python3.interpreter}'
+      make -C "$installer/tools/upgrade" check PYTHON=${final.python3.interpreter}
+    '';
+    postInstall = ''
+      unit="$out/lib/systemd/system/aurora-stub-finish.service"
+      install -Dm0644 crates/aurora-stub/systemd/aurora-stub-finish.service "$unit"
+      substituteInPlace "$unit" --replace-fail /usr/bin/aurora-stub "$out/bin/aurora-stub"
+      printf 'enable aurora-stub-finish.service\n' > "$NIX_BUILD_TOP/85-aurora-upgrade.preset"
+      install -Dm0644 "$NIX_BUILD_TOP/85-aurora-upgrade.preset" "$out/lib/systemd/system-preset/85-aurora-upgrade.preset"
+      install -Dm0444 \
+        crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
+        crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
+        crates/aurora-stub/data/stage1-metadata/root-pins.sha384 \
+        crates/aurora-stub/data/stage1-metadata/beta.pub \
+        crates/aurora-stub/data/stage1-metadata/beta-mldsa65.der \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.txt \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-mldsa87.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.txt \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-ed25519.sig \
+        crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-mldsa87.sig \
+        -t "$out/share/aurora-stub/keys/stage1-metadata"
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      if [ ! -d "$installer" ]; then
+        mkdir -p "$installer"
+        tar -xzf ${installerSrc} -C "$installer" --strip-components=1
+      fi
+      make -C "$installer/tools/upgrade" install DESTDIR="$out" PREFIX=""
+      substituteInPlace "$out/bin/aurora-upgrade" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      substituteInPlace "$out/bin/aurora-esp-check" \
+        --replace-fail "#!/usr/bin/env python3" "#!${final.python3.interpreter}"
+      install -Dm0644 \
+        LICENSES/MIT.txt \
+        LICENSES/GPL-2.0.txt \
+        LICENSES/BSD-3-Clause-lzfse.txt \
+        LICENSES/Unicode-3.0.txt \
+        -t "$out/share/licenses/aurora-stub-tools"
+      install -Dm0644 "$installer/tools/upgrade/README.md" "$out/share/doc/aurora-stub-tools/README.aurora-upgrade.md"
+      install -Dm0644 docs/upgrade-stub.md "$out/share/doc/aurora-stub-tools/upgrade-stub.md"
+    '';
+    postFixup = ''
+      # Recovery helpers execute inside macOS 1TR where /nix/store does not exist;
+      # restore plain #!/bin/sh after fixupPhase patchShebangs and verify byte equality.
+      installer="$NIX_BUILD_TOP/aurora-installer-src"
+      for name in aurora-stage1-enrol.sh aurora-auth-pty.sh; do
+        helper="$out/lib/aurora/$name"
+        sed -i '1s|^#!.*|#!/bin/sh|' "$helper"
+        cmp "$installer/tools/upgrade/$name" "$helper"
+      done
+      # Suffix runtime dependencies so explicit caller PATH overrides win while
+      # absolute-path invocations with minimal PATH resolve all sibling and system tools.
+      wrapProgram "$out/bin/aurora-upgrade" --suffix PATH : "$out/bin:${runtimePath}"
+      wrapProgram "$out/bin/aurora-stub" --suffix PATH : "$out/bin:${runtimePath}"
+      # Consumer checks. Every one fails the build with a message: nothing
+      # relies on errexit seeing through "&&" lists or "!" negations.
+      fail() { echo "aurora-stub-tools: $*" >&2; exit 1; }
+      # Run a packaged program with a minimal PATH, so the wrapper has to
+      # supply every tool it needs. $1 is the exit status the program must
+      # return, $2 a fixed string its output must contain, the rest the
+      # command. aurora-stub and apfuse print their usage and exit 2 for
+      # --help (Error::Usage, then usage()); the Python tools exit 0.
+      probe() {
+        want=$1; banner=$2; shift 2
+        [ -x "$1" ] || fail "$1 is missing or not executable"
+        rc=0
+        output=$(env -i PATH=/nonexistent "$@" 2>&1) || rc=$?
+        [ "$rc" -eq "$want" ] || fail "$* exited $rc, expected $want: $output"
+        case "$output" in
+          *"$banner"*) ;;
+          *) fail "$* did not print \"$banner\": $output" ;;
+        esac
+      }
+      probe 0 "usage: aurora-upgrade" "$out/bin/aurora-upgrade" --help
+      probe 0 "usage:" "$out/bin/aurora-esp-check" --help
+      probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
+      probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
+      # The trust files: the eleven public files, each a regular file with
+      # mode 0444 (fixupPhase adds u+w to 0644 before postFixup; verify no
+      # execute or group/other write bits were set and restore 0444 so Nix
+      # canonicalizes every store file to exact 0444).
+      keydir="$out/share/aurora-stub/keys/stage1-metadata"
+      count=0
+      for keyfile in "$keydir"/*; do
+        if [ ! -f "$keyfile" ]; then fail "$keyfile is not a regular file"; fi
+        if [ -L "$keyfile" ]; then fail "$keyfile is a symlink"; fi
+        mode=$(stat -c '%a' "$keyfile")
+        case "$mode" in
+          444|644) ;;
+          *) fail "$keyfile has mode $mode, expected 444 or 644" ;;
+        esac
+        chmod 0444 "$keyfile"
+        mode=$(stat -c '%a' "$keyfile")
+        if [ "$mode" != 444 ]; then fail "$keyfile has mode $mode after chmod, expected 444"; fi
+        count=$((count + 1))
+      done
+      if [ "$count" -ne 11 ]; then fail "expected 11 trust files in $keydir, found $count"; fi
+      # The compiled helper names store paths, not the FHS ones.
+      stub="$out/bin/.aurora-stub-wrapped"
+      if grep -qa "/usr/share/aurora-stub/keys/stage1-metadata" "$stub"; then
+        fail "aurora-stub still names the FHS trust directory"
+      fi
+      if grep -qa "/usr/bin/openssl" "$stub"; then
+        fail "aurora-stub still names /usr/bin/openssl"
+      fi
+      if ! grep -qa "$keydir" "$stub"; then
+        fail "aurora-stub does not name the store trust directory $keydir"
+      fi
+      if ! grep -qa "${final.lib.getExe final.openssl}" "$stub"; then
+        fail "aurora-stub does not name ${final.lib.getExe final.openssl}"
+      fi
+    '';
+    passthru = {
+      commit = pins.aurora-stub-tools.commit;
+      installerCommit = installerPin.commit;
+    };
+    meta = {
+      description = "Aurora Silicon APFS and boot-stub upgrade tools";
+      homepage = "https://github.com/aurora-silicon/apfs";
+      license = with final.lib.licenses; [ mit gpl2Only ];
+      mainProgram = "aurora-stub";
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   aurora-bless = rustPackage "aurora-bless" ./locks/aurora-bless.Cargo.lock {
     cargoBuildFlags = [ "-p" "aurora-bless" ];
     cargoTestFlags = [ "-p" "aurora-bless" "-p" "apple-nvram" "-p" "aurora-nvram" ];

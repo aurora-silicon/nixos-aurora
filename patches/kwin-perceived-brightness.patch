@@ -1,0 +1,229 @@
+From c3e7f202498de49cd6de61187d9fdbcb89847be3 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Thu, 24 Dec 2026 10:05:15 +1100
+Subject: [PATCH] wayland: make brightness steps on built-in panels look even
+
+The slider and the brightness keys split the range into even steps, and a
+built-in panel takes its level as a share of its luminance. On a 500 nit
+panel every key press is then 25 nits: the first one covers a quarter of
+the range the eye sees, the last one a fiftieth.
+
+Convert between the two with CIE 1931 lightness where clients set and read
+the brightness of a built-in output. The setting inside KWin, the saved
+one included, stays a share of the luminance, so an update keeps the level
+and only moves the slider. External displays are left alone, they apply a
+curve of their own.
+
+Tell clients which scale it is with the perceivedBrightness property on
+org.kde.KWin: Aurora's ambient light service works in nits and has to
+convert.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ autotests/CMakeLists.txt                |  9 ++++
+ autotests/test_perceived_brightness.cpp | 56 +++++++++++++++++++++++++
+ src/dbusinterface.h                     |  6 +++
+ src/org.kde.KWin.xml                    |  1 +
+ src/utils/perceivedbrightness.h         | 32 ++++++++++++++
+ src/wayland/outputdevice_v2.cpp         |  4 +-
+ src/wayland/outputmanagement_v2.cpp     |  4 +-
+ 7 files changed, 110 insertions(+), 2 deletions(-)
+ create mode 100644 autotests/test_perceived_brightness.cpp
+ create mode 100644 src/utils/perceivedbrightness.h
+
+diff --git a/autotests/CMakeLists.txt b/autotests/CMakeLists.txt
+index 714e288..6e865e2 100644
+--- a/autotests/CMakeLists.txt
++++ b/autotests/CMakeLists.txt
+@@ -241,6 +241,15 @@ target_link_libraries(testColorspaces
+ add_test(NAME kwin-testColorspaces COMMAND testColorspaces)
+ ecm_mark_as_test(testColorspaces)
+ 
++########################################################
++# Test perceived brightness
++########################################################
++add_executable(testPerceivedBrightness test_perceived_brightness.cpp)
++target_include_directories(testPerceivedBrightness PRIVATE ${KWin_SOURCE_DIR}/src)
++target_link_libraries(testPerceivedBrightness Qt::Test)
++add_test(NAME kwin-testPerceivedBrightness COMMAND testPerceivedBrightness)
++ecm_mark_as_test(testPerceivedBrightness)
++
+ ########################################################
+ # Test UInt32Serial
+ ########################################################
+diff --git a/autotests/test_perceived_brightness.cpp b/autotests/test_perceived_brightness.cpp
+new file mode 100644
+index 0000000..97a8f04
+--- /dev/null
++++ b/autotests/test_perceived_brightness.cpp
+@@ -0,0 +1,56 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 Ryan Murray <ryan@aurorasilicon.org>
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#include <QTest>
++
++#include "utils/perceivedbrightness.h"
++
++using namespace KWin;
++
++class TestPerceivedBrightness : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void testEnds();
++    void testRoundTrip();
++    void testSteps();
++};
++
++void TestPerceivedBrightness::testEnds()
++{
++    QCOMPARE(luminanceFromLightness(0), 0.0);
++    QCOMPARE(luminanceFromLightness(1), 1.0);
++    QCOMPARE(luminanceFromLightness(-1), 0.0);
++    QCOMPARE(luminanceFromLightness(2), 1.0);
++    QCOMPARE(lightnessFromLuminance(1), 1.0);
++}
++
++void TestPerceivedBrightness::testRoundTrip()
++{
++    // a client must read back exactly the value it has set
++    for (int i = 0; i <= 10'000; i++) {
++        QCOMPARE(int(std::round(lightnessFromLuminance(luminanceFromLightness(i / 10'000.0)) * 10'000)), i);
++    }
++}
++
++void TestPerceivedBrightness::testSteps()
++{
++    // 20 key steps on a 500 nit panel, whose lowest level is 1: each one has a level of its own
++    int last = 0;
++    for (int i = 0; i <= 20; i++) {
++        const int nits = std::round(std::lerp(1.0, 500.0, luminanceFromLightness(i / 20.0)));
++        QVERIFY(nits > last);
++        last = nits;
++    }
++    QCOMPARE(last, 500);
++}
++
++QTEST_GUILESS_MAIN(TestPerceivedBrightness)
++
++#include "test_perceived_brightness.moc"
+diff --git a/src/dbusinterface.h b/src/dbusinterface.h
+index ebabdef..fd42250 100644
+--- a/src/dbusinterface.h
++++ b/src/dbusinterface.h
+@@ -47,6 +47,12 @@ public:
+ 
+ public: // PROPERTIES
+     Q_PROPERTY(bool showingDesktop READ showingDesktop NOTIFY showingDesktopChanged)
++    // brightness of built-in panels is set and reported as lightness, not as a share of the luminance
++    Q_PROPERTY(bool perceivedBrightness READ perceivedBrightness CONSTANT)
++    bool perceivedBrightness() const
++    {
++        return true;
++    }
+     bool showingDesktop() const;
+ 
+ public Q_SLOTS: // METHODS
+diff --git a/src/org.kde.KWin.xml b/src/org.kde.KWin.xml
+index b073a71..b94c8f0 100644
+--- a/src/org.kde.KWin.xml
++++ b/src/org.kde.KWin.xml
+@@ -37,6 +37,7 @@
+     </method>
+ 
+     <property name="showingDesktop" type="b" access="read"/>
++    <property name="perceivedBrightness" type="b" access="read"/>
+     <method name="showDesktop">
+         <annotation name="org.freedesktop.DBus.Method.NoReply" value="true"/>
+         <arg name="showing" type="b" direction="in"/>
+diff --git a/src/utils/perceivedbrightness.h b/src/utils/perceivedbrightness.h
+new file mode 100644
+index 0000000..cbb10ad
+--- /dev/null
++++ b/src/utils/perceivedbrightness.h
+@@ -0,0 +1,32 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 Ryan Murray <ryan@aurorasilicon.org>
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++
++namespace KWin
++{
++
++// Built-in panels take brightness as a share of their luminance, but clients split the range
++// into even steps. These convert between the two with CIE 1931 lightness, both from 0 to 1.
++
++inline double luminanceFromLightness(double lightness)
++{
++    const double l = std::clamp(lightness, 0.0, 1.0) * 100;
++    return l > 8 ? std::pow((l + 16) / 116, 3) : l * 27 / 24389;
++}
++
++inline double lightnessFromLuminance(double luminance)
++{
++    const double y = std::clamp(luminance, 0.0, 1.0);
++    return y > 216.0 / 24389 ? (116 * std::cbrt(y) - 16) / 100 : y * 24389 / 2700;
++}
++
++}
+diff --git a/src/wayland/outputdevice_v2.cpp b/src/wayland/outputdevice_v2.cpp
+index 4f29d81..e0f9e85 100644
+--- a/src/wayland/outputdevice_v2.cpp
++++ b/src/wayland/outputdevice_v2.cpp
+@@ -7,6 +7,7 @@
+ #include "outputdevice_v2.h"
+ #include "core/backendoutput.h"
+ #include "display.h"
++#include "utils/perceivedbrightness.h"
+ #include "utils/resource.h"
+ 
+ #include <QDebug>
+@@ -1100,7 +1101,8 @@ void OutputDeviceV2Interface::updateColorProfileSource()
+ 
+ void OutputDeviceV2Interface::updateBrightness()
+ {
+-    const uint32_t newBrightness = std::round(d->m_handle->brightnessSetting() * 10'000);
++    const double brightness = d->m_handle->brightnessSetting();
++    const uint32_t newBrightness = std::round((d->m_handle->isInternal() ? lightnessFromLuminance(brightness) : brightness) * 10'000);
+     if (d->m_brightness != newBrightness) {
+         d->m_brightness = newBrightness;
+         const auto clientResources = d->resourceMap();
+diff --git a/src/wayland/outputmanagement_v2.cpp b/src/wayland/outputmanagement_v2.cpp
+index b673d45..65e21ec 100644
+--- a/src/wayland/outputmanagement_v2.cpp
++++ b/src/wayland/outputmanagement_v2.cpp
+@@ -12,6 +12,7 @@
+ #include "main.h"
+ #include "outputdevice_v2.h"
+ #include "utils/common.h"
++#include "utils/perceivedbrightness.h"
+ #include "utils/resource.h"
+ #include "workspace.h"
+ 
+@@ -414,7 +415,8 @@ void OutputConfigurationV2Interface::kde_output_configuration_v2_set_brightness(
+         return;
+     }
+     if (OutputDeviceV2Interface *output = OutputDeviceV2Interface::get(outputdevice)) {
+-        config.changeSet(output->handle())->brightness = brightness / 10'000.0;
++        // even steps of a client should look even on the panel
++        config.changeSet(output->handle())->brightness = output->handle()->isInternal() ? luminanceFromLightness(brightness / 10'000.0) : brightness / 10'000.0;
+         config.changeSet(output->handle())->brightnessReason = BackendOutput::BrightnessReason::ManualAdjustment;
+     }
+ }
+-- 
+2.98.0
+

@@ -43,6 +43,19 @@ in {
   hardware.enableRedistributableFirmware = lib.mkDefault true;
   hardware.firmware = [ avdFirmware ];
   services.upower.enable = lib.mkDefault true;
+  # aurora-kbd-light writes sysfs directly. Give the system daemon UPower
+  # 1.91.6's LED monitor and event fixes while retaining the macsmc fork.
+  services.upower.package = lib.mkDefault (if pkgs.upower.version != "1.91.5" then pkgs.upower else
+    pkgs.upower.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        ../patches/upower/0001-kbd-backlight-clamp-brightness.patch
+        ../patches/upower/0002-kbd-backlight-external-changes.patch
+        ../patches/upower/0003-kbd-backlight-init-fd.patch
+      ];
+      postConfigure = (old.postConfigure or "") + ''
+        meson test --list | grep kbd-backlight-watch
+      '';
+    }));
   hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
   # speakersafetyd does not run by default: nixos-apple-silicon's sound module
   # adds its unit (overlay.nix ships that attribute empty and keeps nixpkgs'
@@ -84,6 +97,13 @@ in {
       name = "aurora-trackpad-clicks-rules";
       destination = "/lib/udev/rules.d/64-aurora-trackpad-clicks.rules";
       text = builtins.readFile ./64-aurora-trackpad-clicks.rules;
+    })
+    # Hide internal Apple Silicon system and APFS partitions from desktop
+    # file managers and docks while leaving external APFS drives visible.
+    (pkgs.writeTextFile {
+      name = "aurora-hide-apple-partitions-rules";
+      destination = "/lib/udev/rules.d/85-aurora-hide-apple-partitions.rules";
+      text = builtins.readFile ./85-aurora-hide-apple-partitions.rules;
     })
     accelRules
   ];
@@ -146,9 +166,4 @@ in {
   };
   environment.etc."NetworkManager/conf.d/80-aurora-neo-mt7932.conf".source =
     "${pkgs.aurora-neo-platform-config}/lib/NetworkManager/conf.d/80-aurora-neo-mt7932.conf";
-  # The MacBook Neo trackpad quirk (it matches only the J700 device tree).
-  # libinput reads quirks from its own store path and from this file only,
-  # so it goes here; a system that sets its own local overrides wins.
-  environment.etc."libinput/local-overrides.quirks".source = lib.mkDefault
-    "${pkgs.aurora-neo-platform-config}/share/libinput/60-aurora-neo-j700.quirks";
 }

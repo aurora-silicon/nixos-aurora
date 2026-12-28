@@ -1,4 +1,4 @@
-From 849b1aec9eca96865eaa8cbbcdb822fa1a36b7a7 Mon Sep 17 00:00:00 2001
+From 81f6010def59fb1eaa2aea54d4e1392c03c6a545 Mon Sep 17 00:00:00 2001
 From: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 09:10:53 +1100
 Subject: [PATCH] renderer/native: Drop power save page flip onscreens on
@@ -42,10 +42,10 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
  1 file changed, 9 insertions(+), 5 deletions(-)
 
 diff --git a/src/backends/native/meta-renderer-native.c b/src/backends/native/meta-renderer-native.c
-index 802a2b5..01107b0 100644
+index 75e97dc..3e1fbcc 100644
 --- a/src/backends/native/meta-renderer-native.c
 +++ b/src/backends/native/meta-renderer-native.c
-@@ -2564,6 +2564,15 @@ meta_renderer_native_dispose (GObject *object)
+@@ -1846,6 +1846,15 @@ meta_renderer_native_dispose (GObject *object)
  {
    MetaRendererNative *renderer_native = META_RENDERER_NATIVE (object);
  
@@ -54,21 +54,21 @@ index 802a2b5..01107b0 100644
 +   * queued for power save page flips now, while they can still be
 +   * disposed. */
 +  g_clear_handle_id (&renderer_native->power_save_page_flip_source_id,
-+                     g_source_remove);
++                     mtk_source_remove);
 +  g_clear_list (&renderer_native->power_save_page_flip_onscreens,
 +                g_object_unref);
 +
    clear_detached_onscreens (renderer_native);
  
    G_OBJECT_CLASS (meta_renderer_native_parent_class)->dispose (object);
-@@ -2574,11 +2583,6 @@ meta_renderer_native_finalize (GObject *object)
+@@ -1856,11 +1865,6 @@ meta_renderer_native_finalize (GObject *object)
  {
    MetaRendererNative *renderer_native = META_RENDERER_NATIVE (object);
  
 -  g_clear_list (&renderer_native->power_save_page_flip_onscreens,
 -                g_object_unref);
 -  g_clear_handle_id (&renderer_native->power_save_page_flip_source_id,
--                     g_source_remove);
+-                     mtk_source_remove);
 -
    g_list_free (renderer_native->pending_mode_set_views);
    g_hash_table_unref (renderer_native->mode_set_updates);

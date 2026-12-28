@@ -35,9 +35,12 @@ class FexWineAbiTests(unittest.TestCase):
         self.dll = self.replacement / 'aarch64-windows/libwow64fex.dll'
         self.so = self.replacement / 'aarch64-unix/libarm64ecfex.so'
         self.pulse = Path('winepulse.so')
+        self.win32u = Path('win32u.so')
         self.outputs = {
             (self.original / 'aarch64-unix/winepulse.so', '--wide'): ELF,
             (self.pulse, '--wide'): ELF,
+            (self.original / 'aarch64-unix/win32u.so', '--wide'): ELF,
+            (self.win32u, '--wide'): ELF,
         }
         for root in (self.original, self.replacement):
             for name in ('libarm64ecfex', 'libwow64fex'):
@@ -51,10 +54,15 @@ class FexWineAbiTests(unittest.TestCase):
         self.enterContext(patch.object(module, 'output', side_effect=lambda *args: self.outputs[args[-1], args[1]]))
 
     def verify(self):
-        module.verify(self.original, self.replacement, self.pulse)
+        module.verify(self.original, self.replacement, self.pulse, win32u=self.win32u)
 
     def test_winepulse_must_match_ge_runtime(self):
         self.outputs[self.pulse, '--wide'] = ELF + '(NEEDED) Shared library: [extra.so]\n'
+        with self.assertRaisesRegex(ValueError, 'NEEDED'):
+            self.verify()
+
+    def test_win32u_must_match_ge_runtime(self):
+        self.outputs[self.win32u, '--wide'] = ELF + '(NEEDED) Shared library: [extra.so]\n'
         with self.assertRaisesRegex(ValueError, 'NEEDED'):
             self.verify()
 
@@ -87,6 +95,63 @@ class FexWineAbiTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 self.outputs[self.so, '--wide'] = data
                 self.verify()
+
+
+class Vkd3dProtonAbiTests(unittest.TestCase):
+    def setUp(self):
+        self.orig = Path('ge/vkd3d-proton/aarch64-windows')
+        self.repl = Path('aurora/vkd3d-proton/aarch64-windows')
+        self.wine = Path('ge/aarch64-windows')
+        self.outputs = {}
+        for root in (self.orig, self.repl):
+            for name in ('d3d12', 'd3d12core'):
+                dll = root / f'{name}.dll'
+                self.outputs[dll, '--file-headers'] = 'Machine: IMAGE_FILE_MACHINE_ARM64 (0xAA64)\n'
+                self.outputs[dll, '--coff-exports'] = (
+                    f'Export {{\n  Ordinal: 1\n  Name: {name}_entry\n}}\n'
+                )
+        self.outputs[self.repl / 'd3d12.dll', '--coff-imports'] = (
+            'Import {\n  Name: d3d12core.dll\n  Symbol: d3d12core_entry (0)\n}\n'
+            'Import {\n  Name: api-ms-win-crt-runtime-l1-1-0.dll\n  Symbol: _initterm (0)\n}\n'
+        )
+        self.outputs[self.repl / 'd3d12core.dll', '--coff-imports'] = (
+            'Import {\n  Name: api-ms-win-core-synch-l1-1-0.dll\n  Symbol: WaitForSingleObject (0)\n}\n'
+        )
+        self.ucrt = self.wine / 'ucrtbase.dll'
+        self.kbase = self.wine / 'kernelbase.dll'
+        self.outputs[self.ucrt, '--coff-exports'] = 'Export {\n  Ordinal: 1\n  Name: _initterm\n}\n'
+        self.outputs[self.kbase, '--coff-exports'] = 'Export {\n  Ordinal: 1\n  Name: WaitForSingleObject\n}\n'
+        self.existing = {self.repl / 'd3d12core.dll', self.ucrt, self.kbase}
+        self.enterContext(patch.object(Path, 'is_file', lambda path: path in self.existing))
+        self.enterContext(patch.object(module, 'output', side_effect=lambda *args: self.outputs[args[-1], args[1]]))
+
+    def test_matching_vkd3d_dlls_and_api_set_imports_pass(self):
+        module.verify_vkd3d(self.orig, self.repl, self.wine)
+
+    def test_machine_export_and_import_mismatches_fail(self):
+        self.outputs[self.repl / 'd3d12.dll', '--file-headers'] = 'Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)\n'
+        with self.assertRaisesRegex(ValueError, 'PE machine'):
+            module.verify_vkd3d(self.orig, self.repl, self.wine)
+        self.outputs[self.repl / 'd3d12.dll', '--file-headers'] = 'Machine: IMAGE_FILE_MACHINE_ARM64 (0xAA64)\n'
+
+        self.outputs[self.repl / 'd3d12.dll', '--coff-exports'] = 'Export {\n  Ordinal: 1\n  Name: wrong\n}\n'
+        with self.assertRaisesRegex(ValueError, 'PE exports'):
+            module.verify_vkd3d(self.orig, self.repl, self.wine)
+        self.outputs[self.repl / 'd3d12.dll', '--coff-exports'] = (
+            'Export {\n  Ordinal: 1\n  Name: d3d12_entry\n}\n'
+        )
+
+        self.outputs[self.repl / 'd3d12core.dll', '--coff-imports'] = (
+            'Import {\n  Name: api-ms-win-core-synch-l1-1-0.dll\n  Symbol: MissingSymbol (0)\n}\n'
+        )
+        with self.assertRaisesRegex(ValueError, 'unresolved imports'):
+            module.verify_vkd3d(self.orig, self.repl, self.wine)
+
+        self.outputs[self.repl / 'd3d12core.dll', '--coff-imports'] = (
+            'Import {\n  Name: missing.dll\n  Symbol: Foo (0)\n}\n'
+        )
+        with self.assertRaisesRegex(ValueError, 'unexpected import provider'):
+            module.verify_vkd3d(self.orig, self.repl, self.wine)
 
 
 if __name__ == '__main__':

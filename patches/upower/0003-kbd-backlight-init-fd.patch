@@ -1,0 +1,26 @@
+From c5bf6a4026d000e0aeed2980255fd680ba89a747 Mon Sep 17 00:00:00 2001
+From: Kate Hsuan <hpa@redhat.com>
+Date: Tue, 1 Dec 2026 15:37:39 +0800
+Subject: [PATCH] linux: up-kbd-backlight-led: Initialize fd_hw_changed to -1
+
+The hardware-change fd is zero-initialized by GObject, so a device
+finalized before coldplug opens the real descriptor would run
+close(0) and close stdin. Initialize it to -1 in init so the
+finalize guard (fd_hw_changed >= 0) skips the unopened fd.
+
+---
+ src/linux/up-kbd-backlight-led.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/linux/up-kbd-backlight-led.c b/src/linux/up-kbd-backlight-led.c
+index 944a0be2..a3ffcb33 100644
+--- a/src/linux/up-kbd-backlight-led.c
++++ b/src/linux/up-kbd-backlight-led.c
+@@ -432,4 +432,5 @@ static void
+ up_kbd_backlight_led_init (UpKbdBacklightLed *kbd_backlight)
+ {
+ 	kbd_backlight->priv = up_kbd_backlight_led_get_instance_private (kbd_backlight);
++	kbd_backlight->priv->fd_hw_changed = -1;
+ }
+-- 
+GitLab

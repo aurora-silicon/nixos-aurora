@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, makeWrapper, python3, lzfse, util-linux, alsa-utils, systemd, gnumake, speakerguardd-v2, src, version }:
+{ lib, stdenvNoCC, makeWrapper, python3, lzfse, util-linux, alsa-utils, systemd, pipewire, gnumake, speakerguardd-v2, src, version }:
 let
   py = python3.withPackages (p: [ p.cryptography ]);
 in
@@ -18,9 +18,11 @@ stdenvNoCC.mkDerivation {
     make -C packaging/upgrade install DESTDIR= PREFIX=$out UNITDIR=$out/lib/systemd/system
     substituteInPlace $out/bin/aurora-speaker-upgrade \
       --replace-fail '#!/usr/bin/python3 -I' '#!${py}/bin/python3 -I'
+    # The boot unit runs without the interactive shell PATH; the self-check
+    # calls aurora-speaker-tuning and pw-top/pw-cat.
     wrapProgram $out/bin/aurora-speaker-upgrade \
       --set-default AURORA_LZFSE_LIB ${lzfse}/lib/liblzfse.so \
-      --prefix PATH : ${lib.makeBinPath [ util-linux alsa-utils systemd ]}
+      --prefix PATH : ${lib.makeBinPath [ util-linux alsa-utils systemd speakerguardd-v2 pipewire ]}
     # v2's helpers live in its store path, not /usr/libexec: point the tool there
     # (without it the tool reports v2 as not installed and never switches). The
     # same for its parity attestations and gate.json, whose protected playback

@@ -166,8 +166,8 @@
         "--buildtype=release",
         "-Db_ndebug=true",
         "-Dplatforms=x11,wayland",
-        "-Dgallium-drivers=asahi,llvmpipe,zink",
-        "-Dvulkan-drivers=asahi,swrast",
+        "-Dgallium-drivers=aurora,llvmpipe,zink",
+        "-Dvulkan-drivers=aurora,swrast",
         "-Dvulkan-layers=device-select",
         "-Dgallium-va=disabled",
         "-Dgallium-rusticl=false",
@@ -213,6 +213,36 @@
         "find ${FLATPAK_DEST}/lib -name '*.so*' -type f -exec strip --strip-unneeded {} +",
         "install -Dm644 -t ${FLATPAK_DEST}/share/licenses/llvm /usr/lib/sdk/llvm22/share/licenses/llvm/* || true",
         "install -Dm644 ../docs/license.rst ${FLATPAK_DEST}/share/licenses/mesa/license.rst"
+      ]
+    },
+    {
+      "name": "libva-v4l2-request-avd",
+      "buildsystem": "meson",
+      "builddir": true,
+      "config-opts": [
+        "--buildtype=release",
+        "-Ddriverdir=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri",
+        "-Dstrip=false",
+        "-Dcodec_h264=enabled",
+        "-Dcodec_hevc=enabled",
+        "-Dcodec_vp9=enabled",
+        "-Dcodec_av1=enabled"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/50a08c741eb22a7cc155b65d0c06b017fa70e506",
+          "dest-filename": "libva-v4l2-request-avd-50a08c741eb22a7cc155b65d0c06b017fa70e506.tar.gz",
+          "sha256": "e401c3716c5068dfc616ec54580fd1186829e38ab27d851db22df093070d9378",
+          "archive-type": "tar-gzip"
+        }
+      ],
+      "post-install": [
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/asahi_drv_video.so",
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/aurora_drv_video.so",
+        "ln -sf v4l2_request_drv_video.so ${FLATPAK_DEST}/lib/dri/aurora-agx_drv_video.so",
+        "strip --strip-unneeded ${FLATPAK_DEST}/lib/dri/v4l2_request_drv_video.so",
+        "install -Dm644 ../COPYING ${FLATPAK_DEST}/share/licenses/libva-v4l2-request-avd/COPYING"
       ]
     }
   ]

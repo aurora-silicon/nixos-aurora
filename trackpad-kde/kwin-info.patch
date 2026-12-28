@@ -1,0 +1,12 @@
+--- a/src/xkb.cpp
++++ b/src/xkb.cpp
+@@ -968,4 +968,9 @@
+     Qt::Key qtKey = Qt::Key(QXkbCommon::keysymToQtKey(keySym, modifiers, m_state.get(), scanCode + EVDEV_OFFSET));
+ 
++    // Qt 6.12 has Key_Info but lacks the XF86Info mapping (evdev KEY_INFO).
++    if (keySym == XKB_KEY_XF86Info) {
++        return Qt::Key_Info;
++    }
++
+     // FIXME: workarounds for symbols currently wrong/not mappable via keysymToQtKey()
+     if (qtKey > 0xff && keySym <= 0xff) {

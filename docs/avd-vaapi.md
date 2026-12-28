@@ -9,9 +9,11 @@ which exposes these names to libva:
 ```text
 /run/opengl-driver/lib/dri/v4l2_request_drv_video.so
 /run/opengl-driver/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
+/run/opengl-driver/lib/dri/aurora-agx_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The relative alias matches Aurora's render-node driver name (`aurora`), so
+The relative aliases match Aurora's render-node driver names (`aurora` for
+`drm/asahi` and `aurora-agx` for `drm/aurora`), so
 normal discovery selects the driver. The module sets no global
 `LIBVA_DRIVER_NAME`, browser preference, permission rule, or sandbox exception.
 It sets `GST_VA_ALL_DRIVERS=1` (preserving any explicit user value) via

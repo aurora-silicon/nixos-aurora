@@ -17,6 +17,12 @@ let
   noSpeakerUpgrade = installed.extendModules {
     modules = [ { aurora.speakerguardd.upgrade.enable = false; } ];
   };
+  minimalWithFraming = installed.extendModules {
+    modules = [ { aurora.cameraDenoise.framing.enable = true; } ];
+  };
+  kdeWithoutFraming = (makeSystem "kde").extendModules {
+    modules = [ { aurora.cameraDenoise.framing.enable = false; } ];
+  };
   userOverrides = (makeSystem "kde").extendModules {
     modules = [ {
       programs.firefox.enable = false;
@@ -77,6 +83,18 @@ let
   systemdBootSecboot = systemdBoot.extendModules {
     modules = [ { aurora.secureBoot.enable = true; } ];
   };
+  externalModule = { config, ... }: {
+    boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
+  };
+  signedExternalModule = installed.extendModules {
+    modules = [ externalModule { aurora.secureBoot.enable = true; } ];
+  };
+  signedExternalModuleFromSource = signedExternalModule.extendModules {
+    modules = [ ({ lib, pkgs, ... }: {
+      boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);
+    }) ];
+  };
+  unsignedExternalModule = installed.extendModules { modules = [ externalModule ]; };
   refusesSystemdBootSecboot = system: lib.any
     (entry: !entry.assertion && lib.hasInfix "aurora.secureBoot" entry.message)
     system.config.assertions;
@@ -116,6 +134,11 @@ assert lib.assertMsg
     && hasFailedAssertion "aurora.secureBoot.keyDir" adoptKeyInStore)
   "greeterFingerprint without GDM and store-backed secureBoot.keyDir during key adoption must fail assertions";
 assert lib.assertMsg
+  (hasFailedAssertion "boot.extraModulePackages" signedExternalModule
+    && !(hasFailedAssertion "boot.extraModulePackages" signedExternalModuleFromSource)
+    && !(hasFailedAssertion "boot.extraModulePackages" unsignedExternalModule))
+  "Signed images of the shared kernel must refuse external modules, and only those";
+assert lib.assertMsg
   (installed.config.aurora.speakerguardd.upgrade.enable
     && lib.elem upgradePackage installed.config.environment.systemPackages
     && lib.elem upgradePackage installed.config.systemd.packages
@@ -131,6 +154,16 @@ assert lib.assertMsg
     && !(refusesAvdFirmware installed) && refusesAvdFirmware olderAvdFirmware
     && lib.hasInfix "('v4-t0', 0x10000, '" (builtins.readFile ../firmware/check-avd.py))
   "The kernel must require the avd-fw whose 64 KiB v4 image fits the T8122 SRAM window, and refuse an older one";
+assert lib.assertMsg
+  (!installed.config.aurora.cameraDenoise.package.enableFraming
+    && minimalWithFraming.config.aurora.cameraDenoise.package.enableFraming
+    && !kdeWithoutFraming.config.aurora.cameraDenoise.package.enableFraming)
+  "aurora.cameraDenoise.framing.enable must toggle between the framing and lean camera-denoise packages";
+assert lib.assertMsg
+  (builtins.match "/nix/store/[^/:]+-aurora-gst-video4linux2/lib/gstreamer-1.0"
+      (toString (installed.config.environment.sessionVariables.GST_PLUGIN_PATH_1_0 or "")) != null
+    && !(installed.config.environment.sessionVariables ? GST_PLUGIN_SYSTEM_PATH_1_0))
+  "Every profile must put only the patched video4linux2 plugin on GST_PLUGIN_PATH_1_0";
 assert lib.assertMsg
   ((awdl.config.environment.etc.${awdlSleepHook}.source or null)
       == "${awdl.pkgs.omdrop-awdl}/lib/systemd/system-sleep/omdrop-awdl"

@@ -20,6 +20,20 @@ let
         "a stalled reboot or kexec is reset by the hardware watchdog within its 178 s range" =
           config.systemd.settings.Manager.RebootWatchdogSec == "2min"
           && config.systemd.settings.Manager.KExecWatchdogSec == "2min";
+        "shutdown and user-session stop timeouts are bounded, as on Fedora, ALARM, and Debian" =
+          config.systemd.settings.Manager.DefaultTimeoutStopSec == "15s"
+          && config.systemd.settings.Manager.DefaultTimeoutAbortSec == "10s"
+          # Device waits only bound boot; a short one fails slow disks and VMs.
+          && !(config.systemd.settings.Manager ? DefaultDeviceTimeoutSec)
+          && lib.hasInfix "DefaultTimeoutStopSec=10s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text
+          && lib.hasInfix "DefaultTimeoutAbortSec=5s"
+            config.environment.etc."systemd/user.conf.d/90-aurora-shutdown-timeouts.conf".text;
+        "systemd mount-monitor burst is raised to 50 to avoid early-boot stalls, as on Fedora, ALARM, and Debian" =
+          lib.hasInfix "[Manager]"
+            config.environment.etc."systemd/system.conf.d/90-aurora-mount-ratelimit.conf".text
+          && lib.hasInfix "ManagerEnvironment=SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50"
+            config.environment.etc."systemd/system.conf.d/90-aurora-mount-ratelimit.conf".text;
         "power defaults (ASPM powersupersave, no RT utilization floor) on every Apple silicon Mac, as on Fedora and ALARM" =
           config.systemd.services.aurora-power-defaults.enable
           && lib.elem "sysinit.target" config.systemd.services.aurora-power-defaults.wantedBy
@@ -72,7 +86,15 @@ let
             config.systemd.tmpfiles.packages;
         "trackpad clicks come from the host where the MTP trackpad has an actuator, as on Fedora and ALARM" =
           lib.any (package: (package.name or "") == "aurora-trackpad-clicks-rules") config.services.udev.packages;
+        "internal Apple Silicon system and APFS partitions are hidden from udisks2 on every profile, as on Fedora and ALARM" =
+          lib.any (package: (package.name or "") == "aurora-hide-apple-partitions-rules"
+            && lib.hasInfix ''ATTRS{transport}=="apple-nvme"'' (package.text or "")
+            && lib.hasInfix ''ENV{UDISKS_IGNORE}="1"'' (package.text or ""))
+            config.services.udev.packages;
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
+        "USB-C keyboards have their controller and HID drivers before root unlock" =
+          lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+            [ "dwc3-apple" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ];
         "the Type-C port controllers find their USB4 router in the initrd" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules) [ "tps6598x" "thunderbolt_apple" ];
         "bolt authorizes USB4 and Thunderbolt PCIe tunnels on every profile, with Plasma's Thunderbolt settings on KDE, as on Fedora and ALARM" =
@@ -87,6 +109,11 @@ let
         "the external displays' Type-C chain comes up with the display" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
             [ "i2c-pasemi-platform" "phy-apple-atc" "phy-ti-cd2e22" "tps6598x" ];
+        "every external display's DP PHY comes up with the display, as on Fedora and ALARM" =
+          lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+            [ "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2" ];
+        "the display audio DMA controller comes up with the display so isochronous DARTs can runtime-suspend" =
+          lib.elem "apple-admac" config.boot.initrd.availableKernelModules;
         "the PipeWire daemon carries the filter-graph volume and latency fixes" = let
           package = config.services.pipewire.package;
           patched = suffix: lib.any (patch: lib.hasSuffix suffix (toString patch)) (package.patches or [ ]);
@@ -99,6 +126,9 @@ let
           lib.elem value.pkgs.asahi-audio config.services.pipewire.configPackages
           && lib.elem value.pkgs.asahi-audio config.services.pipewire.wireplumber.configPackages
           && config.environment.variables.ALSA_CONFIG_UCM2 == "${value.pkgs.alsa-ucm-conf-asahi}/share/alsa/ucm2";
+        "PulseAudio clients wait for pipewire-pulse instead of launching a daemon" =
+          config.services.pipewire.pulse.enable
+          && (config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n";
         "Mesa development and OpenCL interfaces match the native pin" =
           value.pkgs.mesa ? dev
           && value.pkgs.mesa.opencl.outPath == value.pkgs.aurora-rusticl.outPath
@@ -113,11 +143,14 @@ let
           && lib.elem config.aurora.fexMesa.package config.systemd.services.aurora-fex-mesa.restartTriggers;
         "the camera denoise filter starts with every PipeWire session" = config.aurora.cameraDenoise.enable
           && config.services.pipewire.enable
-          && lib.elem value.pkgs.aurora-camera-denoise config.systemd.packages
+          && lib.elem config.aurora.cameraDenoise.package config.systemd.packages
           && lib.elem "pipewire.service" config.systemd.user.services.aurora-camera-denoise.wantedBy;
+        "desktop profiles ship Center Stage framing, matching Fedora and Debian" =
+          config.aurora.cameraDenoise.framing.enable == (config.aurora.desktop != "minimal")
+          && config.aurora.cameraDenoise.package.enableFraming == (config.aurora.desktop != "minimal");
         "the camera denoise unit skips root and system users, as on Fedora and ALARM" =
-          value.pkgs.aurora-camera-denoise.doCheck
-          && value.pkgs.aurora-camera-denoise.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
+          config.aurora.cameraDenoise.package.doCheck
+          && config.aurora.cameraDenoise.package.passthru.commit != "456c567527d6bbba27d0aaeec1199032e0ec88c3";
         "the keyboard backlight follows the light sensor from boot" = config.aurora.kbdLight.enable
           && lib.elem value.pkgs.aurora-kbd-light config.systemd.packages
           && lib.elem value.pkgs.aurora-kbd-light config.services.udev.packages

@@ -1,7 +1,10 @@
 { pkgs }:
 let
   inherit (pkgs) lib;
-  base = pkgs.linux-asahi.kernel;
+  default = pkgs.linux-asahi.kernel;
+  # Every override compiles the kernel (pkgs/kernel.nix), so they are tested
+  # against the compiled one and not the build shared by every distribution.
+  base = default.fromSource or default;
   revision = "1111111111111111111111111111111111111111";
   sourceOverride = base.override { src = base.src // { rev = revision; }; };
   attrsSourceOverride = base.overrideAttrs { src = base.src // { rev = revision; }; };
@@ -62,8 +65,8 @@ let
       '*/scripts/kconfig/merge_config.sh' '*/arch/arm64/configs/asahi.config'
   '';
   # Only Kbuild resolution is simulated. The actual configurePhase must copy
-  # the canonical base and merge NixOS and owner fragments with the pinned
-  # kernel's merge_config.sh before these synthetic dependency changes apply.
+  # the ALARM base and use the pinned kernel's merge_config.sh for the shared,
+  # NixOS and owner fragments before applying synthetic dependency changes.
   resolveFixture = pkgs.writeText "resolve-kernel-fixture.py" ''
     from pathlib import Path
     import sys
@@ -95,6 +98,19 @@ let
       esac
     }
     make() {
+      if [[ "''${!#}" == modules_install ]]; then
+        # Exercise the real signer and nixpkgs certificate aggregation.
+        echo modules_install >> "$NIX_BUILD_TOP/make-calls"
+        extra="$modules/lib/modules/${base.modDirVersion}/extra"
+        mkdir -p "$extra"
+        echo 'fixture apfs module' > "$extra/apfs.ko"
+        ${lib.getExe pkgs.kmodigest} "$extra/apfs.ko"
+        cp "$extra/apfs.ko.cer" "$TMPDIR/apfs.cer"
+        return 0
+      fi
+      while [[ $# -gt 1 && $1 == -* ]]; do
+        shift
+      done
       echo "$1" >> "$NIX_BUILD_TOP/make-calls"
       case "$1" in
         olddefconfig)
@@ -129,8 +145,13 @@ let
     test -f "$dev/lib/modules/${base.modDirVersion}/source/Makefile"
     test "$(readlink "$dev/vmlinux")" = "$dev/lib/modules/${base.modDirVersion}/build/vmlinux"
     grep -qxF "KBUILD_OUTPUT=$dev/lib/modules/${base.modDirVersion}/build" "$dev/lib/modules/${base.modDirVersion}/build/Makefile"
-    test "$(cat "$modules/lib/modules/${base.modDirVersion}/modules.cer")" = 'fixture certificate'
-    test ! -e "$modules/lib/modules/${base.modDirVersion}/fixture.ko.cer"
+    dir="$modules/lib/modules/${base.modDirVersion}"
+    cat "$TMPDIR/fixture.cer" "$TMPDIR/apfs.cer" | cmp - "$dir/modules.cer"
+    test ! -e "$dir/fixture.ko.cer"
+    test ! -e "$dir/extra/apfs.ko.cer"
+    printf 'fixture.ko:\nextra/apfs.ko:\n' > "$dir/modules.dep"
+    cat "$dir/modules.cer" >> "$out/Image"
+    python3 ${../kernel/verify-modules.py} "$out/Image" "$dir" ${lib.getExe pkgs.openssl}
     test ! -L "$modules/lib/modules/${base.modDirVersion}/build"
   '';
   exercise = name: kernel: changes: failure: ''
@@ -148,12 +169,15 @@ let
       touch drivers/firmware/efi/libstub/fixture.h rust/Makefile
       ln -s "$dev/lib/modules/${base.modDirVersion}/build" "$modules/lib/modules/${base.modDirVersion}/build"
       printf 'fixture.ko\n' > "$modules/lib/modules/${base.modDirVersion}/modules.order"
-      printf 'fixture certificate\n' > "$modules/lib/modules/${base.modDirVersion}/fixture.ko.cer"
+      module="$modules/lib/modules/${base.modDirVersion}/fixture.ko"
+      echo 'fixture in-tree module' > "$module"
+      ${lib.getExe pkgs.kmodigest} "$module"
+      cp "$module.cer" "$TMPDIR/fixture.cer"
       ${if failure == null then ''
         ${configureHook name kernel changes}
         test -s "$dev/lib/modules/${base.modDirVersion}/build/include/config/kernel.release"
         test -f "$TMPDIR/aurora-empty-cert"
-        printf 'olddefconfig\nrustavailable\ncerts/\nprepare\nclean\noutputmakefile\n' > "$NIX_BUILD_TOP/expected-make-calls"
+        printf 'olddefconfig\nrustavailable\ncerts/\nprepare\nmodules_install\nclean\noutputmakefile\n' > "$NIX_BUILD_TOP/expected-make-calls"
         diff -u "$NIX_BUILD_TOP/expected-make-calls" "$NIX_BUILD_TOP/make-calls"
       '' else ''
         if ${configureHook name kernel changes} > failure.log 2>&1; then
@@ -166,6 +190,18 @@ let
   '';
 
 in
+assert lib.assertMsg (!(default ? fromSource)
+  || (!default.auroraModuleCertificates && structured.auroraModuleCertificates
+    && (default.override { inherit (structured) kernelPatches; }).drvPath == structured.drvPath
+    && (default.override { features.auroraTest = true; }).drvPath == default.drvPath
+    && (default.override { src = base.src // { rev = revision; }; }).auroraModuleCertificates))
+  "The shared kernel build must be used unchanged, and any override must compile the kernel";
+assert lib.assertMsg (default.auroraSourceCommit == default.src.rev
+  && (manifest default).kernelCommit == default.src.rev)
+  "The packaged kernel and parity manifest must identify their source";
+assert lib.assertMsg (lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.makeFlags
+  && lib.any (lib.hasPrefix "cmd_sign=${lib.getExe pkgs.kmodigest}") base.commonMakeFlags)
+  "In-tree and external modules must use the same deterministic signing command";
 assert lib.assertMsg (base.auroraSourceCommit == base.src.rev
   && (manifest base).kernelCommit == base.src.rev)
   "The default kernel and parity manifest must identify their source";
@@ -213,6 +249,9 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
   ${exercise "inner-structured" inner "" null}
   ${exercise "inner-after-attrs" afterAttrs "" null}
   test -f inner-after-attrs/tmp/aurora-override-attrs
+  for path in fixture.ko extra/apfs.ko modules.cer; do
+    cmp "base/modules/lib/modules/${base.modDirVersion}/$path" "source-override/modules/lib/modules/${base.modDirVersion}/$path"
+  done
   ${exercise "forced" forced "" null}
   ${exercise "legacy" legacy "" null}
   ${exercise "repeated" repeated "" null}
@@ -226,7 +265,8 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
   ${exercise "mandatory-mismatch" structured "CONFIG_DUMMY=m\n" "CONFIG_DUMMY: wanted n, got m"}
   ${exercise "hardware-capability" base "# CONFIG_APPLE_SEP is not set\n" "CONFIG_APPLE_SEP: wanted m, got n"}
   ${exercise "required-capability" missingRequired "" "CONFIG_DM_CRYPT"}
-  python3 - ${../kernel/config} ${../kernel/nixos.config} base/dev/lib/modules/${base.modDirVersion}/build/.config <<'PY'
+  python3 - ${../kernel/config} ${sourceFragments}/arch/arm64/configs/asahi.config \
+    ${../kernel/nixos.config} base/dev/lib/modules/${base.modDirVersion}/build/.config <<'PY'
   from pathlib import Path
   import sys
   def values(paths):
@@ -239,7 +279,7 @@ pkgs.runCommand "aurora-kernel-overrides" { nativeBuildInputs = [ pkgs.python3 ]
               elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
                   result[line.split()[1]] = 'n'
       return result
-  assert values(sys.argv[1:3]) == values(sys.argv[3:]), 'canonical/NixOS merge differs'
+  assert values(sys.argv[1:-1]) == values(sys.argv[-1:]), 'ALARM/asahi/NixOS merge differs'
   PY
   touch $out
 ''

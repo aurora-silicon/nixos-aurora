@@ -23,6 +23,7 @@ filesystems the installer writes):
   GL         factory images leave Mesa driver selection automatic
   greeter    KDE signs in with Plasma Login, whose greeter runs on KWin
              Wayland at the display's scale (SDDM's Xorg greeter drew at 1x)
+  keys       no private key is in the image; each Mac makes its own
 
 --system names a NixOS system closure; its software and /etc are read
 from there instead of /usr and /etc.
@@ -31,6 +32,7 @@ import argparse
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import struct
 import sys
 
@@ -269,6 +271,40 @@ def check_lid(root):
         path = units / unit
         if path.is_symlink() and os.readlink(path) == '/dev/null':
             return f'{unit} is masked'
+    return None
+
+
+# Keys are made on each Mac, never in the image. Private keys in PEM form are
+# found by content; these known ones have no such mark.
+KEY_FILES = ('etc/brlapi.key', 'etc/ssh/ssh_host_*_key', 'etc/pacman.d/gnupg/private-keys-v1.d/*',
+             'var/lib/NetworkManager/secret_key', 'var/lib/systemd/credential.secret',
+             'var/lib/systemd/random-seed')
+PRIVATE_KEY = re.compile(rb'-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY')
+# ImageMagick's file type table names the PEM header.
+KEYS_ALLOWED = ('etc/ImageMagick-*/mime.xml',)
+# Flatpak's content is the same downloaded files on every system.
+KEYS_SKIPPED = ('var/lib/flatpak',)
+
+
+def check_keys(root):
+    """No private key made during the build is in the image."""
+    base = root.root
+    found = {str(path.relative_to(base)) for pattern in KEY_FILES for path in base.glob(pattern)}
+    for top in ('etc', 'var', 'root', 'home'):
+        for directory, directories, files in os.walk(base / top):
+            here = Path(directory).relative_to(base)
+            directories[:] = [name for name in directories if str(here / name) not in KEYS_SKIPPED]
+            for name in files:
+                path = Path(directory, name)
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                with path.open('rb') as stream:
+                    if PRIVATE_KEY.search(stream.read(1 << 20)):
+                        found.add(str(here / name))
+    found = sorted(name for name in found
+                   if not any(PurePosixPath(name).match(pattern) for pattern in KEYS_ALLOWED))
+    if found:
+        return 'private keys made during the build: ' + ', '.join('/' + name for name in found)
     return None
 
 
@@ -724,6 +760,8 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
 
     def execute(statements, variables, guards):
         frames = []  # if: [reachable, decided, probes, before, paths]; loops: [True, ...]
+        found_by_marker = {}  # variable -> the device a marker test resolved it to
+        first_value = {}  # variable -> its first known value (the image as built)
         pending = []
         index = 0
 
@@ -761,7 +799,10 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
             operands = [arg for arg in args if not arg.startswith('-')]
             if head == 'set' and args and '=' in args[0]:
                 key, value = args[0].split('=', 1)
-                variables[key] = grub_value(value, variables)
+                current_key[0] = key
+                variables[key] = marker_device(value) or grub_value(value, variables)
+                if variables[key] is not GRUB_UNKNOWN and variables[key]:
+                    first_value.setdefault(key, variables[key])
                 if key == 'theme':
                     check(line, 'theme', value)
             elif re.match(r'[A-Za-z_][A-Za-z0-9_]*=', head) and not args:
@@ -773,11 +814,16 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
             elif head.startswith('search'):
                 search(line, head, args)
             elif head in ('regexp', 'probe'):
+                # "regexp --set=1:X '^\(([^)]+)\)' "$cmdpath"" names the device
+                # GRUB loaded this configuration from: the stub's own filesystem.
+                loaded_from = (head == 'regexp' and operands[-1:] in (['$cmdpath'], ['$fw_path'])
+                               and operands[:1] == ['^\\(([^)]+)\\)'])
                 for position, arg in enumerate(args):
                     target = arg[6:] if arg.startswith('--set=') else (
                         args[position + 1] if arg in ('--set', '-s') and position + 1 < len(args) else None)
                     if target:
-                        variables[target.split(':')[-1]] = GRUB_UNKNOWN
+                        variables[target.split(':')[-1]] = (variables['grub_loaded_from'] if loaded_from
+                                                            and variables.get('grub_loaded_from') else GRUB_UNKNOWN)
             elif head == 'insmod':
                 for module in operands:
                     if module not in files.core:
@@ -786,10 +832,12 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
                 for font in operands:
                     check(line, f'loadfont {font}', font if font[:1] in '($/' else f'$prefix/fonts/{font}.pf2')
             elif head in ('load_env', 'save_env'):
-                block = args[args.index('-f') + 1] if '-f' in args[:-1] else '$prefix/grubenv'
+                block = next((arg.split('=', 1)[1] for arg in args if arg.startswith('--file=')), None) or next(
+                    (args[i + 1] for i, arg in enumerate(args[:-1]) if arg in ('-f', '--file')), '$prefix/grubenv')
                 place = check(line, head, block)
                 if place and head == 'load_env':
-                    wanted = [arg for arg in args if arg != block and not arg.startswith('-')]
+                    wanted = [arg for arg in args if arg != block and not arg.startswith('-')
+                              and not (arg in args[1:] and args[args.index(arg) - 1] in ('-f', '--file'))]
                     for entry in (files.read(place) or '').splitlines():
                         key, equals, value = entry.partition('=')
                         if equals and not entry.startswith('#') and (not wanted or key in wanted):
@@ -817,6 +865,33 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
                         if key in ('linux', 'initrd', 'devicetree'):
                             for path in value.split():
                                 check(line, f'{entry}: {key}', path)
+
+        current_key = [None]
+
+        def marker_device(value):
+            """aurora-platform's stub picks Boot as the partition carrying a marker:
+            'if test -f "($disk,gpt$n)$marker"; then set aurora_boot="$disk,gpt$n"'.
+            Resolve that to the one image filesystem that has the marker file."""
+            slot = re.fullmatch(r'"?\$\{?(\w+)\}?,gpt\$\{?(\w+)\}?"?', value)
+            if not slot:
+                return None
+            for guard in probed():
+                found = re.fullmatch(r'"?\(\$\{?%s\}?,gpt\$\{?%s\}?\)(.+?)"?' % (slot[1], slot[2]), guard)
+                if not found:
+                    continue
+                # A runtime-only branch (a staged UUID-change handoff) can make the
+                # marker unknown; the image as built uses the value it set first.
+                path, unknown = grub_expand(found[1], dict(variables, **{
+                    name: first_value[name] for name in first_value if variables.get(name) is GRUB_UNKNOWN}))
+                if unknown or not path.startswith('/'):
+                    return None
+                devices = [device for device, (_, exists, _) in files.filesystems.items()
+                           if exists is not None and exists(re.sub('/+', '/', path))]
+                if len(devices) != 1:
+                    return None
+                found_by_marker[current_key[0]] = devices[0]
+                return devices[0]
+            return None
 
         def search(line, head, args):
             mode, target, key, position = {'search.fs_uuid': 'uuid', 'search.fs_label': 'label'}.get(
@@ -904,6 +979,9 @@ def grub_references(text, name, files, variables, bls_entries=None, depth=0):
                     frame[0], frame[1] = decided is not False, decided is True
                 test = grub_test(condition) or []
                 frame[2] = {path for flag, path in zip(test, test[1:]) if flag in GRUB_PROBES}
+                nonempty = re.fullmatch(r'"?\$\{?(\w+)\}?"?', test[1]) if test[:1] == ['-n'] and len(test) > 1 else None
+                if frame[0] and nonempty and nonempty[1] in found_by_marker:
+                    variables[nonempty[1]] = found_by_marker[nonempty[1]]
             elif head == 'fi':
                 if not frames or frames[-1][3] is None:
                     report(line, 'fi closes nothing')
@@ -944,9 +1022,11 @@ def grub_configuration_problems(files, stubs, grub_dir, main, bls_entries=None):
     they hand over to, then /boot's grub.cfg as GRUB reads it from /boot."""
     problems = []
     for name, text, directory in stubs:
-        problems += grub_references(text, name, files, grub_variables('esp', directory), bls_entries)
+        problems += grub_references(text, name, files, dict(grub_variables('esp', directory), grub_loaded_from='esp'),
+                                    bls_entries)
+    # aurora-platform's stub exports the Boot device it found before handing over.
     problems += grub_references(main, grub_file_name(('boot', f'{grub_dir}/grub.cfg')), files,
-                                grub_variables('boot', grub_dir), bls_entries)
+                                dict(grub_variables('boot', grub_dir), aurora_boot='boot'), bls_entries)
     return list(dict.fromkeys(problems))
 
 
@@ -1046,6 +1126,7 @@ def main():
         checks.append(('lid', check_lid(root)))
         checks.append(('touchid', check_touchid(root, args.profile)))
         checks.append(('greeter', check_greeter(root, args.profile)))
+        checks.append(('keys', check_keys(root)))
     if args.esp:
         checks.append(('boot', check_boot(args)))
     failures = [(name, problem) for name, problem in checks if problem]

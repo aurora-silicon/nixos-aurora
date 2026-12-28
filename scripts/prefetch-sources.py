@@ -36,7 +36,7 @@ NEEDS = {
     'userpages-edge': ['kernel-aurora-edge'],
     'fex': ['fex-emu'],
     'steam': ['aurora-steam-native'],
-    'proton': ['proton', 'fex-emu'],
+    'proton': ['proton', 'fex-emu', 'aurora-steam-native'],
     'aura': ['aura'],
     'uboot': ['uboot-aurora'],
     'mesa': ['mesa-aurora'],
@@ -52,6 +52,7 @@ NEEDS = {
     'flatpak-gl-edge': ['mesa-aurora-edge'],
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
+    'gst-plugins-good': [],  # nixpkgs' pinned release, with the V4L2 patches
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
     'audio': ['aurora-audio'],
     'ucm': ['alsa-ucm-conf-aurora'],
@@ -59,7 +60,11 @@ NEEDS = {
     'power-budget': ['aurora-firstboot'],  # same aurora-platform archive
     'power-profiles-daemon': [],  # nixpkgs' pinned release with local patches
     'secboot': ['aurora-secboot'],
+    'attestation-client': ['aurora-secboot'],
+    'attestation-verifier': ['aurora-secboot'],
     'cec': ['aurora-cec'],
+    'control': ['aurora-control'],
+    'libinput': [],  # overlay.nix pins both the release and patch archive directly
     'libfprint': ['libfprint'],
     'fprintd': [],  # nixpkgs' pinned release, with the local companion patch
     'avd-fw': ['avd-fw'],
@@ -72,16 +77,29 @@ NEEDS = {
     'speaker-stack': [],  # vendored in this Git source
     'wifi-firmware': ['aurora-wifi-firmware'],
     'mutter': [],
+    'hyprland': [],  # nixpkgs' pinned release, with the local alpha scanout fallback patch
     'iio-sensor-proxy': [],  # nixpkgs' pinned release, with the local patch
     'gnome-settings-daemon': [],  # nixpkgs' pinned release, with the local patch
     'gnome-control-center': [],  # nixpkgs' pinned release, with the local patch
+    'gnome-shell': [],  # nixpkgs' pinned release, with the local patch
+    'gnome-initial-setup': [],  # nixpkgs' pinned release, with Aurora vendor config
+    'gnome-topbar': [],  # vendored in this Git source
     'fwupd': [],  # nixpkgs' pinned release, with the local patch
-    'kwin': [],  # nixpkgs' pinned release, with the local patch
+    'kde-desktop': [],  # nixpkgs' pinned Plasma releases, with the local patches
+    'gnome-desktop': [],  # nixpkgs' pinned releases, rebuilt against Aurora overlay deps
+    'system-tools': ['kernel-aurora', 'aurora-touchid-rearm', 'upower-aurora'],
+    'udisks': [],  # nixpkgs' pinned release, with the local patch
+    'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
+    'lsp-plugins': [],  # nixpkgs' pinned release, with the local patch
+    'nqptp': [],  # nixpkgs' pinned release, with the local patch
     'docker': [],  # nixpkgs' pinned release, with the local engine patch
     'bankstown': ['bankstown'],
     'neo-platform': ['aurora-neo-platform-config'],
     'aurora-bless': ['aurora-bless'],
+    'aurora-stub-tools': ['aurora-stub-tools', 'aurora-stub-tools/aurora-installer'],
     'camera-denoise': ['camera-denoise'],
+    'camera-denoise-framing': ['camera-denoise'],
     'kbd-light': ['kbd-light'],
     'panel-nits': ['aurora-bless'],
     'nvram': ['aurora-bless'],

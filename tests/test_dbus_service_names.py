@@ -50,27 +50,51 @@ class DbusServiceNameTests(unittest.TestCase):
         name = 'system' if bus == 'system-services' else 'session'
         (self.top / f'etc/dbus-1/{name}.conf').write_text(f'<busconfig>{standard}{dirs}</busconfig>')
 
-    def scan(self, bus):
-        names, duplicates = module.System(self.top).scan(bus)
+    def scan(self, bus, include_data_dirs=True):
+        names, duplicates = module.System(self.top).scan(bus, include_data_dirs=include_data_dirs)
         return sorted(names), [name for name, _, _ in duplicates]
+
+    def run_main(self):
+        old_argv = module.sys.argv
+        module.sys.argv = ['dbus-service-names.py', str(self.top)]
+        try:
+            return module.main()
+        finally:
+            module.sys.argv = old_argv
 
     def test_nixos_lists_system_path_and_the_package(self):
         self.conf('system-services', [self.sw, self.upower, self.gcr])
         self.conf('services', [self.sw, self.upower, self.gcr], '<standard_session_servicedirs/>')
         self.assertEqual(self.scan('system'), (['org.freedesktop.UPower'], ['org.freedesktop.UPower']))
         self.assertEqual(self.scan('session'), (['org.example.Tray', 'org.gnome.keyring.SystemPrompter'],
-                                                ['org.example.Tray', 'org.example.Tray']))
+                                                ['org.example.Tray']))
 
-    def test_each_file_once_keeps_every_name(self):
+    def test_each_file_once_keeps_every_name_including_without_xdg(self):
         self.conf('system-services', [self.sw, self.gcr])
-        self.conf('services', [self.gcr], '<standard_session_servicedirs/>')
+        self.conf('services', [self.sw, self.gcr], '<standard_session_servicedirs/>')
         self.assertEqual(self.scan('system'), (['org.freedesktop.UPower'], []))
         self.assertEqual(self.scan('session'), (['org.example.Tray', 'org.gnome.keyring.SystemPrompter'], []))
+        self.assertEqual(self.scan('session', include_data_dirs=False),
+                         (['org.example.Tray', 'org.gnome.keyring.SystemPrompter'], []))
+        self.assertEqual(self.run_main(), 0)
+
+    def test_system_path_listed_twice_on_session_bus_is_found(self):
+        self.conf('system-services', [self.sw, self.gcr])
+        self.conf('services', [self.sw, self.sw, self.gcr], '<standard_session_servicedirs/>')
+        self.assertEqual(self.scan('session')[1], ['org.example.Tray'])
+        self.assertEqual(self.run_main(), 1)
+
+    def test_missing_system_path_on_session_bus_fails_without_xdg(self):
+        self.conf('system-services', [self.sw, self.gcr])
+        self.conf('services', [self.gcr], '<standard_session_servicedirs/>')
+        self.assertEqual(self.scan('session', include_data_dirs=False),
+                         (['org.gnome.keyring.SystemPrompter'], []))
+        self.assertEqual(self.run_main(), 1)
 
     def test_two_packages_declaring_one_name_are_found(self):
         service(self.gcr / 'share/dbus-1/services/org.example.Other.service', 'org.example.Tray')
         self.conf('system-services', [self.sw])
-        self.conf('services', [self.gcr], '<standard_session_servicedirs/>')
+        self.conf('services', [self.sw, self.gcr], '<standard_session_servicedirs/>')
         self.assertEqual(self.scan('session')[1], ['org.example.Tray'])
 
 

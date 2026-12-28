@@ -20,8 +20,99 @@ let
   kdeGerman = kdeWith { services.xserver.xkb.layout = "de"; };
   kdeGermanFrenchConsole = kdeWith { services.xserver.xkb.layout = "de"; console.keyMap = "fr"; };
   kdeSshAtBoot = kdeWith { aurora.openssh.startAtBoot = true; };
+  kdeSshAtBootClosed = kdeWith { aurora.openssh.startAtBoot = true; services.openssh.openFirewall = false; };
+  kdeSshClosedExplicit = kdeWith { services.openssh.openFirewall = false; };
+  kdeSshSocket = kdeWith { services.openssh.startWhenNeeded = true; };
+  kdeSshCustomPort = kdeWith { services.openssh.ports = [ 2222 ]; };
+  kdeSshNftables = kdeWith { networking.nftables.enable = true; };
+  kdeOwnerNoWheel = kdeWith {
+    users.users.alice = { isNormalUser = true; extraGroups = [ "accel" ]; };
+  };
+  kdeOwnerWithWheel = kdeWith {
+    users.users.alice = { isNormalUser = true; extraGroups = [ "wheel" "accel" ]; };
+  };
+  kdeOwnerCustomSudo = kdeWith {
+    users.users.alice = { isNormalUser = true; };
+    security.sudo.extraRules = [{ users = [ "alice" ]; commands = [{ command = "ALL"; }]; }];
+  };
+  kdeLockedRootNoWheel = kdeWith {
+    users.users.root.hashedPassword = "!";
+    users.users.alice = { isNormalUser = true; };
+  };
+  consumerSystem = machineModule: (nixpkgs.lib.nixosSystem {
+    system = pkgs.stdenv.hostPlatform.system;
+    modules = [
+      self.inputs.apple-silicon.nixosModules.default
+      self.nixosModules.default
+      self.nixosModules.image
+      self.nixosModules.installed
+      {
+        nixpkgs.overlays = [ self.inputs.apple-silicon.overlays.default self.overlays.default ];
+        nix.registry.nixpkgs.flake = lib.mkDefault nixpkgs;
+      }
+      machineModule
+    ];
+  }).config;
+  factoryLayouts = builtins.fromJSON (builtins.readFile ../images/layouts.json);
+  existingKdeInstall = consumerSystem ({ lib, ... }: {
+    aurora.desktop = "kde";
+    system.stateVersion = "26.05";
+    aurora.imageLayout = lib.mkForce factoryLayouts.kde;
+  });
+  rebuiltNewKdeInstall = consumerSystem ({ lib, ... }: {
+    aurora.desktop = "kde";
+    system.stateVersion = "26.05";
+    aurora.imageLayout = lib.mkForce {
+      rootUUID = "eb688499-cc41-4c4c-b00b-dbf33e05427c";
+      bootUUID = "3429647d-29a2-411c-8924-2545fda1ec34";
+      efiUUID = "1E08-14ED";
+      perInstallDevices = true;
+    };
+  });
+  localedKeyboard = c: c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_VCONSOLE_CONF;
   # Graphical first boot: each failed expectation is reported by name.
   desktopExpectations = {
+    "factory fstab and initrd use the same per-install devices" = lib.all (profile: let
+      c = profile.config;
+      initrd = c.boot.initrd.systemd;
+    in c.fileSystems."/".device == "/dev/disk/aurora/root"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/aurora/boot"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/aurora/efi"
+      && lib.hasInfix "/boot/aurora/install-ids.applied" c.boot.loader.grub.extraInstallCommands
+      && lib.hasInfix "JobRunningTimeoutSec=infinity" initrd.units."dev-disk-aurora-root.device".text
+      && lib.hasSuffix " --factory-efi ${c.aurora.imageLayout.efiUUID}"
+        initrd.services.aurora-initrd-root.serviceConfig.ExecStart)
+      (lib.attrValues self.nixosConfigurations);
+    "existing installs with factory layout IDs keep by-uuid mounts when perInstallDevices is unset" = let
+      c = existingKdeInstall;
+      layout = c.aurora.imageLayout;
+    in !layout.perInstallDevices
+      && c.fileSystems."/".device == "/dev/disk/by-uuid/${layout.rootUUID}"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/by-uuid/${layout.bootUUID}"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/by-uuid/${layout.efiUUID}"
+      && lib.hasSuffix "/aurora-initrd-root" c.boot.initrd.systemd.services.aurora-initrd-root.serviceConfig.ExecStart;
+    "new installs keep /dev/disk/aurora mounts across rebuilds after UUID rotation" = let
+      c = rebuiltNewKdeInstall;
+      initrd = c.boot.initrd.systemd;
+    in c.aurora.imageLayout.perInstallDevices
+      && c.fileSystems."/".device == "/dev/disk/aurora/root"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/aurora/boot"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/aurora/efi"
+      && lib.hasInfix "/boot/aurora/install-ids.applied" c.boot.loader.grub.extraInstallCommands
+      && lib.hasInfix "JobRunningTimeoutSec=infinity" initrd.units."dev-disk-aurora-root.device".text
+      && lib.hasSuffix " --factory-efi ${c.aurora.imageLayout.efiUUID}"
+        initrd.services.aurora-initrd-root.serviceConfig.ExecStart;
+    "a layout with perInstallDevices false mounts UUIDs directly" = let
+      c = imageProbe.config;
+      layout = c.aurora.imageLayout;
+    in c.fileSystems."/".device == "/dev/disk/by-uuid/${layout.rootUUID}"
+      && c.fileSystems."/home".device == c.fileSystems."/".device
+      && c.fileSystems."/boot".device == "/dev/disk/by-uuid/${layout.bootUUID}"
+      && c.fileSystems."/boot/efi".device == "/dev/disk/by-uuid/${layout.efiUUID}"
+      && lib.hasSuffix "/aurora-initrd-root" c.boot.initrd.systemd.services.aurora-initrd-root.serviceConfig.ExecStart;
     "every factory image includes installed-system update commands" = lib.all (profile:
       lib.all (name: lib.any (package: package.name or "" == name) profile.config.environment.systemPackages)
         [ "aurora-update" "aurora-install-stage2" ]
@@ -50,16 +141,52 @@ let
     "the initrd asks for no TPM drivers, which the shared kernel lacks" = lib.all (c:
       !(lib.elem "tpm-tis" c.boot.initrd.availableKernelModules)
       && !(lib.elem "tpm-crb" c.boot.initrd.availableKernelModules)) [ kde gnome minimal ];
-    "every image has an OpenSSH server that starts only on request" = lib.all (c:
+    "every image has an OpenSSH server that starts only on request and opens the firewall while running" = lib.all (c:
+      let fw = c.systemd.services.aurora-sshd-firewall; in
       c.services.openssh.enable && !c.services.openssh.startWhenNeeded
       && c.systemd.services.sshd.wantedBy == [ ] && c.systemd.services.sshd-keygen.wantedBy == [ ]
       && lib.elem "sshd-keygen.service" c.systemd.services.sshd.wants
-      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)) [ kde gnome minimal ];
-    "aurora.openssh.startAtBoot starts the OpenSSH server at boot" =
+      && !(lib.elem 22 c.networking.firewall.allowedTCPPorts)
+      && c.systemd.services ? aurora-sshd-firewall
+      && fw.wantedBy == [ "sshd.service" ]
+      && lib.elem "sshd.service" fw.bindsTo
+      && lib.elem "firewall.service" fw.partOf
+      && lib.elem "sshd.service" fw.after
+      && lib.elem "firewall.service" fw.after
+      && fw.unitConfig.ReloadPropagatedFrom == "firewall.service"
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecStart
+      && lib.hasInfix "--backend iptables open 22" fw.serviceConfig.ExecReload
+      && lib.hasInfix "--backend iptables close 22" fw.serviceConfig.ExecStop
+      && lib.hasInfix "aurora-sshd-firewall --backend iptables sync 22" c.networking.firewall.extraCommands) [ kde gnome minimal ];
+    "aurora.openssh.startAtBoot starts the OpenSSH server at boot and opens its firewall ports by default" =
       lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd.wantedBy
-      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy;
+      && lib.elem "multi-user.target" kdeSshAtBoot.systemd.services.sshd-keygen.wantedBy
+      && kdeSshAtBoot.services.openssh.openFirewall
+      && lib.elem 22 kdeSshAtBoot.networking.firewall.allowedTCPPorts
+      && !(kdeSshAtBoot.systemd.services ? aurora-sshd-firewall);
+    "explicit services.openssh.openFirewall = false keeps SSH ports closed in all modes" =
+      !(lib.elem 22 kdeSshAtBootClosed.networking.firewall.allowedTCPPorts)
+      && !(kdeSshAtBootClosed.systemd.services ? aurora-sshd-firewall)
+      && !(lib.elem 22 kdeSshClosedExplicit.networking.firewall.allowedTCPPorts)
+      && !(kdeSshClosedExplicit.systemd.services ? aurora-sshd-firewall);
+    "socket-activated OpenSSH opens its firewall ports declaratively" =
+      kdeSshSocket.services.openssh.openFirewall
+      && lib.elem 22 kdeSshSocket.networking.firewall.allowedTCPPorts
+      && !(kdeSshSocket.systemd.services ? aurora-sshd-firewall);
+    "dynamic SSH firewall follows custom ports and nftables backend" =
+      lib.hasInfix "--backend iptables open 2222" kdeSshCustomPort.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.hasInfix "--backend nftables open 22" kdeSshNftables.systemd.services.aurora-sshd-firewall.serviceConfig.ExecStart
+      && lib.elem "nftables.service" kdeSshNftables.systemd.services.aurora-sshd-firewall.partOf
+      && kdeSshNftables.systemd.services.aurora-sshd-firewall.unitConfig.ReloadPropagatedFrom == "nftables.service"
+      && kdeSshNftables.networking.firewall.extraCommands == "";
     "desktop images start graphical.target" = kde.systemd.defaultUnit == "graphical.target"
       && gnome.systemd.defaultUnit == "graphical.target";
+    "the owner's session is shown the disk recovery key with the desktop's own dialog" = let
+      dialogs = c: map (package: package.pname or "") c.systemd.user.services.aurora-recovery-key-show.path;
+    in lib.all (c: lib.elem "multi-user.target" c.systemd.services.aurora-recovery-key.wantedBy
+      && lib.elem "multi-user.target" c.systemd.paths.aurora-recovery-key-done.wantedBy
+      && lib.elem "graphical-session.target" c.systemd.user.paths.aurora-recovery-key-show.wantedBy) [ kde gnome minimal ]
+      && lib.elem "kdialog" (dialogs kde) && lib.elem "zenity" (dialogs gnome);
     "the splash quits only after first-boot setup" = !(lib.elem "plymouth-quit.service" firstboot.after)
       && lib.elem "aurora-firstboot.service" kde.systemd.services.plymouth-quit.after
       && lib.elem "aurora-firstboot.service" gnome.systemd.services.plymouth-quit.after;
@@ -88,8 +215,19 @@ let
     "Plasma Login is the display-manager.service alias and the only KDE greeter unit" =
       lib.elem "display-manager.service" greeter.aliases && lib.elem "graphical.target" greeter.wantedBy
       && !(kde.systemd.services ? display-manager);
+    "Plasma starts on the picture below the notch, after the boot splash quits" =
+      lib.any (lib.hasSuffix "plymouth quit") greeter.serviceConfig.ExecStartPre
+      && lib.hasInfix "aurora-plasma-notch" (lib.last greeter.serviceConfig.ExecStartPre)
+      && !(gnome.systemd.services ? plasmalogin);
     "the KDE greeter waits for the disk step" = lib.elem "aurora-firstboot.service" greeter.after
       && greeter.unitConfig.ConditionPathExists == "!/var/lib/aurora/firstboot/pending";
+    "graphical display managers wait for the Apple GPU render node" =
+      lib.elem "aurora-gpu-ready.service" greeter.after
+      && lib.elem "aurora-gpu-ready.service" greeter.wants
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.display-manager.wants
+      && lib.elem "aurora-gpu-ready.service" kde.systemd.services.plymouth-quit.after
+      && lib.elem "aurora-gpu-ready.service" gnome.systemd.services.plymouth-quit.after;
     "Plasma Login may log the setup user in automatically: no UID floor" = autologinAuth != [ ]
       && !(lib.any (lib.hasInfix "pam_succeed_if.so") autologinAuth);
     "Plasma Login reads Plasma Setup's autologin from /etc/plasmalogin.conf.d" =
@@ -103,9 +241,10 @@ let
     "GNOME Initial Setup runs on GNOME images only" = gnome.aurora.gnomeInitialSetup.enable
       && gnome.services.gnome.gnome-initial-setup.enable
       && !kde.aurora.gnomeInitialSetup.enable && !minimal.aurora.gnomeInitialSetup.enable;
-    "GDM finds GNOME Initial Setup's session in the system profile" =
-      gnome.services.displayManager.generic.execCmd == "exec ${gnomePkgs.aurora-gdm}/bin/gdm"
-      && patchedWith "gdm-initial-setup-session-path.patch" gnomePkgs.aurora-gdm
+    "GDM finds GNOME Initial Setup's session via XDG_DATA_DIRS" =
+      lib.versionAtLeast gnomePkgs.gdm.version "51"
+      && lib.elem "${builtins.unsafeDiscardStringContext (toString gnomePkgs.gnome-initial-setup)}/share"
+        (lib.splitString ":" (builtins.unsafeDiscardStringContext (gnome.systemd.services.display-manager.environment.XDG_DATA_DIRS or "")))
       && lib.any (package: package.pname or "" == "gnome-initial-setup") gnome.services.displayManager.gdm.extraPackages;
     "GNOME Initial Setup keeps its account and password pages" =
       lib.any (lib.hasInfix "aurora-gnome-initial-setup-vendor.conf") gnomePkgs.gnome-initial-setup.mesonFlags;
@@ -137,6 +276,20 @@ let
       && !(kdeRekeyed.security.pam.services.plasmalogin-autologin.rules.auth ? aurora-password-gate)
       && !(lib.hasInfix "aurora-password-hook" kdeRekeyed.security.pam.services.plasmalogin.text)
       && !(kdeRekeyed.environment.etc ? "aurora/password-hooks");
+    "the login screen gets the keyboard chosen in the first setup" = lib.all (c: localedKeyboard c == "/etc/aurora/vconsole.conf"
+        && !(c.environment.etc ? "aurora/keyboard")) [ kde gnome ]
+      && localedKeyboard minimal == "/etc/static/vconsole.conf";
+    "the disk password prompt can load the keyboard chosen in the first setup" = lib.all (c:
+        lib.any (entry: toString (entry.source or entry) == toString (lib.getBin gnomePkgs.kbd))
+          c.boot.initrd.systemd.storePaths) [ kde gnome minimal ]
+      && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == [ "/etc/aurora/vconsole.conf" "/etc/aurora/keyboard" ]
+        && lib.all (unit: c.systemd.services.${unit}.environment.AURORA_VCONSOLE_CONF == "/etc/aurora/vconsole.conf")
+          [ "aurora-disk-rekey" "aurora-initrd-keymap" ]) [ kde gnome ];
+    "the language and the console stay declared" = lib.all (c: !c.i18n.imperativeLocale
+        && c.environment.etc ? "locale.conf" && c.environment.etc ? "vconsole.conf"
+        && c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_LOCALE_CONF == "/etc/static/locale.conf") [ kde gnome minimal ];
+    "a keyboard in the configuration wins over the one chosen in the setup" =
+      localedKeyboard kdeGerman == "/etc/static/vconsole.conf";
     "the console keymap follows the XKB layout unless set" = kde.console.keyMap == "us"
       && lib.hasSuffix "-xkb-console-keymap" (toString kdeGerman.console.keyMap)
       && kdeGermanFrenchConsole.console.keyMap == "fr"
@@ -155,14 +308,16 @@ let
       [ kde gnome minimal ];
     # dbus-broker logs "Ignoring duplicate name" for each service file
     # it reads a second time (modules/dbus.nix).
-    "each bus reads every D-Bus service directory once" = lib.all (c: let
+    # GDM's sessions have no system-path in XDG_DATA_DIRS.
+    "each bus reads system-path, and no package that is in it once more" = lib.all (c: let
         sw = toString c.system.path;
         linked = map toString (lib.concatMap (output: output.paths) c.system.path.chosenOutputs);
-        dirs = c.environment.etc."dbus-1".source.busServiceDirectories or { system = [ ]; session = [ sw ]; };
+        dirs = c.environment.etc."dbus-1".source.busServiceDirectories or { system = [ ]; session = [ ]; };
         once = list: list == lib.unique list && !(lib.any (p: p != sw && lib.elem p linked) list);
-      in once dirs.system && once dirs.session && lib.elem sw dirs.system && !(lib.elem sw dirs.session)
-        && lib.any (line: lib.hasPrefix "XDG_DATA_DIRS " line && lib.hasInfix "/run/current-system/sw/share" line)
-          (lib.splitString "\n" c.environment.etc."pam/environment".text))
+      in once dirs.system && once dirs.session && lib.elem sw dirs.system && lib.elem sw dirs.session)
+      [ kde gnome minimal ];
+    "installer images refuse switches that would strip the last wheel administrator" = lib.all (c:
+      lib.hasInfix "check-owner-wheel.py" (c.system.preSwitchChecks.aurora-owner-wheel or ""))
       [ kde gnome minimal ];
   };
 in pkgs.runCommand "aurora-firstboot-image-evaluation" {
@@ -185,12 +340,71 @@ in pkgs.runCommand "aurora-firstboot-image-evaluation" {
     mounts = map (mount: { inherit (mount) what where; }) imageProbe.config.boot.initrd.systemd.mounts;
     layout = imageProbe.config.aurora.imageLayout;
   };
+  ownerWheelChecks = builtins.toJSON {
+    kde = kde.system.preSwitchChecks.aurora-owner-wheel;
+    gnome = gnome.system.preSwitchChecks.aurora-owner-wheel;
+    minimal = minimal.system.preSwitchChecks.aurora-owner-wheel;
+    noWheel = kdeOwnerNoWheel.system.preSwitchChecks.aurora-owner-wheel;
+    withWheel = kdeOwnerWithWheel.system.preSwitchChecks.aurora-owner-wheel;
+    customSudo = kdeOwnerCustomSudo.system.preSwitchChecks.aurora-owner-wheel;
+    lockedRootNoWheel = kdeLockedRootNoWheel.system.preSwitchChecks.aurora-owner-wheel;
+  };
 } ''
   [[ "$stage2Preserved" == 1 ]] || { echo 'installed rebuilds must install Stage 2 through aurora-install-stage2 only, and never upgrade unattended' >&2; exit 1; }
   if [[ -n "$desktopFailures" ]]; then
     printf 'graphical first boot: %s\n' "$desktopFailures" >&2
     exit 1
   fi
+  ${pkgs.python3.interpreter} - ${../scripts/check-owner-wheel.py} <<'PY'
+import json, os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+script = sys.argv[1]
+checks = json.loads(os.environ["ownerWheelChecks"])
+
+def extract_cfg(snippet: str) -> Path:
+    m = re.search(r"--config\s+(\S+)", snippet)
+    assert m, f"missing --config in {snippet!r}"
+    return Path(m.group(1))
+
+with tempfile.TemporaryDirectory() as td:
+    d = Path(td)
+    grp = d / "group"
+    pwd = d / "passwd"
+    shd = d / "shadow"
+    grp.write_text("wheel:x:1:alice\nusers:x:100:\n", encoding="utf-8")
+    pwd.write_text("root:x:0:0::/root:/bin/sh\nalice:x:1000:100::/home/alice:/bin/bash\n", encoding="utf-8")
+    shd.write_text("root:!:1::::::\n", encoding="utf-8")
+
+    for name in ("kde", "gnome", "minimal"):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is False, (name, cfg)
+        assert cfg["hasRootPassword"] is False, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, (name, r.stdout, r.stderr)
+
+    for name in ("noWheel", "lockedRootNoWheel"):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is False, (name, cfg)
+        assert cfg["hasRootPassword"] is False, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode != 0 and "alice" in r.stderr, (name, r.returncode, r.stderr)
+
+    for name, expect_custom in (("withWheel", False), ("customSudo", True)):
+        cfg_path = extract_cfg(checks[name])
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert cfg["hasCustomSudo"] is expect_custom, (name, cfg)
+        r = subprocess.run([sys.executable, script, "--config", str(cfg_path),
+                            "--group", str(grp), "--passwd", str(pwd), "--shadow", str(shd)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, (name, r.stdout, r.stderr)
+PY
   case "$units" in
     *'What=/dev/mapper/root'*) echo 'initrd sysroot must not wait for the mapper of a root that may stay plaintext' >&2; exit 1 ;;
   esac

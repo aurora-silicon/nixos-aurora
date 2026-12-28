@@ -10,12 +10,13 @@
     "kernel-aurora": {
       "repository": "aurora-silicon/linux",
       "branch": "main",
+      "published": true,
       "merge": "auto-same-version"
     },
     "mesa-aurora": {
       "repository": "aurora-silicon/mesa",
       "branch": "aurora-wip",
-      "merge": "auto"
+      "merge": "manual"
     },
     "fex-emu": {
       "repository": "aurora-silicon/fex",
@@ -25,7 +26,7 @@
     "aurora-steam-native": {
       "repository": "aurora-silicon/aurora-steam-native",
       "branch": "main",
-      "merge": "auto"
+      "merge": "manual"
     },
     "speakerguardd-v2": {
       "repository": "aurora-silicon/speakerguardd",

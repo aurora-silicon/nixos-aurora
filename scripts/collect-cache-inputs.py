@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Collect current Nix outputs from authenticated native CI cache artifacts."""
 import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
@@ -14,8 +16,67 @@ from cache_inputs import (  # noqa: E402
     narinfo_identity, newest_per_name, store_paths, validate_build, verified_cache,
 )
 
+COLLECT_WORKERS = 4
 
-def collect(runs, output, previous):
+
+def _prepare_candidate(artifact, head_sha, require_attestation, gcp_invocations, expected_item, parent):
+    provenance = {}
+    ctx = authenticated_artifact(
+        artifact, head_sha,
+        require_attestation=require_attestation,
+        gcp_invocations=gcp_invocations,
+        provenance=provenance,
+        parent=parent,
+    )
+    source = ctx.__enter__()
+    try:
+        verified = verified_cache(source, expected_item)
+        if verified is None:
+            ctx.__exit__(None, None, None)
+            return None, None, provenance
+        return ctx, verified, provenance
+    except BaseException:
+        ctx.__exit__(*sys.exc_info())
+        raise
+
+
+def _iter_prepared(candidates, workers, prepare_fn):
+    """Authenticate and verify up to `workers` artifacts concurrently in deterministic order."""
+    if workers <= 1 or len(candidates) <= 1:
+        for item in candidates:
+            yield item, prepare_fn(item)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = deque()
+        it = iter(candidates)
+        for _ in range(min(workers, len(candidates))):
+            item = next(it)
+            pending.append((item, pool.submit(prepare_fn, item)))
+        try:
+            while pending:
+                item, future = pending.popleft()
+                result = future.result()
+                try:
+                    nxt = next(it)
+                except StopIteration:
+                    pass
+                else:
+                    pending.append((nxt, pool.submit(prepare_fn, nxt)))
+                yield item, result
+        finally:
+            for _, future in pending:
+                future.cancel()
+            for _, future in pending:
+                if not future.cancelled():
+                    try:
+                        ctx, _, _ = future.result()
+                    except Exception:
+                        continue
+                    if ctx is not None:
+                        ctx.__exit__(None, None, None)
+
+
+def collect(runs, output, previous, *, max_workers=COLLECT_WORKERS):
     if output.exists():
         raise ValueError('Use a new candidate cache directory')
     expected = expected_outputs()
@@ -42,21 +103,31 @@ def collect(runs, output, previous):
                 jobs_cache[route] = gh_json(route, paginate=paginate)
             return jobs_cache[route]
 
+        require_attestation = attests(metadata['head_sha'])
+        candidates = []
         for artifact in newest_per_name(listing['artifacts']):
             match = re.fullmatch(r'nix-([a-z0-9-]+)-closure', artifact['name'])
-            if match is None or match[1] not in needed:
+            if match is None or match[1] not in needed or artifact['expired']:
                 continue
-            if artifact['expired']:
+            pkg_name = match[1]
+            gcp_invocations = gcp_build_invocations(metadata, pkg_name, api=fetch_jobs)
+            candidates.append((pkg_name, artifact, gcp_invocations))
+
+        workers = max(1, min(max_workers, len(candidates)))
+
+        def prepare_item(item):
+            pkg_name, artifact, gcp_invocations = item
+            return _prepare_candidate(
+                artifact, metadata['head_sha'], require_attestation,
+                gcp_invocations, expected[pkg_name], output.parent,
+            )
+
+        for (pkg_name, artifact, _), (ctx, verified, provenance) in _iter_prepared(
+                candidates, workers, prepare_item):
+            if ctx is None:
                 continue
-            gcp_invocations = gcp_build_invocations(metadata, match[1], api=fetch_jobs)
-            provenance = {}
-            with authenticated_artifact(artifact, metadata['head_sha'],
-                                        require_attestation=attests(metadata['head_sha']),
-                                        gcp_invocations=gcp_invocations,
-                                        provenance=provenance,
-                                        parent=output.parent) as source:
-                verified = verified_cache(source, expected[match[1]])
-                if verified is None:
+            try:
+                if pkg_name not in needed:
                     continue
                 build, cache, paths = verified
                 needed_nars = set()
@@ -84,8 +155,8 @@ def collect(runs, output, previous):
                         continue
                     else:
                         raise ValueError('Unexpected exported cache file')
-                own_outputs = set(expected[match[1]]['outputs'])
-                origin = {'package': match[1], 'run': run, 'artifact_id': artifact['id']}
+                own_outputs = set(expected[pkg_name]['outputs'])
+                origin = {'package': pkg_name, 'run': run, 'artifact_id': artifact['id']}
                 for path, relative in narinfos:
                     if path.is_symlink() or not path.is_file():
                         raise ValueError('Cache input must be a regular file')
@@ -131,13 +202,15 @@ def collect(runs, output, previous):
                     merge_file(source_nar, output / nar)
                 covered.update(paths)
                 record = {'run': run, 'commit': metadata['head_sha'], 'artifact_id': artifact['id'],
-                          'artifact_digest': artifact['digest'], 'package': match[1], 'build': build}
+                          'artifact_digest': artifact['digest'], 'package': pkg_name, 'build': build}
                 if provenance:
                     record['gcp_provenance'] = {**provenance, 'run_id': metadata['id']}
                 records.append(record)
                 needed = {name for name in needed if not set(expected[name]['outputs']) <= covered}
                 if not needed:
                     break
+            finally:
+                ctx.__exit__(None, None, None)
     if needed:
         raise MissingOutputs(sorted(needed))
     if not records:

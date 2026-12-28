@@ -23,7 +23,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "Keep the Wi-Fi firmware on the installed macOS's (read from the macOS system volume, applied at the next boot)";
+    description = "Update Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware";
     license = lib.licenses.mit;
     platforms = [ "aarch64-linux" ];
     mainProgram = "aurora-wifi-firmware";

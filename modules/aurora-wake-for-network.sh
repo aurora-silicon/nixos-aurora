@@ -2,7 +2,11 @@
 # Wake for network access, as macOS laptops default to it: on while on the
 # power adapter, off on battery. Arms magic-packet wake on every wired
 # interface that supports it (Wake-on: g) and on every Wi-Fi phy whose driver
-# offers magic-packet WoWLAN; disarms them on battery.
+# advertises magic-packet WoWLAN; disarms them on battery. Drivers that only
+# advertise wake-on-anything (e.g. Apple Centauri N1 until magic-packet
+# filtering exists) are never armed with `any`, because wake-on-any wakes
+# sleep on ordinary network traffic; any stale `any` trigger left from an
+# earlier package version is disarmed.
 #
 # Run by udev when the adapter state changes and when a network device
 # appears. /etc/aurora/wake-for-network overrides the policy with one word:
@@ -30,6 +34,17 @@ on_adapter() {
 	[ $have_mains = 0 ]
 }
 
+enable_wakeup() {
+	local dev="$1"
+	if [ -w "$dev/power/wakeup" ]; then
+		echo enabled > "$dev/power/wakeup" 2>/dev/null || true
+	fi
+	# USB network interfaces sit on a usb_interface; remote wakeup lives on its parent usb_device.
+	if [ -w "$dev/../power/wakeup" ] && [ -e "$dev/../idVendor" ]; then
+		echo enabled > "$dev/../power/wakeup" 2>/dev/null || true
+	fi
+}
+
 case $policy in
 always) arm=1 ;;
 never) arm=0 ;;
@@ -41,13 +56,27 @@ for n in /sys/class/net/*; do
 	[ -d "$n/wireless" ] && continue
 	ifc=${n##*/}
 	ethtool "$ifc" 2>/dev/null | grep -q '^[[:space:]]*Supports Wake-on:.*g' || continue
-	if [ $arm = 1 ]; then ethtool -s "$ifc" wol g; else ethtool -s "$ifc" wol d; fi
+	if [ $arm = 1 ]; then
+		ethtool -s "$ifc" wol g
+		enable_wakeup "$n/device"
+	else
+		ethtool -s "$ifc" wol d
+	fi
 done
 
 for p in /sys/class/ieee80211/*; do
 	[ -e "$p" ] || continue
 	phy=${p##*/}
-	iw phy "$phy" info 2>/dev/null | grep -A8 'WoWLAN support' | grep -qi 'magic packet' || continue
-	if [ $arm = 1 ]; then iw phy "$phy" wowlan enable magic-packet; else iw phy "$phy" wowlan disable; fi
+	wowl=$(iw phy "$phy" info 2>/dev/null | grep -A8 'WoWLAN support' || true)
+	if printf '%s\n' "$wowl" | grep -qi 'magic packet'; then
+		if [ $arm = 1 ]; then
+			iw phy "$phy" wowlan enable magic-packet
+			enable_wakeup "$p/device"
+		else
+			iw phy "$phy" wowlan disable
+		fi
+	elif iw phy "$phy" wowlan show 2>/dev/null | grep -qi 'special any trigger'; then
+		iw phy "$phy" wowlan disable
+	fi
 done
 exit 0

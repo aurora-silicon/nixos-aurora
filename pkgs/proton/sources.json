@@ -1,6 +1,7 @@
 {
   "version": "11-9",
   "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
+  "vkd3d_proton_commit": "bfdb811c6d7ccd8c6151f19532654b063a6631f2",
   "archives": {
     "proton": {
       "name": "GE-Proton11-9-aarch64.tar.gz",
@@ -51,6 +52,36 @@
       "name": "xxHash-e626a72bc2321cd320e953a0ccf1584cad60f363.tar.gz",
       "url": "https://codeload.github.com/Cyan4973/xxHash/tar.gz/e626a72bc2321cd320e953a0ccf1584cad60f363",
       "hash": "sha256-NOccCFY2+8FyZIKZbZJxnQoW5qYJeXDs8pkKJ7OCEWI="
+    },
+    "vkd3d-proton": {
+      "name": "vkd3d-proton-bfdb811c6d7ccd8c6151f19532654b063a6631f2.tar.gz",
+      "url": "https://codeload.github.com/HansKristian-Work/vkd3d-proton/tar.gz/bfdb811c6d7ccd8c6151f19532654b063a6631f2",
+      "hash": "sha256-Oao0fmFkonLWSVHBgRUqwStfSNlUH07JT4kWK3VlbTM="
+    },
+    "vkd3d-spirv-headers": {
+      "name": "SPIRV-Headers-f88a2d766840fc825af1fc065977953ba1fa4a91.tar.gz",
+      "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/f88a2d766840fc825af1fc065977953ba1fa4a91",
+      "hash": "sha256-AoQk5JNPLthWcxmTnnnQqH5SmsfFBFAbi0BvmFmL2t0="
+    },
+    "vkd3d-dxil-spirv": {
+      "name": "dxil-spirv-a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5.tar.gz",
+      "url": "https://codeload.github.com/HansKristian-Work/dxil-spirv/tar.gz/a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5",
+      "hash": "sha256-X0Z2K1D5ASzpsEfLtuh63FwOw9Bhc2+SCJ/d7oawZxo="
+    },
+    "vkd3d-dxil-spirv-headers": {
+      "name": "SPIRV-Headers-c63848ecf2200425511319fd8bf2c17b751e501e.tar.gz",
+      "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/c63848ecf2200425511319fd8bf2c17b751e501e",
+      "hash": "sha256-5irzroR9PdS0z4fucKMYC9UnWUyfGMIPdDQiSiqyATk="
+    },
+    "vkd3d-dxbc-spirv": {
+      "name": "dxbc-spirv-d82d9eaa6cab5c7277a6839f328e1b4d2f146894.tar.gz",
+      "url": "https://codeload.github.com/doitsujin/dxbc-spirv/tar.gz/d82d9eaa6cab5c7277a6839f328e1b4d2f146894",
+      "hash": "sha256-P/ipx1hFqbnz3Q9P24L9vp2O4koxzG8TRz7mKUWWYCI="
+    },
+    "vkd3d-dxbc-spirv-headers": {
+      "name": "SPIRV-Headers-c8ad050fcb29e42a2f57d9f59e97488f465c436d.tar.gz",
+      "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/c8ad050fcb29e42a2f57d9f59e97488f465c436d",
+      "hash": "sha256-W284tDDxxoxzlcVwBTQD2hTrTOzH/LQEDnpSSML2OHQ="
     }
   }
 }

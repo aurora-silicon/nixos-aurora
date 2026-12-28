@@ -1,0 +1,54 @@
+#!/bin/bash
+# nix-build-retry-fetch NIX-BUILD-ARGS...: run `nix build NIX-BUILD-ARGS...`, and run it again (up to
+# NIX_FETCH_ATTEMPTS times, default 3, after NIX_FETCH_DELAY seconds, default 30, doubling) only when the log names a
+# known transient fetch failure of a fixed-output dependency. Nix does not cache a failed build, so the next attempt
+# fetches again. Every other failure returns at once with nix's own exit code.
+# Transient: docs/check-pnpm-store.py rejecting a pnpm store that silently omitted optional locked packages after
+# download failures ("pnpm omitted N locked package(s)"), and pnpm giving up on a server error (ERR_PNPM_FETCH_5xx);
+# the documentation site's pnpm dependencies hit both.
+# Before the next attempt the finished output is looked up in NIX_FETCH_MIRRORS (public Nix caches). Its content is
+# added to the store under its own hash, so only exactly the content the recipe asks for can be used: the mirror's
+# signing key isn't trusted, and anything else gets another store path and is ignored.
+set -u
+attempts=${NIX_FETCH_ATTEMPTS:-3}; delay=${NIX_FETCH_DELAY:-30}
+mirrors=${NIX_FETCH_MIRRORS-https://nix-community.cachix.org}
+log=$(mktemp); trap 'rm -f "$log"' EXIT
+transient='pnpm omitted [0-9]+ locked package|ERR_PNPM_FETCH_5[0-9][0-9]'
+
+# from_mirror: true if at least one output of a failed derivation is in the store afterwards
+from_mirror() {
+  local drv out mirror tmp added got=1
+  while read -r drv; do
+    out=$(nix-store --query --outputs "$drv" 2>/dev/null) || continue
+    [[ $out == /nix/store/* && $out != *$'\n'* ]] || continue   # fixed-output derivations have exactly one output
+    for mirror in $mirrors; do
+      tmp=$(mktemp -d)
+      if nix copy --no-check-sigs --from "$mirror" --to "$tmp" "$out" >/dev/null 2>&1; then
+        added=$(nix store add --mode nar --hash-algo sha256 --name "${out:44}" "$tmp$out")
+        if [[ $added == "$out" ]]; then
+          echo "::notice title=Fetched by hash::$out came from $mirror, its content has the expected hash"; got=0
+        else
+          echo "::warning title=Wrong content::$mirror has other content for $out, not used"
+        fi
+      fi
+      chmod -R u+w "$tmp"; rm -rf "$tmp"
+      [[ ${added:-} != "$out" ]] || break
+    done
+  done < <(grep -oE "/nix/store/[a-z0-9]{32}-[^' ]+\.drv" "$log" | sort -u)
+  return $got
+}
+
+for ((i = 1; i <= attempts; i++)); do
+  nix build "$@" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+  if ((rc == 0)); then
+    exit 0
+  fi
+  if ! grep -qE "$transient" "$log" || ((i == attempts)); then
+    exit "$rc"
+  fi
+  if from_mirror; then
+    continue
+  fi
+  echo "::warning title=Transient fetch failure::nix build attempt $i/$attempts failed on a transient dependency fetch ($(grep -m1 -oE "($transient)[^.]*" "$log")); retrying in ${delay}s"
+  sleep "$delay"; delay=$((delay * 2))
+done

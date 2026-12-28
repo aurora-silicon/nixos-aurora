@@ -1,0 +1,12 @@
+--- a/src/aurora/vulkan/hk_physical_device.c
++++ b/src/aurora/vulkan/hk_physical_device.c
+@@ -2057,2 +2057,7 @@
+-   snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+-            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 HK_DRIVER_INFO_SUFFIX);
++   /* Keep the reported version readable in stripped guest libraries. GCC
++    * can otherwise turn the entire string into overlapping vector stores.
++    */
++   static const char driver_info[] __attribute__((used, retain)) =
++      "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 HK_DRIVER_INFO_SUFFIX;
++   static_assert(sizeof(driver_info) <= VK_MAX_DRIVER_INFO_SIZE);
++   memcpy(properties->driverInfo, driver_info, sizeof(driver_info));

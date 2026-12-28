@@ -2,23 +2,21 @@
 # NixOS gives both buses system-path as a service directory, then every entry
 # of services.dbus.packages. A package that is also in
 # environment.systemPackages is read twice, and dbus-broker logs "Ignoring
-# duplicate name" for its second copy (NixOS/nixpkgs#303078). The session bus
-# also reads system-path through XDG_DATA_DIRS. Leave out the service
-# directories whose files the bus already reads; policy directories stay.
+# duplicate name" for its second copy (NixOS/nixpkgs#303078). Leave out the
+# packages whose files the bus already reads in system-path; system-path itself
+# and the policy directories stay. A user's session bus reads system-path once
+# more through XDG_DATA_DIRS and logs that, but GDM's sessions, the login screen
+# and GNOME Initial Setup, do not have it there: without it their bus knows no
+# service at all, not even dconf, and no setting is kept.
 let
   cfg = config.services.dbus;
   systemPath = toString config.system.path;
   packages = lib.unique (map toString cfg.packages);
   linked = map toString (lib.concatMap (output: output.paths) config.system.path.chosenOutputs);
   inSystemPath = p: p != systemPath && lib.elem p linked;
-  # pam_env gives every user manager, and so the session bus, XDG_DATA_DIRS
-  # ending in /run/current-system/sw/share.
-  sessionReadsProfile = config.security.pam.services.systemd-user.setEnvironment
-    && lib.elem "/run/current-system/sw" config.environment.profiles
-    && lib.elem "/share" (config.environment.profileRelativeSessionVariables.XDG_DATA_DIRS or [ ]);
   busServiceDirectories = {
     system = lib.filter (p: !inSystemPath p) packages;
-    session = lib.filter (p: !inSystemPath p && !(sessionReadsProfile && p == systemPath)) packages;
+    session = lib.filter (p: !inSystemPath p) packages;
   };
   # The arguments nixos/modules/services/system/dbus.nix gives makeDBusConf.
   conf = pkgs.makeDBusConf.override {

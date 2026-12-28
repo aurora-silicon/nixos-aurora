@@ -11,6 +11,7 @@ and the [Apple Silicon module reference](https://github.com/nix-community/nixos-
 | Module | Purpose |
 | --- | --- |
 | `aurora.nixosModules.default` | The shared Apple Silicon system: hardware services, desktop selection, graphics, audio, firmware handoff and the internal modules below. Requires the Apple Silicon module and both overlays. |
+| `aurora.nixosModules.hardware` | Decoupled Apple Silicon hardware-only module for hosts with their own `nixpkgs`: pulls Aurora's binary-cached kernel, Mesa/graphics, firmware handoff, `speakerguardd-v2`, and platform tools directly without applying `overlays.default` globally. Do not combine with `default`. |
 | `aurora.nixosModules.installed` | Checked Stage 2 updates on bootloader installation, plus `aurora-update` and `aurora-install-stage2`. Use with `default` on an installer-provisioned Mac; it supplies no disk layout or accounts. `aurora.stage2.*` controls Stage 2 updates. |
 | `aurora.nixosModules.image` | The native installer's Btrfs root/home, ext4 boot and FAT ESP layout, image filesystem identities, mutable accounts and initial `system.stateVersion`. Use for Aurora installer images, alongside the other two modules. |
 
@@ -30,7 +31,7 @@ Factory images created by the Aurora Installer place three files in `/etc/nixos`
 
 - `flake.nix`: imports the pinned Apple Silicon module, `default`, `image`, `installed`, both overlays, `machine.nix` and `owner.nix`, and exposes `nixosConfigurations.aurora` (plus your configured hostname).
 - `machine.nix`: stores the image's desktop profile, `aurora.imageLayout` (filesystem UUIDs and partition identities), `system.stateVersion` and, on Edge images, `aurora.edge.enable = true`. Keep this file as generated.
-- `owner.nix`: your local configuration. Edit this file and apply changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora`.
+- `owner.nix`: your local configuration. Edit this file and apply changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora`. If you declare your own `users.users.<name>` entry here on a desktop image, include `extraGroups = [ "wheel" ];` so NixOS keeps your `sudo` access across rebuilds.
 
 Example `/etc/nixos/owner.nix`:
 
@@ -38,7 +39,6 @@ Example `/etc/nixos/owner.nix`:
 { pkgs, ... }: {
   environment.systemPackages = with pkgs; [ vim tmux htop ];
   aurora.openssh.startAtBoot = true;
-  services.openssh.openFirewall = true;
   programs.steam.enable = true;
   # Optional: Low Power Mode on battery, or explicit speakersafetyd opt-out:
   # environment.etc."aurora/power-modes.conf".text = "low_power_mode = battery\n";
@@ -94,6 +94,46 @@ to `aurora`. Updates do not run unattended. Stage 2 uses trial-then-commit updat
 when Stage 1 supports them, with CTXR selection and retained-generation DT ABI checks.
 Stage 1 stays unchanged. See [updates and recovery](updates.md#stage-2-on-rebuild).
 
+## Bring your own Nixpkgs (`hardware` module)
+
+If your flake already tracks its own `nixpkgs` and you do not want to overlay
+your entire package set with `aurora.overlays.default` (which would rebuild
+overlaid desktop and core packages against your `nixpkgs`), import
+`aurora.nixosModules.hardware` on its own. Leave `aurora`'s own `nixpkgs` input
+un-overridden (do not set `inputs.aurora.inputs.nixpkgs.follows`) so Aurora's
+kernel, Mesa, firmware, and `speakerguardd-v2` hit Aurora's binary cache:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    aurora.url = "github:aurora-silicon/nixos-aurora/channel-testing";
+  };
+
+  outputs = { nixpkgs, aurora, ... }: {
+    nixosConfigurations.my-mac = nixpkgs.lib.nixosSystem {
+      system = "aarch64-linux";
+      modules = [
+        aurora.nixosModules.hardware
+        ./hardware-configuration.nix
+        ./host.nix
+      ];
+    };
+  };
+}
+```
+
+Because Aurora's Mesa and PipeWire are built against Aurora's `nixpkgs`
+(`nixos-unstable`) and loaded into host applications, track a compatible
+`nixpkgs` channel on the host (`nixos-unstable`, or a release whose glibc is at
+least as new as Aurora's locked `nixpkgs`).
+
+Set `aurora.hardware.edge = true;` to pull the Edge kernel and Mesa stack. Each
+subsystem (`kernel`, `graphics`, `audio`, `firmware`, `platform`, `substituter`)
+can be toggled independently under `aurora.hardware.<name>.enable`, and
+`aurora.hardware.packages.{aura,uboot,kernel,mesa}` exposes Aurora's cached
+bootchain and hardware derivations directly.
+
 ## Kernel source overrides
 
 When overriding the kernel source, retain its revision in `src.rev`, as
@@ -118,6 +158,17 @@ compatibility or replace a matching kernel configuration.
 ## First boot and everyday services
 
 The image first-boot services run only when `aurora.imageLayout` is set.
+When the installer supplies `aurora/install-ids` on the EFI partition, the
+initrd assigns this copy its own Boot and Root UUIDs before encryption and
+updates GRUB and `machine.nix`. New installer images set
+`aurora.imageLayout.perInstallDevices = true` (and record it in `machine.nix`)
+so both the factory generation and later rebuilds mount Root, Boot and EFI
+through the per-install `/dev/disk/aurora/{root,boot,efi}` udev links published
+by the initrd, keeping mount names stable across live switches and rollbacks.
+Existing installations without `perInstallDevices` keep their `/dev/disk/by-uuid/*`
+mount paths unchanged. Leave the EFI handoff file in place so the factory
+generation can still boot after a rollback.
+
 KDE uses Plasma Setup and GNOME uses GNOME Initial Setup to create the owner;
 minimal uses the text wizard. `aurora.firstboot=text` selects text setup when
 recovering a machine that has no owner. On encrypted image installations, the
@@ -129,16 +180,17 @@ precedence for the initrd prompt. Images use mutable accounts, so rebuilds retai
 the owner created by the setup wizard.
 
 OpenSSH is available but does not start automatically, and port 22 stays
-closed. For temporary access:
+closed while `sshd` is off. Turning on SSH opens the configured SSH port(s)
+automatically and closes them again when `sshd` stops:
 
 ```sh
 sudo systemctl start sshd
-sudo nixos-firewall-tool open tcp 22
 ```
 
-For persistent access, set `aurora.openssh.startAtBoot = true;` and
-`services.openssh.openFirewall = true;`. The temporary firewall change ends
-when the firewall reloads.
+For persistent access across reboots, set `aurora.openssh.startAtBoot = true;`
+(which also opens the SSH firewall ports by default). Set
+`services.openssh.openFirewall = false;` explicitly to keep the firewall closed
+even when `sshd` runs.
 
 USB4 and Thunderbolt devices get their PCIe tunnel (an NVMe enclosure, the
 PCIe devices of a dock) only once userspace authorizes them: the kernel's USB4
@@ -201,8 +253,9 @@ settings; they do not need separate imports. Full option details are in the
 | `boot-splash.nix` | Desktop Plymouth splash, early display coldplug and quiet GRUB defaults. Configure `boot.plymouth.*` and `boot.loader.*`; minimal has no splash by default. |
 | `branding.nix` | Aurora artwork and Plasma's About page. No Aurora-specific options. |
 | `btsync.nix` | Bluetooth pairings made in macOS, copied from NVRAM into BlueZ's storage before bluetoothd starts; keys of devices macOS paired again are refreshed and Linux-only pairings are left alone. `aurora.btsync.enable` and `package`. |
-| `camera-denoise.nix` | PipeWire camera filter. `aurora.cameraDenoise.enable`, `package` and `settings`; per-user configuration takes precedence. |
+| `camera-denoise.nix` | PipeWire camera filter. `aurora.cameraDenoise.enable`, `framing.enable` (on for desktop profiles, off for minimal), `package` and `settings`; per-user configuration takes precedence. |
 | `cec.nix` | HDMI-CEC TV power, input switch, and volume control on the built-in HDMI port (`apple-dcp` CEC adapters): turns the TV on at boot/resume/hotplug, puts it in standby on sleep unless another device is active, tags the adapter `uaccess`, and installs `aurora-cec`. `aurora.cec.enable` and `package`; Macs without an HDMI port are left untouched. |
+| `control.nix` | `aurora-control`: change settings of this Mac from a terminal, `aurora-control notch` and `aurora-control privacy`. The choices are applied before the login screen. `aurora.control.enable` and `package`; on by default. |
 | `dbus.nix` | Removes duplicate service-directory lookups from the system/session bus configuration. No Aurora-specific options. |
 | `diag.nix` | Opt-in aurora-diag, the bring-up and regression tool, and `aurora-panic-log`. `aurora.diag.enable` and `package`; off by default. See [aurora-diag](aurora-diag.md). |
 | `edge.nix` | Opt-in Edge kernel and Mesa stack, including matching FEX and Flatpak graphics providers. Controlled by `aurora.edge.enable`. |
@@ -230,7 +283,8 @@ settings; they do not need separate imports. Full option details are in the
 | `steam.nix` | Adapts the standard `programs.steam` module to ARM64 host graphics/audio. Steam is not enabled automatically; x86-only `extest` injection is rejected. |
 | `system-fixes.nix` | Apple SoC reboot/kexec watchdog timeouts (2 min), Wake-on-LAN/WLAN policy (`aurora.systemFixes.wakeForNetwork`), malcontent signal drop-ins (`aurora.systemFixes.malcontentSignal`), Plasma `drkonqi` ordering, persistent `NetworkManager-dispatcher` with WoL keep-activated patch, and secondary Btrfs swapfile ordering. |
 | `userpages.nix` | The kernel's per-process page-size launcher (`aurora.userpages.enable`). The kernel offers 4K userspace pages by default; a `user4k=off` kernel parameter turns them off. |
-| `wifi-firmware.nix` | Syncs Broadcom Wi-Fi firmware from the installed macOS system volume to the ESP on boot, restoring a backup automatically if `brcmfmac` fails to come up (`aurora.wifiFirmware.followMacOS`, default on; skipped without Broadcom Wi-Fi). See the [option reference](options.md). |
+| `video.nix` | Puts aurora-gst-plugins-good's `video4linux2` plugin on `GST_PLUGIN_PATH_1_0`, ahead of an application's own copy, so GStreamer's hardware video encoders work at every frame height, such as 1080. |
+| `wifi-firmware.nix` | Stages Wi-Fi and Bluetooth firmware from the restore image matching the Mac's stub firmware. Checks driver initialization after the next boot (`aurora.wifiFirmware.followMacOS`, enabled by default). See the [option reference](options.md). |
 | `wifisync.nix` | Wi-Fi networks saved in macOS, added from NVRAM to NetworkManager as keyfiles before NetworkManager starts; profiles made on Linux are left alone and no key is printed. `aurora.wifisync.enable` (default: NetworkManager enabled) and `package`. |
 
 ## Troubleshooting

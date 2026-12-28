@@ -32,7 +32,14 @@ let
   }).overrideAttrs (previous: {
     # pnpm can exit successfully after optional archive downloads fail. Keep
     # upstream's complete-store hash and reject an incomplete fetch explicitly.
-    pnpmDeps = previous.pnpmDeps.overrideAttrs (old: {
+    # Limit concurrent downloads and allow large workerd archives to finish
+    # in the initial install. Let pnpm retry requests, not entire installs.
+    pnpmDeps = (previous.pnpmDeps.override (args: {
+      pnpmInstallFlags = (args.pnpmInstallFlags or [ ]) ++ [
+        "--fetch-timeout=300000"
+        "--network-concurrency=4"
+      ];
+    })).overrideAttrs (old: {
       nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.python3 ];
       postFixup = (old.postFixup or "") + ''
         yq '.packages | keys' pnpm-lock.yaml > "$TMPDIR/locked-packages.json"

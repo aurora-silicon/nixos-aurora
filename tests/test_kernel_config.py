@@ -86,29 +86,49 @@ class ImageRequirements(unittest.TestCase):
 
 class SharedDistributionConfig(unittest.TestCase):
     def test_vendored_files_match_their_recorded_source(self):
-        provenance = json.loads((ROOT / "kernel/provenance.json").read_text())
-        upstream = provenance["config_upstream"]
-        pin = json.loads((ROOT / "sources.json").read_text())["kernel-aurora"]["commit"]
-        self.assertEqual(upstream["kernel_commit"], pin)
-        self.assertEqual(provenance["kernel_commit"], pin)
-        for name, key in (("config", "config_sha256"),):
-            digest = hashlib.sha256((ROOT / "kernel" / name).read_bytes()).hexdigest()
-            self.assertEqual(digest, upstream[key], name)
+        sources = json.loads((ROOT / "sources.json").read_text())
+        for directory, name in (("kernel", "kernel-aurora"), ("kernel/edge", "kernel-aurora-edge")):
+            with self.subTest(name=name):
+                base = ROOT / directory
+                provenance = json.loads((base / "provenance.json").read_text())
+                upstream = provenance["config_upstream"]
+                pin = sources[name]["commit"]
+                self.assertEqual(upstream["kernel_commit"], pin)
+                self.assertEqual(provenance["kernel_commit"], pin)
+                digest = hashlib.sha256((base / "config").read_bytes()).hexdigest()
+                self.assertEqual(digest, upstream["config_sha256"])
+
+    def test_early_measurements_are_built_in(self):
+        config = config_values(ROOT / "kernel/nixos.config")
+        for key in ("TCG_TPM", "TCG_TIS", "TCG_TPM2_HMAC", "IMA", "IMA_ARCH_POLICY",
+                    "IMA_NG_TEMPLATE", "IMA_DEFAULT_HASH_SHA256", "IMA_SECURE_AND_OR_TRUSTED_BOOT"):
+            self.assertEqual(config["CONFIG_" + key], "y", key)
+        self.assertEqual(config["CONFIG_IMA_MEASURE_PCR_IDX"], "10")
+        for key in ("HW_RANDOM_TPM", "TRUSTED_KEYS_TPM"):
+            self.assertEqual(config["CONFIG_" + key], "n", key)
 
     def test_shared_config_meets_the_image_requirements(self):
         result = subprocess.run([sys.executable, str(REQUIRED), str(ROOT / "kernel/config")],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_nixos_changes_only_the_release_suffix(self):
+    def test_drm_aurora_coexists_with_drm_asahi(self):
+        config = config_values(ROOT / "kernel/config")
+        self.assertEqual(config.get("CONFIG_DRM_AURORA"), "m")
+        self.assertEqual(config.get("CONFIG_DRM_ASAHI"), "m")
+
+    def test_nixos_changes_at_most_the_release_suffix(self):
         nixos = config_values(ROOT / "kernel/nixos.config")
         # On in alarm-aurora too; a vendored config resolved earlier has it off.
-        pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"}
+        pending = {"CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS", "CONFIG_BPF_UNPRIV_DEFAULT_OFF"}
         for name in ("kernel/config", "kernel/edge/config"):
             with self.subTest(name=name):
                 base = config_values(ROOT / name)
                 changed = {name for name, value in nixos.items() if base.get(name, "n") != value}
-                self.assertEqual(changed - pending, {"CONFIG_LOCALVERSION"})
+                signing = {"CONFIG_MODULE_SIG_KEY", "CONFIG_CRYPTO_ECDSA",
+                           "CONFIG_SYSTEM_EXTRA_CERTIFICATE", "CONFIG_SYSTEM_EXTRA_CERTIFICATE_SIZE"}
+                # The shared build has no suffix of its own; edge's older config still has one.
+                self.assertLessEqual(changed - pending - signing, {"CONFIG_LOCALVERSION"})
                 self.assertEqual(nixos["CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS"], "y")
 
 

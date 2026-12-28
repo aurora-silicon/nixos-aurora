@@ -1,0 +1,93 @@
+Subject: [PATCH] mouse: Offer host trackpad click levels and Force Click keys in the Clicking group
+
+Show the hardware setting when a built-in pressure pad and its actuator
+are under host control. The companion helper handles capability checks,
+privileged writes, readback and persistence.
+
+Adapted from fedora-aurora #730.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+
+--- a/panels/mouse/cc-mouse-panel.blp
++++ b/panels/mouse/cc-mouse-panel.blp
+@@ -213,6 +213,34 @@
+               title: _("Clicking");
+               sensitive: bind touchpad_toggle_row.active;
+ 
++              Adw.ComboRow click_level_row {
++                visible: false;
++                title: _("Click _Level");
++                subtitle: _("Applies to all users");
++                use-underline: true;
++                model: StringList {
++                  strings [
++                    _("Light"),
++                    _("Medium"),
++                    _("Firm"),
++                  ]
++                };
++              }
++
++              Adw.ComboRow force_key_row {
++                visible: false;
++                title: _("_Force Click Key");
++                subtitle: _("Applies to all users on the next driver load");
++                use-underline: true;
++                model: StringList {
++                  strings [
++                    _("No Key"),
++                    _("Info"),
++                    _("F13"),
++                  ]
++                };
++              }
++
+               $CcSplitRow two_finger_push_row {
+                 title: _("Secondary Click");
+                 default-option-title: _("Two _Finger Push");
+--- a/panels/mouse/cc-mouse-panel.c
++++ b/panels/mouse/cc-mouse-panel.c
+@@ -31,6 +31,7 @@
+ #include "shell/cc-window.h"
+ 
+ #include "cc-mouse-panel.h"
++#include "cc-trackpad-click.h"
+ #include "cc-mouse-resources.h"
+ #include "cc-mouse-test.h"
+ #include "gsd-device-manager.h"
+@@ -47,6 +48,8 @@
+ 
+     AdwToggleGroup *primary_toggle_group;
+     CcSplitRow *two_finger_push_row;
++    AdwComboRow *click_level_row;
++    AdwComboRow *force_key_row;
+     GtkStack *title_stack;
+     CcIllustratedRow *tap_to_click_row;
+     GtkSwitch *tap_to_click_switch;
+@@ -380,6 +383,8 @@
+                                   pointingstick_accel_set_mapping, NULL, NULL);
+ 
+     setup_title_stack (self);
++    click_setup (self->click_level_row, FALSE);
++    click_setup (self->force_key_row, TRUE);
+ }
+ 
+ /* Callback issued when a button is clicked on the dialog */
+@@ -390,6 +395,8 @@
+     self->have_pointingstick = pointingstick_is_present ();
+ 
+     setup_title_stack (self);
++    click_refresh (self->click_level_row);
++    click_refresh (self->force_key_row);
+ 
+     self->have_mouse = mouse_is_present ();
+     gtk_widget_set_visible (GTK_WIDGET (self->mouse_group), self->have_mouse);
+@@ -495,6 +502,8 @@
+     gtk_widget_class_bind_template_child (widget_class, CcMousePanel, touchpad_toggle_row);
+     gtk_widget_class_bind_template_child (widget_class, CcMousePanel, touchpad_typing_row);
+     gtk_widget_class_bind_template_child (widget_class, CcMousePanel, touchpad_external_mouse_row);
++    gtk_widget_class_bind_template_child (widget_class, CcMousePanel, click_level_row);
++    gtk_widget_class_bind_template_child (widget_class, CcMousePanel, force_key_row);
+     gtk_widget_class_bind_template_child (widget_class, CcMousePanel, two_finger_push_row);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, on_primary_button_changed_cb);

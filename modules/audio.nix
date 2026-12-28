@@ -53,6 +53,17 @@
       services.pipewire.package = lib.mkDefault pkgs.aurora-pipewire;
       environment.systemPackages = [ pkgs.aurora-speaker-stack ];
     }
+    {
+      # pipewire-pulse is the sound server, and there is no PulseAudio daemon
+      # to launch. With libpulse's default (autospawn = yes) a connection made
+      # while the server is down fails at once, inside GNOME's own reconnect,
+      # which then never tries again: the output list stays empty until the
+      # next login. With autospawn off libpulse waits for the server's D-Bus
+      # name. The speaker setup restarts the sound server at first login.
+      environment.etc."pulse/client.conf" = lib.mkIf
+        (config.services.pipewire.pulse.enable && !config.services.pulseaudio.enable)
+        { text = lib.mkDefault "autospawn = no\n"; };
+    }
     (lib.mkIf config.aurora.audio.initrdSequencer {
       # availableKernelModules includes it without forcing an early load.
       boot.initrd.availableKernelModules = [ "snd-seq" ];

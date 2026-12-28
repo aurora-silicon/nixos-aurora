@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Thu, 24 Dec 2026 14:50:56 +1100
+Subject: [PATCH] drm: ignore a saved HDR setting while the output doesn't
+ offer HDR
+
+KWin restores the HDR setting of an output even when the output no longer
+supports HDR, for example because a new kernel stopped offering it. The
+picture is SDR then, but the brightness code only looks at the setting: it
+keeps the backlight of a built-in panel at 100 %, ignores brightness changes,
+and the HDR switch that could undo it is hidden.
+
+Let the brightness code check whether HDR is really active. The setting
+itself is kept, so it applies again when the output offers HDR again.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/backends/drm/drm_output.cpp | 15 ++++++++-------
+ src/compositor.cpp              |  6 +++---
+ src/core/backendoutput.cpp      |  5 +++++
+ src/core/backendoutput.h        |  7 +++++++
+ 4 files changed, 23 insertions(+), 10 deletions(-)
+
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index f0ae03f..9254ca1 100644
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -235,11 +235,12 @@ BackendOutput::Capabilities DrmOutput::computeCapabilities() const
+     if (m_connector->isInternal() && m_autoRotateAvailable) {
+         capabilities |= Capability::AutoRotation;
+     }
+-    if (m_state.highDynamicRange || m_state.brightnessDevice || m_state.allowSdrSoftwareBrightness) {
++    const bool hdr = m_state.highDynamicRange && (capabilities & Capability::HighDynamicRange);
++    if (hdr || m_state.brightnessDevice || m_state.allowSdrSoftwareBrightness) {
+         capabilities |= Capability::BrightnessControl;
+         // changing brightness too often with DDC/CI can cause problems on
+         // some displays, so automatic brightness is blocked for them
+-        const bool ddcci = !m_state.highDynamicRange && m_state.brightnessDevice && m_state.brightnessDevice->usesDdcCi();
++        const bool ddcci = !hdr && m_state.brightnessDevice && m_state.brightnessDevice->usesDdcCi();
+         if (m_autoBrightnessAvailable && !ddcci) {
+             capabilities |= Capability::AutomaticBrightness;
+         }
+@@ -570,8 +571,9 @@ bool DrmOutput::queueChanges(const std::shared_ptr<OutputChangeSet> &props)
+     m_nextState->colorPowerTradeoff = props->colorPowerTradeoff.value_or(m_state.colorPowerTradeoff);
+     m_nextState->dimming = props->dimming.value_or(m_state.dimming);
+     m_nextState->brightnessDevice = props->brightnessDevice.value_or(m_state.brightnessDevice);
+-    if (!m_nextState->highDynamicRange && m_nextState->brightnessDevice) {
+-        if (m_state.highDynamicRange) {
++    const bool hdr = m_nextState->highDynamicRange && (capabilities() & Capability::HighDynamicRange);
++    if (!hdr && m_nextState->brightnessDevice) {
++        if (highDynamicRangeActive()) {
+             // HDR brightness is applied in software; the hardware must be
+             // updated even when the requested brightness has not changed.
+             m_nextState->currentBrightness.reset();
+@@ -616,7 +618,6 @@ bool DrmOutput::queueChanges(const std::shared_ptr<OutputChangeSet> &props)
+     m_nextState->abmLevel = props->abmLevel.value_or(m_state.abmLevel);
+ 
+     const bool bt2020 = m_nextState->wideColorGamut && (capabilities() & Capability::WideColorGamut);
+-    const bool hdr = m_nextState->highDynamicRange && (capabilities() & Capability::HighDynamicRange);
+     m_pipeline->setMode(std::static_pointer_cast<DrmConnectorMode>(m_nextState->currentMode));
+     m_pipeline->setOverscan(m_nextState->overscan);
+     m_pipeline->setRgbRange(m_nextState->rgbRange);
+@@ -685,7 +686,7 @@ void DrmOutput::applyQueuedChanges(const std::shared_ptr<OutputChangeSet> &props
+ 
+     m_renderLoop->setRefreshRate(refreshRate());
+ 
+-    if (m_state.brightnessDevice && m_state.highDynamicRange && isInternal()) {
++    if (m_state.brightnessDevice && highDynamicRangeActive() && isInternal()) {
+         // This is usually not necessary with external monitors, as they default to 100% in HDR mode on their own,
+         // and is known to even cause problems with some buggy ones.
+         // This is however needed for laptop displays to have the desired luminance levels
+@@ -710,7 +711,7 @@ void DrmOutput::updateBrightness(double newBrightness, double newArtificialHdrHe
+         && m_state.currentDimming == newDimming) {
+         return;
+     }
+-    if (m_state.brightnessDevice && !m_state.highDynamicRange) {
++    if (m_state.brightnessDevice && !highDynamicRangeActive()) {
+         double brightnessFactor = newBrightness;
+         // With DDC/CI, dimming should be applied in software only,
+         // to avoid unnecessary EEPROM writes on the display side
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 25d96f2..8b09b24 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -869,8 +869,8 @@ void Compositor::composite(RenderLoop *renderLoop)
+     // - there's not enough steps to do a smooth animation
+     // - the brightness device is external, most of them do an animation on their own
+     if (!output->currentBrightness().has_value()
+-        || (!output->highDynamicRange() && output->brightnessDevice() && !output->isInternal())
+-        || (!output->highDynamicRange() && output->brightnessDevice() && output->brightnessDevice()->brightnessSteps() < 5)) {
++        || (!output->highDynamicRangeActive() && output->brightnessDevice() && !output->isInternal())
++        || (!output->highDynamicRangeActive() && output->brightnessDevice() && output->brightnessDevice()->brightnessSteps() < 5)) {
+         frame->setBrightness(output->brightnessSetting());
+     } else {
+         // animate much slower for automatic brightness
+@@ -913,7 +913,7 @@ void Compositor::composite(RenderLoop *renderLoop)
+     // slowly adjust the artificial HDR headroom for the next frame. Note that
+     // - this has to happen (right) after prePaint, so that the scene's stacking order is valid
+     // - this is only done for internal displays, because external displays usually apply slow animations to brightness changes
+-    if (!output->highDynamicRange() && output->brightnessDevice() && output->currentBrightness() && output->isInternal()) {
++    if (!output->highDynamicRangeActive() && output->brightnessDevice() && output->currentBrightness() && output->isInternal()) {
+         const auto desiredHdrHeadroom = output->edrPolicy() == BackendOutput::EdrPolicy::Always ? primaryView->desiredHdrHeadroom() : 1.0;
+         // the higher this is, the more likely the user is to notice the change in backlight brightness
+         // at the same time, if it's too low, it takes ages until the user sees the HDR effect
+diff --git a/src/core/backendoutput.cpp b/src/core/backendoutput.cpp
+index de02ad6..3d95344 100644
+--- a/src/core/backendoutput.cpp
++++ b/src/core/backendoutput.cpp
+@@ -484,6 +484,11 @@ bool BackendOutput::highDynamicRange() const
+     return m_state.highDynamicRange;
+ }
+ 
++bool BackendOutput::highDynamicRangeActive() const
++{
++    return m_state.highDynamicRange && (capabilities() & Capability::HighDynamicRange);
++}
++
+ uint32_t BackendOutput::referenceLuminance() const
+ {
+     return m_state.referenceLuminance;
+diff --git a/src/core/backendoutput.h b/src/core/backendoutput.h
+index 6a81025..b12ebd7 100644
+--- a/src/core/backendoutput.h
++++ b/src/core/backendoutput.h
+@@ -240,7 +240,14 @@ public:
+     bool isNonDesktop() const;
+     OutputTransform panelOrientation() const;
+     bool wideColorGamut() const;
++    /**
++     * The user's setting. It is kept while the output doesn't support HDR
++     */
+     bool highDynamicRange() const;
++    /**
++     * Whether HDR is enabled and the output supports it
++     */
++    bool highDynamicRangeActive() const;
+     uint32_t referenceLuminance() const;
+     AutoRotationPolicy autoRotationPolicy() const;
+     std::shared_ptr<IccProfile> iccProfile() const;
+-- 
+2.98.0
+

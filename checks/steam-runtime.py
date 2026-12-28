@@ -34,7 +34,8 @@ class InstalledSteamRuntime(unittest.TestCase):
         self.report.unlink(missing_ok=True)
         env = os.environ.copy()
         for key in ('STEAM_EXTRA_COMPAT_TOOLS_PATHS', 'AURORA_STEAM_LIBEXEC',
-                    'AURORA_STEAM_CONFIGURED', 'SDL_JOYSTICK_DISABLE_UDEV'):
+                    'AURORA_STEAM_CONFIGURED', 'AURORA_STEAM_BETA',
+                    'SDL_JOYSTICK_DISABLE_UDEV'):
             env.pop(key, None)
         env.update({
             'HOME': str(self.home), 'USER': 'fixture', 'XDG_DATA_HOME': str(self.data),
@@ -68,7 +69,7 @@ class InstalledSteamRuntime(unittest.TestCase):
         rows = [json.loads(line) for line in self.report.read_text().splitlines()]
         self.assertTrue(rows)
         for row in rows:
-            self.assertEqual(row['argv'], ['-beta', 'publicbeta', 'argument with spaces'])
+            self.assertEqual(row['argv'], ['argument with spaces'])
             self.assertEqual(row['compat'], compatibility)
             self.assertEqual(row['pages'], 4096)
         return rows

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Run a unittest directory with one process per test file, on every core.
+
+  scripts/run-tests DIR
+
+Same tests as "python3 -m unittest discover -s DIR": each file goes through that
+command, and the number of tests that ran must equal the number discovered.
+Results are printed in file order; the output of a file only when it fails.
+"""
+import concurrent.futures
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+COUNT = ('import sys, unittest; '
+         'print(unittest.defaultTestLoader.discover(sys.argv[1]).countTestCases(), file=sys.stderr)')
+
+
+def python(*arguments):
+    # Without stdin: a test that waits for input must fail, not hang.
+    return subprocess.run([sys.executable, *arguments], stdin=subprocess.DEVNULL, text=True, errors='replace',
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def discovered(directory):
+    result = python('-c', COUNT, str(directory))
+    last = result.stdout.strip().rpartition('\n')[2]
+    if result.returncode or not last.isdigit():
+        raise SystemExit(f'run-tests: cannot list the tests in {directory}\n{result.stdout}')
+    return int(last)
+
+
+def run(path):
+    start = time.monotonic()
+    result = python('-m', 'unittest', 'discover', '-s', str(path.parent), '-p', path.name)
+    ran = re.findall(r'^Ran (\d+) tests? in ', result.stdout, re.M)
+    return path.name, result, int(ran[-1]) if ran else 0, time.monotonic() - start
+
+
+def main(directory, workers=None):
+    files = sorted(Path(directory).glob('test*.py'))
+    if not files:
+        raise SystemExit(f'run-tests: no test files in {directory}')
+    start = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(workers or len(os.sched_getaffinity(0))) as pool:
+        expected = pool.submit(discovered, directory)
+        results = list(pool.map(run, files))
+        expected = expected.result()
+    failed = [name for name, result, _, _ in results if result.returncode]
+    for name, result, count, seconds in results:
+        print(f'{"FAIL" if result.returncode else "ok":4} {seconds:5.1f}s {count:4} {name}')
+    for name, result, _, _ in results:
+        if result.returncode:
+            print(f'\n===== {name} (exit status {result.returncode})\n{result.stdout}')
+    total = sum(count for _, _, count, _ in results)
+    print(f'\nRan {total} of {expected} tests from {len(files)} files in {time.monotonic() - start:.1f}s')
+    if failed:
+        print('Failed: ' + ' '.join(failed))
+    if total != expected:
+        print('Not every discovered test ran.')
+    return 1 if failed or total != expected else 0
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    sys.exit(main(sys.argv[1]))

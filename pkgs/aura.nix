@@ -1,4 +1,4 @@
-{ lib, m1n1, rustPlatform, llvmPackages, buildPackages, src, pin, stage1Src, stage1Pin, auraMonitorFree }:
+{ lib, m1n1, rustPlatform, llvmPackages, buildPackages, src, pin, stage1Src, stage1Pin, stage1ReleaseZip, stage1ReleasePin, auraMonitorFree }:
 (m1n1.override { customLogo = null; }).overrideAttrs (old:
 let customLogo = lib.elem "LOGO=custom" old.makeFlags;
 in {
@@ -41,6 +41,7 @@ in {
       cp data/custom_48.bin data/custom_128.bin data/custom_256.bin "$stage1/data/"
     ''}
     mkdir -p stage1
+    ${if customLogo then ''
     (
       cd "$stage1"
       unset AURA_VERSION_TAG
@@ -48,6 +49,21 @@ in {
       cp build/aura.bin "$OLDPWD/stage1/aura-raw.bin"
       cp build/aura.macho "$OLDPWD/stage1/aura.macho"
       cp build/aura-boot.macho "$OLDPWD/stage1/aura-boot.macho"
+      make clean
+    )
+    '' else ''
+    # Vendor the canonical published Stage 1 binaries verbatim so packaged digests
+    # match the signed release manifest and SEP attestation (coih). Keep building
+    # the secure-flavour Stage 1, ESP Stage 2, and tools from the pinned source.
+    mkdir -p "$NIX_BUILD_TOP/stage1-release"
+    python3 -m zipfile -e ${stage1ReleaseZip} "$NIX_BUILD_TOP/stage1-release"
+    cp "$NIX_BUILD_TOP/stage1-release/aura.bin" stage1/aura-raw.bin
+    cp "$NIX_BUILD_TOP/stage1-release/aura.macho" stage1/aura.macho
+    cp "$NIX_BUILD_TOP/stage1-release/aura-boot.macho" stage1/aura-boot.macho
+    ''}
+    (
+      cd "$stage1"
+      unset AURA_VERSION_TAG
       make clean
       # The secure-flavour Stage 1 that aurora-secboot stage1 build fills with the
       # owner's key. Its built-in key, used only while the key block is unfilled, is
@@ -63,6 +79,13 @@ in {
     mkdir -p $out/lib/m1n1 $out/share/aura/stage1
     cp build/aura.bin $out/lib/m1n1/m1n1.bin
     cp stage1/* $out/share/aura/stage1/
+    ${lib.optionalString (!customLogo) ''
+      # Fail the build if any packaged Stage 1 binary differs from the published release.
+      printf '%s  %s\n' \
+        "${stage1ReleasePin.files."aura-raw.bin".sha256}" "$out/share/aura/stage1/aura-raw.bin" \
+        "${stage1ReleasePin.files."aura.macho".sha256}" "$out/share/aura/stage1/aura.macho" \
+        "${stage1ReleasePin.files."aura-boot.macho".sha256}" "$out/share/aura/stage1/aura-boot.macho" | sha256sum -c -
+    ''}
     # aura's own Stage 1 and signing tools, for aurora-secboot stage1 build and
     # its stage2 hook (AURORA_SECBOOT_AURA_DIR=$out/share/aura).
     stage1="$NIX_BUILD_TOP/stage1-src/${stage1Pin.archive_root}"

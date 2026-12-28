@@ -70,4 +70,8 @@ jobs:
           name: channel-state
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/cache-channels.py record --state channel-state.json --channels stable
+          ALLOW_DOWNGRADE: ${{ inputs.allow-downgrade }}
+        run: |
+          flags=()
+          [[ $ALLOW_DOWNGRADE != true ]] || flags=(--allow-downgrade)
+          python3 scripts/cache-channels.py record --state channel-state.json "${flags[@]}" --channels stable

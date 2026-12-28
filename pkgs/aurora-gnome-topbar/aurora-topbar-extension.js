@@ -391,7 +391,13 @@ export default class AuroraTopBar extends Extension {
             panelGeometry,
             builtin.monitor.width,
             builtin.monitor.height,
-            builtin.transform);
+            builtin.transform,
+            Main.panel.height);
+    }
+
+    _syncCornerInsets(builtin) {
+        const {left, right} = this._findActiveCornerInsets(builtin);
+        this._applyCornerInsets(left, right);
     }
 
     _applyCornerInsets(leftInset, rightInset) {
@@ -644,12 +650,10 @@ export default class AuroraTopBar extends Extension {
         this._syncing = true;
         try {
             const builtin = this._findPrimaryBuiltIn();
-            const insets = this._findActiveCornerInsets(builtin);
-            this._applyCornerInsets(insets.left, insets.right);
-
             const active = this._findActiveCutout(builtin);
             if (!active) {
                 this._deactivateSplit();
+                this._syncCornerInsets(builtin);
                 return;
             }
 
@@ -683,6 +687,8 @@ export default class AuroraTopBar extends Extension {
                     this._getNaturalPanelHeight());
                 this._applyPanelHeight(targetPanelHeight);
             }
+            // The insets depend on the final bar height.
+            this._syncCornerInsets(builtin);
 
             Main.panel.queue_relayout();
         } finally {

@@ -119,6 +119,52 @@ class CachePublicationTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
         self.assertFalse((self.root / 'output').exists())
 
+    def test_normalizes_nix_cache_info_with_mass_query_and_priority_50(self):
+        self.prepare()
+        self.assertEqual(
+            (self.root / 'output/site/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 50\n',
+        )
+
+    def test_preserves_explicit_nix_cache_info_priority(self):
+        (self.source / 'nix-cache-info').write_text('StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 42\n')
+        self.prepare()
+        self.assertEqual(
+            (self.root / 'output/site/cache/nix-cache-info').read_text(),
+            'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 42\n',
+        )
+
+    def test_shards_new_nars_across_overflow_releases_when_exceeding_limit(self):
+        # Populate 5 distinct new NARs in source (removing previous so none are reused).
+        (self.previous / self.name).unlink()
+        (self.source / self.name).unlink()
+        (self.source / 'nar/abc.nar.zst').unlink()
+        for idx, ch in enumerate('abcde'):
+            nar_name = f'nar{idx}.nar.zst'
+            (self.source / 'nar' / nar_name).write_bytes(f'payload-{idx}'.encode())
+            info_name = ch * 32 + '.narinfo'
+            (self.source / info_name).write_text(
+                f'StorePath: /nix/store/{ch * 32}-pkg{idx}\nURL: nar/{nar_name}\n'
+                f'Compression: zstd\nFileHash: sha256:t{idx}\nFileSize: 9\n'
+                f'NarHash: sha256:n{idx}\nNarSize: 20\nReferences: \nSig: test:sig{idx}\n'
+            )
+        next_base = BASE.replace('previous', 'next')
+        records = module.prepare(self.source, self.root / 'output', next_base,
+                                 self.previous, max_assets_per_release=2)
+        self.assertEqual(len(records), 5)
+        self.assertEqual(sorted(p.name for p in (self.root / 'output/assets').glob('*.nar.*')),
+                         ['nar0.nar.zst', 'nar1.nar.zst'])
+        self.assertEqual(sorted(p.name for p in (self.root / 'output/shards/part1').glob('*.nar.*')),
+                         ['nar2.nar.zst', 'nar3.nar.zst'])
+        self.assertEqual(sorted(p.name for p in (self.root / 'output/shards/part2').glob('*.nar.*')),
+                         ['nar4.nar.zst'])
+        self.assertIn(f'URL: {next_base}/nar0.nar.zst\n',
+                      (self.root / 'output/site/cache' / ('a' * 32 + '.narinfo')).read_text())
+        self.assertIn(f'URL: {next_base}.part1/nar2.nar.zst\n',
+                      (self.root / 'output/site/cache' / ('c' * 32 + '.narinfo')).read_text())
+        self.assertIn(f'URL: {next_base}.part2/nar4.nar.zst\n',
+                      (self.root / 'output/site/cache' / ('e' * 32 + '.narinfo')).read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -45,6 +45,122 @@ AURA_TAG = re.compile(r'(?:aura[- v]?)?v?(\d+)\.(\d+)\.(\d+)(?:b(\d+))?(?:\.(\d+
 TRIAL_STAGE1 = (1, 0, 0, 0, 4, 0, 0)       # aura-try
 RECORDING_STAGE1 = (1, 0, 0, 0, 12, 0, 0)  # records the image it loads (aura secboot.c)
 
+SEP_IDENTITY_FILE = 'aurora/sep-os-identity'
+SEP_IDENTITY_KEYS = ('os_uuid_hi', 'os_uuid_lo')
+SEP_MIRROR_PATHS = (
+    '/usr/libexec/aurora-sep-identity-mirror',
+    '/usr/libexec/aurora/aurora-sep-identity-mirror',
+    '/usr/lib/aurora/aurora-sep-identity-mirror',
+    '/usr/local/sbin/aurora-sep-identity-mirror',
+)
+_KERNEL_SPACE = ' \t\n\v\f\r\udca0'
+
+
+def parse_kernel_u64(text):
+    """Match apple_sep's Rust ParseInt for u64."""
+    negative = text.startswith('-')
+    digits = text.removeprefix('-')
+    base = {'0x': 16, '0o': 8, '0b': 2}.get(digits[:2].lower())
+    if base:
+        digits = digits[2:]
+    else:
+        base = 8 if digits.startswith('0') else 10
+    digits = digits.removeprefix('+')
+    valid = '0123456789abcdef'[:base]
+    if not digits or any(c not in valid for c in digits.lower()):
+        raise ValueError('not a u64')
+    try:
+        value = int(digits, base)
+    except ValueError:
+        raise ValueError('not a u64') from None
+    if value >> 64 or (negative and value):
+        raise ValueError('not a u64')
+    return value
+
+
+def parse_kernel_args(text):
+    """Split a kernel/module argument string following lib/cmdline.c next_arg()."""
+    pairs = []
+    args = text.lstrip(_KERNEL_SPACE)
+    while args:
+        quoted = args[0] == '"'
+        if quoted:
+            args = args[1:]
+        in_quote, equals, i = quoted, 0, 0
+        while i < len(args) and (in_quote or args[i] not in _KERNEL_SPACE):
+            if not equals and args[i] == '=':
+                equals = i
+            if args[i] == '"':
+                in_quote = not in_quote
+            i += 1
+        word, args = args[:i], args[i + 1:].lstrip(_KERNEL_SPACE)
+        closed = word.endswith('"')
+        if equals:
+            name, value = word[:equals], word[equals + 1:]
+            if value.startswith('"'):
+                value = value[1:]
+                quoted = True
+            if quoted and closed:
+                value = value[:-1]
+        else:
+            name, value = word, None
+            if quoted and closed:
+                name = name[:-1]
+        if value is None and name == '--':
+            break
+        pairs.append((name, value))
+    return pairs
+
+
+def sep_identity_from_options(option_lines):
+    """Resolve effective apple_sep os_uuid_hi/lo from modprobe options lines.
+
+    Returns ('explicit', uuid_bytes), ('none', None), or ('invalid', None).
+    Never includes parameter values in exceptions or return strings.
+    """
+    found = {k: set() for k in SEP_IDENTITY_KEYS}
+    for name, value in parse_kernel_args(' '.join(option_lines)):
+        key = name.replace('-', '_')
+        if key in found:
+            try:
+                found[key].add(parse_kernel_u64(value or ''))
+            except ValueError:
+                return ('invalid', None)
+    if any(len(v) > 1 for v in found.values()):
+        return ('invalid', None)
+    hi = next(iter(found['os_uuid_hi']), 0)
+    lo = next(iter(found['os_uuid_lo']), 0)
+    if not hi and not lo:
+        return ('none', None)
+    h = (hi.to_bytes(8, 'big') + lo.to_bytes(8, 'big')).hex()
+    return ('explicit', f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}\n'.encode())
+
+
+def sep_identity_from_modprobe(stdout_bytes):
+    """Extract apple_sep identity parameters from `modprobe -c` raw stdout."""
+    opts = []
+    for record in stdout_bytes.split(b'\n'):
+        fields = record.split(b' ', 2)
+        if len(fields) != 3 or fields[0] != b'options' or fields[1] not in (b'apple_sep', b'apple-sep'):
+            continue
+        opts.append(fields[2].decode('ascii', errors='surrogateescape'))
+    return sep_identity_from_options(opts)
+
+
+def sep_saved_cmdline_has_identity(text):
+    """True when saved kernel cmdline sets any nonzero or malformed apple_sep.os_uuid_*."""
+    opts = []
+    for name, value in parse_kernel_args(text):
+        if '.' not in name:
+            continue
+        mod, param = name.split('.', 1)
+        if mod.replace('-', '_') == 'apple_sep' and param.replace('-', '_') in SEP_IDENTITY_KEYS:
+            opts.append(f'{param}={value or ""}')
+    if not opts:
+        return False
+    state, _ = sep_identity_from_options(opts)
+    return state in ('explicit', 'invalid')
+
 
 def _aura_parts(version, aura=False):
     match = AURA_TAG.fullmatch(version or '')
@@ -1056,6 +1172,7 @@ class Update:
             raise Refused('a Stage 2 trial is already armed')
         offset = len(self.aura_path().read_bytes())
         self.verify_stage2(payload, offset)
+        self.verify_sep_identity_mirror(target)
         if candidate.exists():
             # Keep the previous trial evidence when a newer kernel is staged.
             suffix = hashlib.sha256(candidate.read_bytes()).hexdigest()
@@ -1275,6 +1392,247 @@ class Update:
         print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
         subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
+    def sep_diag_source(self):
+        """Return live apple_sep diag/os_identity value, or None if no live SEP is attached."""
+        if self.env.get('AURORA_DEVICE_TREE_ESP'):
+            return None
+        base = self.path('/sys/bus/platform/devices')
+        paths = sorted(base.glob('*.sep/diag/os_identity'))
+        if not paths:
+            return None
+        if len(paths) != 1:
+            return 'unknown'
+        try:
+            return paths[0].read_text().strip() or 'unknown'
+        except OSError:
+            return 'unknown'
+
+    def sep_esp_root(self, target):
+        esp = self.env.get('ESP_ROOT')
+        if esp:
+            return self.path(esp)
+        if target.parent.name == 'm1n1':
+            return target.parent.parent
+        return None
+
+    def sep_modprobe_identity(self):
+        """Query effective apple_sep.os_uuid_hi/lo via modprobe -c (and root modprobe.d in test roots)."""
+        try:
+            done = subprocess.run(['modprobe', '-c'], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            done = None
+        if done is not None and done.returncode == 0:
+            state, want = sep_identity_from_modprobe(done.stdout)
+            if state != 'none' or self.root == Path('/'):
+                return state, want
+        if self.root != Path('/'):
+            opts = []
+            for conf in sorted(self.path('/etc/modprobe.d').glob('*.conf')):
+                try:
+                    raw = conf.read_bytes()
+                except OSError:
+                    continue
+                for line in raw.split(b'\n'):
+                    stripped = line.strip()
+                    if not stripped or stripped.startswith(b'#'):
+                        continue
+                    fields = stripped.split(None, 2)
+                    if len(fields) == 3 and fields[0] == b'options' and fields[1] in (b'apple_sep', b'apple-sep'):
+                        opts.append(fields[2].decode('ascii', errors='surrogateescape'))
+            if opts:
+                return sep_identity_from_options(opts)
+        if done is None or done.returncode != 0:
+            return ('unavailable', None)
+        return ('none', None)
+
+    def sep_live_identity_pinned(self):
+        """True if the running kernel's command line sets apple_sep.os_uuid_*.
+
+        Covers the case sep_diag_source() cannot see: a live explicit pin with
+        no *.sep/diag/os_identity (older kernel, SEP driver not loaded). An
+        unreadable /proc/cmdline counts as pinned so the guard fails closed.
+        """
+        cmdline = self.path('/proc/cmdline')
+        try:
+            text = cmdline.read_bytes().decode('ascii', errors='surrogateescape')
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return sep_saved_cmdline_has_identity(text)
+
+    def sep_saved_identity_configured(self):
+        """True if saved /etc/kernel/cmdline or modprobe config sets apple_sep.os_uuid_*."""
+        cmdline = self.path('/etc/kernel/cmdline')
+        if cmdline.is_file():
+            try:
+                text = cmdline.read_bytes().decode('ascii', errors='surrogateescape')
+            except OSError:
+                return True
+            if sep_saved_cmdline_has_identity(text):
+                return True
+        state, _ = self.sep_modprobe_identity()
+        return state in ('explicit', 'invalid')
+
+    def sep_mirror_helper(self):
+        override = self.env.get('AURORA_SEP_MIRROR')
+        if override:
+            path = Path(override)
+            if path.is_file() and os.access(path, os.X_OK):
+                return path
+            return None
+        for rel in SEP_MIRROR_PATHS:
+            path = self.path(rel)
+            if path.is_file() and os.access(path, os.X_OK):
+                return path
+        return None
+
+    def run_sep_mirror_helper(self):
+        helper = self.sep_mirror_helper()
+        if helper is None:
+            return False
+        try:
+            subprocess.run([str(helper)], timeout=90, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Refused(
+                'aurora-sep-identity-mirror failed while refreshing '
+                'aurora/sep-os-identity on the Stage 1 ESP'
+            ) from None
+        return True
+
+    def verify_sep_identity_mirror(self, target):
+        """Ensure aurora/sep-os-identity on the Stage 1 ESP matches the running SEP identity.
+
+        Stage 2 reads aurora/sep-os-identity from the Stage 1 ESP (otherwise
+        /chosen/apfs-preboot-uuid). Never trust the mirror helper's exit code:
+        always verify by read-back on the actual Stage 1 ESP, and never
+        synthesize a pin when diag/os_identity=chosen has saved-only overrides.
+        """
+        src = self.sep_diag_source()
+        if src is None:
+            if not self.env.get('AURORA_DEVICE_TREE_ESP') and self.sep_live_identity_pinned():
+                raise Refused(
+                    'the kernel command line pins apple_sep.os_uuid_hi/lo, but the running '
+                    'kernel has no SEP diag/os_identity (an older kernel, or the SEP driver '
+                    'is not loaded), so aurora/sep-os-identity on the Stage 1 ESP cannot be '
+                    'verified; a Stage 2 armed without it makes the Secure Enclave refuse '
+                    'the stored Touch ID enrolment. Boot a kernel with the SEP driver loaded '
+                    'and run the update again (it refreshes the mirror by '
+                    'aurora-sep-identity-mirror and checks it). Do not re-enrol Touch ID'
+                )
+            return
+        esp = self.sep_esp_root(target)
+        mirror = esp / SEP_IDENTITY_FILE if esp is not None else None
+
+        def read_mirror():
+            if mirror is None or mirror.is_symlink() or not mirror.is_file():
+                return None
+            try:
+                return mirror.read_bytes()
+            except OSError:
+                return None
+
+        current = read_mirror()
+        if src == 'explicit':
+            state, want = self.sep_modprobe_identity()
+            if state != 'explicit' or want is None:
+                raise Refused(
+                    'SEP driver reports an explicit OS identity, but effective '
+                    'apple_sep.os_uuid_hi/lo options are missing, invalid, or conflicting; '
+                    'cannot verify aurora/sep-os-identity on the Stage 1 ESP'
+                )
+            if mirror is None:
+                raise Refused(
+                    'SEP driver reports an explicit OS identity, but the Stage 1 ESP root '
+                    'cannot be determined to verify aurora/sep-os-identity'
+                )
+            if current == want:
+                return
+            self.run_sep_mirror_helper()
+            after = read_mirror()
+            if after == want:
+                return
+            if after is None:
+                raise Refused(
+                    'SEP driver reports an explicit OS identity, but aurora/sep-os-identity '
+                    'is missing on the Stage 1 ESP after running aurora-sep-identity-mirror; '
+                    'mount the Stage 1 ESP and verify aurora/sep-os-identity before updating Stage 2'
+                )
+            raise Refused(
+                'SEP driver reports an explicit OS identity, but aurora/sep-os-identity '
+                'on the Stage 1 ESP is stale after running aurora-sep-identity-mirror; '
+                'verify apple_sep.os_uuid_hi/lo and aurora/sep-os-identity before updating Stage 2'
+            )
+
+        if src == 'chosen':
+            if self.sep_saved_identity_configured():
+                raise Refused(
+                    'SEP driver reports diag/os_identity=chosen while apple_sep.os_uuid_hi/lo '
+                    'is configured only in saved boot or modprobe options; refusing to synthesize '
+                    'aurora/sep-os-identity or arm Stage 2 — boot with those options live '
+                    '(diag/os_identity=explicit) so aurora-sep-identity-mirror can verify the pin, '
+                    'or remove the unused saved options and plan Touch ID re-enrolment before retrying'
+                )
+            if current is not None:
+                self.run_sep_mirror_helper()
+                if mirror is not None and (mirror.exists() or mirror.is_symlink()):
+                    raise Refused(
+                        'SEP driver reports diag/os_identity=chosen, but a stale '
+                        'aurora/sep-os-identity file remains on the Stage 1 ESP; remove it '
+                        'with aurora-sep-identity-mirror before updating Stage 2'
+                    )
+            return
+
+        if src == 'unavailable':
+            if current is not None:
+                self.run_sep_mirror_helper()
+                if mirror is not None and (mirror.exists() or mirror.is_symlink()):
+                    raise Refused(
+                        'SEP driver reports diag/os_identity=unavailable, but a stale '
+                        'aurora/sep-os-identity file remains on the Stage 1 ESP; remove it '
+                        'before updating Stage 2'
+                    )
+            return
+
+        if current is not None or self.sep_saved_identity_configured():
+            raise Refused(
+                f'SEP driver has not decided diag/os_identity ({src}); cannot verify '
+                'aurora/sep-os-identity on the Stage 1 ESP before updating Stage 2'
+            )
+
+    def verify_trial_measurement(self, payload, relative):
+        """Require a recording Stage 1's next-stage measurement to match `payload`.
+
+        The updater receipt proves the candidate on disk is unchanged, not which
+        bytes Stage 1 actually booted. A Stage 1 from aura 1.0.0b12 on measures
+        the loaded body (loaded_digest(payload)): reject missing, unreadable,
+        conflicting, or stale measurements before touching the ESP. Older
+        non-recording Stage 1s (below RECORDING_STAGE1) keep the explicit legacy
+        exception when no measurement is present.
+        """
+        version, aura = self.stage1_version()
+        release = aura_release(version, aura)
+        digests = self.stage1_loaded()
+        if not digests:
+            if release is not None and TRIAL_STAGE1 <= release < RECORDING_STAGE1:
+                return
+            raise Refused(
+                f'Stage 1 {version or "(unknown)"} has no next-stage measurement '
+                f'for trial {relative}'
+            )
+        if len(digests) != 1 or '' in digests:
+            raise Refused(
+                f"this boot's Stage 1 next-stage measurement is unreadable or conflicting "
+                f'for trial {relative}'
+            )
+        digest, = digests
+        expected = loaded_digest(payload)
+        if digest != expected:
+            raise Refused(
+                f'Stage 1 measurement {digest[:12]} does not match trial candidate '
+                f'{relative} ({expected[:12]})'
+            )
+
     def commit(self):
         target, candidate, receipt, marker, relative = self.trial_paths()
         try:
@@ -1324,6 +1682,7 @@ class Update:
         if older:
             raise Refused('retained kernels now require an older DT ABI generation: ' + ', '.join(sorted(older)))
         self.sanity()
+        self.verify_trial_measurement(payload, relative)
         previous = target.read_bytes()
         replace_file(target.with_name(target.name + '.prev'), previous)
         self.flush_esp()
@@ -1424,6 +1783,7 @@ class Update:
         elif previous != payload and (hold := self.stage2_hold(target, payload)):
             self.keep(selected, target, hold)
         elif previous != payload:
+            self.verify_sep_identity_mirror(target)
             # Finish and sync the candidate before changing even the backup.
             fd, name = tempfile.mkstemp(prefix='.boot.bin.', dir=target.parent)
             staged = Path(name)

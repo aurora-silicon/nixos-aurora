@@ -50,6 +50,10 @@ for word in "${words[@]}"; do
 done
 mkdir -p "$destination"
 if [ ! -s "$destination/vendorfw/.vendorfw.manifest" ] || [ ! -f "$complete" ]; then
+  # A failed initrd extraction can leave files that trigger driver probes.
+  # Discard them before the retry can return with no archive on the ESP.
+  rm -f "$complete"
+  rm -rf -- "$destination/vendorfw"
   udevadm wait --timeout=60 "$device"
   # The installed system mounts the ESP read-write, and the kernel
   # refuses a second, read-only mount of it, so a retry there reads it
@@ -87,9 +91,7 @@ if [ ! -s "$destination/vendorfw/.vendorfw.manifest" ] || [ ! -f "$complete" ]; 
     archive=$copy
   fi
   # The archive can write its manifest before a later entry fails. Only our
-  # separate marker proves extraction completed, including across an abrupt
-  # interruption; a retry replaces whatever the previous attempt left behind.
-  rm -f "$complete"
+  # separate marker proves that cpio finished successfully.
   (cd "$destination"; cpio --quiet --extract --unconditional --no-absolute-filenames < "$archive")
   touch "$complete"
 fi

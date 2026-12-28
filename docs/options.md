@@ -134,13 +134,27 @@ the selected package's `lib/aurora-camera-denoise` directory.
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 
+## `aurora.cameraDenoise.framing.enable`
+
+Include the Center Stage face-framing effects plugin and YuNet model
+(OpenCV) in the default camera denoise package. Enabled by default on
+desktop profiles (KDE and GNOME) and off on minimal, matching Fedora
+and Debian's recommended framing package. Setting
+`aurora.cameraDenoise.package` overrides this selection.
+
+**Type:** boolean
+
+**Default:** `config.aurora.desktop != "minimal"`
+
+**Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
+
 ## `aurora.cameraDenoise.package`
 
 The aurora-camera-denoise package to use.
 
 **Type:** package
 
-**Default:** `pkgs.aurora-camera-denoise`
+**Default:** `if config.aurora.cameraDenoise.framing.enable then pkgs.aurora-camera-denoise-framing else pkgs.aurora-camera-denoise`
 
 **Declared in:** [camera-denoise.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/camera-denoise.nix)
 
@@ -257,6 +271,31 @@ The aurora-cec package to use.
 **Default:** `pkgs.aurora-cec`
 
 **Declared in:** [cec.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/cec.nix)
+
+## `aurora.control.enable`
+
+The `aurora-control` command, which changes settings of this Mac:
+`aurora-control notch on` uses the whole built-in screen, including
+the area beside the notch, and `aurora-control notch off` keeps the
+desktop below it. `aurora-control privacy` does the same for the
+on-screen camera and microphone indicator. The choices are applied
+before the login screen.
+
+**Type:** boolean
+
+**Default:** `true`
+
+**Declared in:** [control.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/control.nix)
+
+## `aurora.control.package`
+
+The aurora-control package to use.
+
+**Type:** package
+
+**Default:** `pkgs.aurora-control`
+
+**Declared in:** [control.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/control.nix)
 
 ## `aurora.desktop`
 
@@ -483,6 +522,22 @@ FAT filesystem UUID for `/boot/efi`, in `XXXX-XXXX` form; not its GPT PARTUUID.
 
 **Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
 
+## `aurora.imageLayout.perInstallDevices`
+
+Mount `/`, `/home`, `/boot` and `/boot/efi` through the per-install
+`/dev/disk/aurora/{root,boot,efi}` udev links published by the
+initrd, instead of `/dev/disk/by-uuid/*`. Kept false by default so
+existing installations keep their `by-uuid` mount paths across
+rebuilds; enabled on new installer images and preserved in
+`machine.nix` so the factory generation and later rebuilds share one
+mount naming scheme.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
 ## `aurora.imageLayout.rootUUID`
 
 Lowercase Btrfs filesystem UUID shared by the `root` and `home`
@@ -596,9 +651,11 @@ Lux below which the backlight turns on; above fullLux and at most offLux. The de
 
 ## `aurora.openssh.startAtBoot`
 
-Start the OpenSSH server and generate its host keys at boot. When false,
-manual or socket activation remains available. This does not open port
-22; configure `services.openssh.openFirewall` separately.
+Start the OpenSSH server and generate its host keys at boot, and open
+its configured firewall ports by default. When false, manual or socket
+activation remains available and the firewall opens the SSH ports only
+while `sshd.service` is running unless `services.openssh.openFirewall`
+is set explicitly.
 
 **Type:** boolean
 
@@ -1159,9 +1216,10 @@ changes need a reboot.
 
 ## `aurora.wifiFirmware.followMacOS`
 
-Keep the ESP's Broadcom Wi-Fi firmware synced with the installed macOS
-system volume at boot (`aurora-wifi-firmware`), with automatic rollback
-if `brcmfmac` fails to initialize. Macs without Broadcom Wi-Fi skip it.
+Update Wi-Fi and Bluetooth firmware from the Apple restore image
+(IPSW) matching the Mac's stub firmware version. The service stages
+changes on the EFI system partition for the next boot and checks
+driver initialization before accepting the update.
 
 **Type:** boolean
 

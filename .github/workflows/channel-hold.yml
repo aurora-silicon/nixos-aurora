@@ -1,0 +1,24 @@
+name: Hold main commits for the update channels
+# The workflow token may not point a branch at a commit whose workflow files
+# exist on no branch (HTTP 403). A promotion runs up to hours after its commit
+# landed, and main may have changed those files again by then. So keep every
+# main commit on a branch from the start; cache-channels.py record deletes the
+# holds that no channel can need any more.
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  hold:
+    if: github.repository == 'aurora-silicon/nixos-aurora'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/cache-channels.py hold --commit "$GITHUB_SHA"

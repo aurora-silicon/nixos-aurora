@@ -181,6 +181,36 @@ class NixosTrialTests(unittest.TestCase):
 
     # Arm, commit, fall back, guard: the transactions fedora-aurora tests.
 
+    def test_mirror_precedes_trial(self):
+        def mirror(root, env):
+            self.unchanged()
+
+        with patch.object(nixos_stage2, 'mirror_identity', side_effect=mirror) as run:
+            self.install()
+            run.assert_called_once_with(self.root, self.env)
+        self.assertTrue(self.marker.exists())
+
+    def test_mirror_failure_stops_legacy_replacement(self):
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        with patch.object(nixos_stage2, 'mirror_identity', side_effect=subprocess.CalledProcessError(1, 'mirror')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.install()
+        self.unchanged()
+
+    def test_mirror_failure_keeps_the_live_image_and_no_trial(self):
+        with patch.object(nixos_stage2, 'mirror_identity', side_effect=subprocess.TimeoutExpired('mirror', 90)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.install()
+        self.unchanged()
+
+    def test_no_mirror_on_check_or_unchanged_image(self):
+        with patch.object(nixos_stage2, 'mirror_identity') as run:
+            self.update().check()
+            self.stage2(self.target.read_bytes())
+            self.install()
+            run.assert_not_called()
+        self.unchanged()
+
     def test_install_arms_a_trial_and_keeps_the_live_image(self):
         self.install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
@@ -323,6 +353,16 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.trial_boot('m1n1/boot.bin.next')
         self.sane()
+        # A recording Stage 1 (1.0.0b13) still reporting the old image's digest
+        # must refuse to commit without touching the ESP or attempt state.
+        esp_before = self.esp()
+        attempts_before = {p.name: p.read_bytes() for p in sorted(self.attempts.iterdir())}
+        with self.assertRaisesRegex(Refused, 'measurement'):
+            self.explicit().commit()
+        self.assertEqual(self.esp(), esp_before)
+        self.assertEqual({p.name: p.read_bytes() for p in sorted(self.attempts.iterdir())}, attempts_before)
+        # Once Stage 1 reports the trial candidate's digest, commit succeeds.
+        self.loaded(payload)
         self.explicit().commit()
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
@@ -920,6 +960,90 @@ class NixosTrialTests(unittest.TestCase):
         with patch('sys.stderr'):
             self.install()
         self.unchanged()
+
+    def test_sep_identity_mirror_guard_on_nixos_trial_and_direct_write(self):
+        hi = 0x1122334455667788
+        lo = 0x99aabbccddeeff01
+        want = b'11223344-5566-7788-99aa-bbccddeeff01\n'
+        modprobe_out = f'options apple_sep os_uuid_hi=0x{hi:016x} os_uuid_lo=0x{lo:016x}\n'.encode()
+        original_run = bootchain.subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd and cmd[0] == 'modprobe':
+                return bootchain.subprocess.CompletedProcess(cmd, 0, stdout=modprobe_out, stderr=b'')
+            return original_run(cmd, *args, **kwargs)
+
+        self.put('/sys/bus/platform/devices/240000000.sep/diag/os_identity', b'explicit\n')
+        mirror = self.root / 'esp/aurora/sep-os-identity'
+        helper = self.put('/helper/mirror', f'#!{sys.executable}\nimport sys\nsys.exit(0)\n'.encode())
+        helper.chmod(0o755)
+        self.env['AURORA_SEP_MIRROR'] = str(helper)
+        with patch.object(bootchain.subprocess, 'run', side_effect=fake_run):
+            # Helper exits 0 without writing -> refused, ESP untouched.
+            with self.assertRaisesRegex(Refused, 'missing on the Stage 1 ESP'):
+                self.install()
+            self.unchanged()
+            # Helper writes matching bytes -> read-back verifies -> trial armed.
+            helper.write_text(
+                f'#!{sys.executable}\nfrom pathlib import Path\n'
+                f'p = Path({str(mirror)!r})\np.parent.mkdir(parents=True, exist_ok=True)\n'
+                f'p.write_bytes({want!r})\n'
+            )
+            self.install()
+            self.assertEqual(mirror.read_bytes(), want)
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+            # Legacy direct-write also refuses when mirror is missing.
+            self.marker.unlink()
+            self.candidate.unlink()
+            mirror.unlink()
+            self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+            helper.write_text(f'#!{sys.executable}\nimport sys\nsys.exit(0)\n')
+            with self.assertRaisesRegex(Refused, 'missing on the Stage 1 ESP'):
+                self.install()
+            self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+            # Saved-only /etc/kernel/cmdline while diag=chosen -> refuses without synthesizing pin.
+            self.put('/sys/bus/platform/devices/240000000.sep/diag/os_identity', b'chosen\n')
+            self.put(
+                '/etc/kernel/cmdline',
+                f'root=UUID=abc apple_sep.os_uuid_hi=0x{hi:016x} apple_sep.os_uuid_lo=0x{lo:016x}\n'.encode(),
+            )
+            with self.assertRaisesRegex(Refused, 'diag/os_identity=chosen'):
+                self.install()
+            self.assertFalse(mirror.exists())
+
+
+class MirrorTests(unittest.TestCase):
+    def test_live_attached_driver_runs_helper_synchronously(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = Path(directory) / 'mirror'
+            record = Path(directory) / 'done'
+            helper.write_text(f'#!{sys.executable}\nfrom pathlib import Path\n'
+                              f'Path({str(record)!r}).touch()\n')
+            helper.chmod(0o755)
+            env = {'AURORA_SEP_MIRROR': str(helper)}
+            with patch.object(Path, 'is_dir', return_value=True), \
+                    patch.object(nixos_stage2.glob, 'glob', return_value=['diag']):
+                nixos_stage2.mirror_identity(Path('/'), env)
+                self.assertTrue(record.is_file())
+                helper.write_text(f'#!{sys.executable}\nraise SystemExit(19)\n')
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    nixos_stage2.mirror_identity(Path('/'), env)
+                self.assertEqual(error.exception.returncode, 19)
+
+    def test_image_offline_and_absent_driver_skip_mirror(self):
+        with patch.object(Path, 'is_dir', return_value=True) as live, \
+                patch.object(nixos_stage2.glob, 'glob', return_value=['diag']) as driver, \
+                patch.object(subprocess, 'run') as run:
+            nixos_stage2.mirror_identity(Path('/image'), {})
+            nixos_stage2.mirror_identity(Path('/'), {'AURORA_DEVICE_TREE_ESP': '/run/aurora-image-esp-partuuid'})
+            live.return_value = False
+            nixos_stage2.mirror_identity(Path('/'), {})
+            live.return_value = True
+            driver.return_value = []
+            nixos_stage2.mirror_identity(Path('/'), {})
+            run.assert_not_called()
 
 class ProvenanceTests(unittest.TestCase):
     def test_bootchain_is_fedora_auroras_unchanged(self):

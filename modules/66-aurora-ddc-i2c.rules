@@ -1,0 +1,4 @@
+# Let the active session control external monitor brightness through Apple
+# DCP. Set the tag before 73-seat-late.rules runs uaccess, including for
+# hotplug after login. Keep internal i2c-apple buses private.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", SUBSYSTEMS=="platform", DRIVERS=="apple-drm", TAG+="uaccess"

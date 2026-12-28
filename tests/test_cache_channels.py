@@ -230,6 +230,50 @@ class CacheDeploymentTests(unittest.TestCase):
         self.assertEqual(state['channels']['stable']['commit'], self.old)
 
 
+class ChannelHoldTests(unittest.TestCase):
+    REPOSITORY = 'aurora-silicon/nixos-aurora'
+
+    def test_ref_moves_forward_only_unless_forced(self):
+        for force, sent in ((False, 'force=false'), (True, 'force=true')):
+            with patch.object(module.lib, 'gh', return_value=SimpleNamespace(returncode=0)) as gh:
+                module.move_ref(self.REPOSITORY, 'channel-testing', 'a' * 40, force=force)
+            self.assertIn(sent, gh.call_args.args)
+            self.assertIn('PATCH', gh.call_args.args)
+
+    def test_hold_creates_a_branch_named_after_the_commit(self):
+        with patch.object(module.lib, 'gh', return_value=SimpleNamespace(returncode=1)) as gh:
+            module.hold(SimpleNamespace(repository=self.REPOSITORY, commit='a' * 40))
+        self.assertIn('ref=refs/heads/hold/' + 'a' * 40, gh.call_args.args)
+        self.assertIn('POST', gh.call_args.args)
+        with patch.object(module.lib, 'gh') as gh, self.assertRaises(SystemExit):
+            module.hold(SimpleNamespace(repository=self.REPOSITORY, commit='main'))
+        gh.assert_not_called()
+
+    def test_only_unreachable_holds_are_spent(self):
+        # main: 1 (never served), 2 (served long ago), 3 (served lately), 4 (stable), 5 (testing), 6 (still building)
+        commits = [str(n) * 40 for n in range(1, 7)]
+        state = {'channels': {'testing': {'commit': commits[4]}, 'stable': {'commit': commits[3]}},
+                 'history': [{'channel': 'testing', 'commit': commits[4], 'deployed_at': '2026-12-21T00:00:00Z'},
+                             {'channel': 'testing', 'commit': commits[2], 'deployed_at': '2026-12-10T00:00:00Z'},
+                             {'channel': 'testing', 'commit': commits[1], 'deployed_at': '2026-10-01T00:00:00Z'}]}
+        today = module.datetime.datetime(2026, 12, 21, tzinfo=module.datetime.timezone.utc)
+        spent = module.spent_holds(commits, state, lambda old, new: old <= new, today)
+        self.assertEqual(spent, commits[:2])
+        self.assertEqual(module.spent_holds(commits, {'channels': {}}, lambda old, new: True, today), [])
+
+    def test_a_failed_listing_deletes_nothing(self):
+        failed = SimpleNamespace(returncode=1, stdout='')
+        with patch.object(module.lib, 'gh', return_value=failed) as gh:
+            module.drop_spent_holds(self.REPOSITORY, {'channels': {'testing': {'commit': 'a' * 40}}})
+        gh.assert_called_once()
+
+    def test_every_main_commit_is_held(self):
+        workflow = (ROOT / '.github/workflows/channel-hold.yml').read_text()
+        self.assertIn("branches: [main]", workflow)
+        self.assertIn('contents: write', workflow)
+        self.assertIn('cache-channels.py hold --commit "$GITHUB_SHA"', workflow)
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -243,7 +287,10 @@ class ChannelRecordTests(unittest.TestCase):
         self.state.write_text(json.dumps({'repository': 'aurora-silicon/nixos-aurora',
                                           'channels': {'testing': {'commit': self.commit}}}))
         self.args = SimpleNamespace(state=str(self.state), repository='aurora-silicon/nixos-aurora',
-                                    channels=['testing'])
+                                    channels=['testing'], allow_downgrade=False)
+        drop = patch.object(module, 'drop_spent_holds')
+        self.drop = drop.start()
+        self.addCleanup(drop.stop)
 
     def test_channel_moves_only_to_a_commit_on_main(self):
         with patch.object(module.lib, 'is_ancestor', return_value=False) as ancestor, \
@@ -260,8 +307,26 @@ class ChannelRecordTests(unittest.TestCase):
              patch.object(module, 'move_ref') as move, \
              patch.object(module.lib, 'commit_channels') as commit:
             module.record(self.args)
-        move.assert_called_once_with('aurora-silicon/nixos-aurora', 'channel-testing', self.commit)
+        move.assert_called_once_with('aurora-silicon/nixos-aurora', 'channel-testing', self.commit, force=False)
         commit.assert_called_once()
+        self.drop.assert_called_once()
+
+    def test_only_an_approved_downgrade_forces_the_channel(self):
+        self.args.allow_downgrade = True
+        with patch.object(module.lib, 'is_ancestor', return_value=True), \
+             patch.object(module, 'move_ref') as move, \
+             patch.object(module.lib, 'commit_channels'):
+            module.record(self.args)
+        self.assertIs(move.call_args.kwargs['force'], True)
+
+    def test_a_refused_move_records_nothing(self):
+        with patch.object(module.lib, 'is_ancestor', return_value=True), \
+             patch.object(module, 'move_ref', side_effect=RuntimeError('HTTP 422')), \
+             patch.object(module.lib, 'commit_channels') as commit:
+            with self.assertRaises(RuntimeError):
+                module.record(self.args)
+        commit.assert_not_called()
+        self.drop.assert_not_called()
 
     def test_malformed_commit_is_refused_without_git(self):
         self.state.write_text(json.dumps({'repository': 'aurora-silicon/nixos-aurora',
