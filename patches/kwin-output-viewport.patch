@@ -1,0 +1,335 @@
+Subject: [PATCH] compositor: snap output viewport and scanout rect at fractional scales
+
+At scale 1.5 and logical X=477 a 2408-pixel output starts at 715.5.
+The far edge computes as 3123.4999999999995. Rounding both edges
+leaves 2407 pixels. Moving one logical pixel restores the width.
+
+Preserve the snapped origin and size the viewport from the oriented
+output pixels. Use the same scale conversion as calculateRenderOffset
+for mirrors. Keep general rectangle rounding unchanged.
+
+Fullscreen Wayland clients also configure at an integer logical size
+(rounded or rounded out from pixelSize / scale). Scaling that integer
+size back by a fractional scale in direct scanout can miss the output
+extent by a pixel (for example 3840x2160 at 170% configures at
+2259x1271, giving 1271 * 1.7 = 2160.7 -> 2161). On display pipes
+without hardware scaling, that 1-pixel target overshoot against a
+3840x2160 source buffer triggers scaling rejection on every swap.
+
+Snap each axis of the pre-transform scanout rectangle that covers the
+logical output to the exact output viewport extent unless the oriented
+source box already matches the rounded device size (preserving 1:1
+crop for wp_fractional_scale_v1 clients).
+
+Exercise both helpers in TestRectF, including the device-pixel round
+trip, rotated/mirrored/fractional-client cases, and a scale sweep.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+diff --git a/autotests/test_rectf.cpp b/autotests/test_rectf.cpp
+index f617af6..3ba1707 100644
+--- a/autotests/test_rectf.cpp
++++ b/autotests/test_rectf.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <QTest>
+ 
++#include "core/outputviewport.h"
+ #include "core/rect.h"
+ 
+ using namespace KWin;
+@@ -126,6 +127,11 @@ private Q_SLOTS:
+     void normalized();
+     void span_data();
+     void span();
++    void outputViewport_data();
++    void outputViewport();
++    void scanoutRectSnap_data();
++    void scanoutRectSnap();
++    void scanoutRectSnapScaleSweep();
+     void rounded_data();
+     void rounded();
+     void roundedIn_data();
+@@ -1397,6 +1403,168 @@ void TestRectF::span()
+     QTEST(RectF::span(point2, point1), "rect");
+ }
+ 
++void TestRectF::outputViewport_data()
++{
++    QTest::addColumn<QPointF>("position");
++    QTest::addColumn<QSize>("pixels");
++    QTest::addColumn<qreal>("logicalScale");
++    QTest::addColumn<qreal>("backendScale");
++    QTest::addColumn<Rect>("expected");
++
++    const QSize panel(2408, 1506);
++    QTest::addRow("aligned") << QPointF(0, 1440) << panel << 1.5 << 1.5 << Rect(0, 2160, 2408, 1506);
++    QTest::addRow("x477") << QPointF(477, 1440) << panel << 1.5 << 1.5 << Rect(716, 2160, 2408, 1506);
++    QTest::addRow("x478") << QPointF(478, 1440) << panel << 1.5 << 1.5 << Rect(717, 2160, 2408, 1506);
++    QTest::addRow("x955") << QPointF(955, 1440) << panel << 1.5 << 1.5 << Rect(1433, 2160, 2408, 1506);
++    QTest::addRow("negative-x") << QPointF(-477, 1440) << panel << 1.5 << 1.5 << Rect(-716, 2160, 2408, 1506);
++    QTest::addRow("negative-y") << QPointF(0, -477) << panel << 1.5 << 1.5 << Rect(0, -716, 2408, 1506);
++    QTest::addRow("portrait") << QPointF(0, 477) << panel.transposed() << 1.5 << 1.5 << Rect(0, 716, 1506, 2408);
++    QTest::addRow("145-x477") << QPointF(477, 1440) << panel << 1.45 << 1.45 << Rect(692, 2088, 2408, 1506);
++    QTest::addRow("145-x478") << QPointF(478, 1440) << panel << 1.45 << 1.45 << Rect(693, 2088, 2408, 1506);
++    QTest::addRow("mirror") << QPointF(477, 1440) << panel << 1.5 << 1.25 << Rect(596, 1800, 2007, 1255);
++}
++
++void TestRectF::outputViewport()
++{
++    QFETCH(QPointF, position);
++    QFETCH(QSize, pixels);
++    QFETCH(qreal, logicalScale);
++    QFETCH(qreal, backendScale);
++    QFETCH(Rect, expected);
++
++    const RectF viewport = KWin::outputViewport(position, pixels, logicalScale, backendScale);
++    QCOMPARE(viewport.scaled(backendScale).rounded(), expected);
++}
++
++void TestRectF::scanoutRectSnap_data()
++{
++    QTest::addColumn<QPointF>("outputPos");
++    QTest::addColumn<QSize>("outputPixels");
++    QTest::addColumn<qreal>("logicalScale");
++    QTest::addColumn<qreal>("backendScale");
++    QTest::addColumn<QPoint>("deviceOffset");
++    QTest::addColumn<RectF>("itemLogical");
++    QTest::addColumn<QSizeF>("orientedSource");
++    QTest::addColumn<Rect>("expected");
++
++    // 4K @ 1.7: round(2160/1.7) = 1271 -> 1271 * 1.7 = 2160.7 -> 2161 without snap
++    QTest::addRow("4k-170-fullscreen")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(0, 0, 2259, 1271) << QSizeF(3840, 2160)
++        << Rect(0, 0, 3840, 2160);
++    // Built-in 2408x1506 @ 1.45 at x=2259: round(1506/1.45) = 1039 -> 1507 without snap
++    QTest::addRow("edp-145-fullscreen")
++        << QPointF(2259, 0) << QSize(2408, 1506) << 1.45 << 1.45 << QPoint(0, 0)
++        << RectF(2259, 0, 1661, 1039) << QSizeF(2408, 1506)
++        << Rect(0, 0, 2408, 1506);
++    // 4K @ 1.85: both axes overshoot by +1 (3841x2161) without snap
++    QTest::addRow("4k-185-fullscreen-both")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.85 << 1.85 << QPoint(0, 0)
++        << RectF(0, 0, 2076, 1168) << QSizeF(3840, 2160)
++        << Rect(0, 0, 3840, 2160);
++    // 4K @ 1.35: round(3840/1.35) = 2844 -> 3839 (-1px undershoot) without snap
++    QTest::addRow("4k-135-fullscreen-undershoot")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.35 << 1.35 << QPoint(0, 0)
++        << RectF(0, 0, 2844, 1600) << QSizeF(3840, 2160)
++        << Rect(0, 0, 3840, 2160);
++    // 4K @ 1.35: ceil(3840/1.35) = 2845 -> 3841 (+1px overshoot) without snap
++    QTest::addRow("4k-135-fullscreen-ceil")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.35 << 1.35 << QPoint(0, 0)
++        << RectF(0, 0, 2845, 1600) << QSizeF(3840, 2160)
++        << Rect(0, 0, 3840, 2160);
++    // 1080p game upscaled fullscreen on 4K @ 1.7: exact 2x target without 2161 overshoot
++    QTest::addRow("4k-170-1080p-upscale")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(0, 0, 2259, 1271) << QSizeF(1920, 1080)
++        << Rect(0, 0, 3840, 2160);
++    // wp_fractional_scale_v1 client allocating 3840x2161 buffer: keep 1:1 crop, do not downscale
++    QTest::addRow("4k-170-fractional-client-preserve")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(0, 0, 2259, 1271) << QSizeF(3840, 2161)
++        << Rect(0, 0, 3840, 2161);
++    // wp_fractional_scale_v1 client allocating 3839x2160 at 1.35: keep 1:1, do not upscale
++    QTest::addRow("4k-135-fractional-client-preserve")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.35 << 1.35 << QPoint(0, 0)
++        << RectF(0, 0, 2844, 1600) << QSizeF(3839, 2160)
++        << Rect(0, 0, 3839, 2160);
++    // Portrait rotated 4K @ 1.7 (oriented pixels 2160x3840): snap pre-transform width 2161 -> 2160
++    QTest::addRow("4k-170-portrait")
++        << QPointF(0, 0) << QSize(2160, 3840) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(0, 0, 1271, 2259) << QSizeF(2160, 3840)
++        << Rect(0, 0, 2160, 3840);
++    // Mirrored output with different backend scale and non-zero deviceOffset
++    QTest::addRow("mirror-with-offset")
++        << QPointF(477, 1440) << QSize(2408, 1506) << 1.5 << 1.25 << QPoint(120, 40)
++        << RectF(477, 1440, 1605, 1004) << QSizeF(2408, 1506)
++        << Rect(120, 40, 2007, 1255);
++    // Pillarboxed 4:3 surface: snap full-height axis, leave centered X axis untouched
++    QTest::addRow("4k-170-pillarboxed")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(282, 0, 1694, 1271) << QSizeF(2880, 2160)
++        << Rect(479, 0, 2880, 2160);
++    // Shifted/floating window with fullscreen size: do not snap when not anchored at output edge
++    QTest::addRow("4k-170-shifted-untouched")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(10, 10, 2259, 1271) << QSizeF(3840, 2160)
++        << Rect(17, 17, 3840, 2161);
++    // Intentionally smaller window at origin: untouched
++    QTest::addRow("4k-170-smaller-untouched")
++        << QPointF(0, 0) << QSize(3840, 2160) << 1.7 << 1.7 << QPoint(0, 0)
++        << RectF(0, 0, 2000, 1000) << QSizeF(3400, 1700)
++        << Rect(0, 0, 3400, 1700);
++}
++
++void TestRectF::scanoutRectSnap()
++{
++    QFETCH(QPointF, outputPos);
++    QFETCH(QSize, outputPixels);
++    QFETCH(qreal, logicalScale);
++    QFETCH(qreal, backendScale);
++    QFETCH(QPoint, deviceOffset);
++    QFETCH(RectF, itemLogical);
++    QFETCH(QSizeF, orientedSource);
++    QFETCH(Rect, expected);
++
++    const RectF outputLogical(outputPos, QSizeF(outputPixels) / logicalScale);
++    // Match Item::mapToView position snapping to backendScale
++    const QPointF snappedPos(std::round(itemLogical.x() * backendScale) / backendScale,
++                             std::round(itemLogical.y() * backendScale) / backendScale);
++    const RectF itemViewLogical(snappedPos, itemLogical.size());
++    const Rect scaledItem = itemViewLogical.scaled(backendScale).rounded();
++    const QPoint scaledOutputPos = (outputLogical.topLeft() * backendScale).toPoint();
++    const Rect localDevice = scaledItem.translated(deviceOffset - scaledOutputPos);
++    const Rect outputDevice(deviceOffset, KWin::outputViewportExtent(outputPixels, logicalScale, backendScale));
++
++    QCOMPARE(KWin::snapOutputScanoutRect(localDevice, outputDevice, itemViewLogical, outputLogical, orientedSource), expected);
++}
++
++void TestRectF::scanoutRectSnapScaleSweep()
++{
++    const QList<QSize> modes = {
++        QSize(3840, 2160),
++        QSize(2408, 1506),
++        QSize(2560, 1664),
++        QSize(3024, 1964),
++        QSize(3456, 2234),
++        QSize(5120, 2880),
++        QSize(2560, 1440),
++    };
++    for (const QSize &mode : modes) {
++        for (int pct = 100; pct <= 300; pct += 5) {
++            const qreal scale = pct / 100.0;
++            const RectF outputLogical(QPointF(0, 0), QSizeF(mode) / scale);
++            const Rect outputDevice(QPoint(0, 0), KWin::outputViewportExtent(mode, scale, scale));
++            QCOMPARE(outputDevice.size(), mode);
++
++            // Client configuring at rounded integer logical size with native mode buffer
++            const RectF itemLogical(QPointF(0, 0), QSizeF(std::round(outputLogical.width()), std::round(outputLogical.height())));
++            const Rect localDevice = itemLogical.scaled(scale).rounded();
++            const Rect snapped = KWin::snapOutputScanoutRect(localDevice, outputDevice, itemLogical, outputLogical, QSizeF(mode));
++            QCOMPARE(snapped, Rect(QPoint(0, 0), mode));
++        }
++    }
++}
++
+ void TestRectF::rounded_data()
+ {
+     QTest::addColumn<RectF>("rect");
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 20047d2..0e63b46 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -18,6 +18,7 @@
+ #include "core/graphicsbufferview.h"
+ #include "core/outputbackend.h"
+ #include "core/outputlayer.h"
++#include "core/outputviewport.h"
+ #include "core/renderbackend.h"
+ #include "core/renderdevice.h"
+ #include "core/renderloop.h"
+@@ -477,11 +478,18 @@ static Rect mapGlobalLogicalToOutputDeviceCoordinates(const RectF &logicalGeomet
+     return backendOutput->transform().map(localDevice.translated(backendOutput->deviceOffset() - scaledOutputPos), backendOutput->pixelSize());
+ }
+ 
+-static Rect mapItemToOutputDeviceCoordinates(Item *item, RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
++static Rect mapItemToOutputDeviceCoordinates(SurfaceItem *item, RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
+ {
+-    const Rect scaledItemRect = item->mapToView(item->rect(), view).scaled(view->scale()).rounded();
++    const RectF itemLogicalRect = item->mapToView(item->rect(), view);
++    const Rect scaledItemRect = itemLogicalRect.scaled(view->scale()).rounded();
+     const QPoint scaledOutputPos = (logicalOutput->geometryF().topLeft() * view->scale()).toPoint();
+-    return backendOutput->transform().map(scaledItemRect.translated(backendOutput->deviceOffset() - scaledOutputPos), backendOutput->pixelSize());
++    const Rect localDevice = scaledItemRect.translated(backendOutput->deviceOffset() - scaledOutputPos);
++    const Rect outputDeviceRect(backendOutput->deviceOffset(),
++                                outputViewportExtent(logicalOutput->pixelSize(), logicalOutput->scale(), view->scale()));
++    const QSizeF orientedSourceSize = item->bufferTransform().inverted().map(item->bufferSourceBox().size());
++    const Rect snapped = snapOutputScanoutRect(localDevice, outputDeviceRect, itemLogicalRect,
++                                               logicalOutput->geometryF(), orientedSourceSize);
++    return backendOutput->transform().map(snapped, backendOutput->pixelSize());
+ }
+ 
+ static bool prepareDirectScanout(RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, const std::shared_ptr<OutputFrame> &frame)
+@@ -1137,9 +1145,8 @@ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput
+         sceneView->setScale(backendOutput->scale());
+         sceneView->setRenderOffset(backendOutput->deviceOffset());
+         const auto updateViewport = [view = sceneView.get(), logicalOutput, backendOutput]() {
+-            // this matches how the renderer snaps elements to the pixel grid
+-            const Rect scaled = logicalOutput->geometryF().scaled(backendOutput->scale()).rounded();
+-            view->setViewport(scaled.scaled(1.0 / backendOutput->scale()));
++            view->setViewport(outputViewport(logicalOutput->geometryF().topLeft(), logicalOutput->pixelSize(),
++                                             logicalOutput->scale(), backendOutput->scale()));
+         };
+         updateViewport();
+         connect(logicalOutput, &LogicalOutput::geometryChanged, sceneView.get(), updateViewport);
+diff --git a/src/core/outputviewport.h b/src/core/outputviewport.h
+new file mode 100644
+index 0000000..80fce9b
+--- /dev/null
++++ b/src/core/outputviewport.h
+@@ -0,0 +1,62 @@
++/*
++    SPDX-License-Identifier: GPL-2.0-only
++*/
++
++#pragma once
++
++#include "core/rect.h"
++
++#include <cmath>
++
++namespace KWin
++{
++
++inline QSize outputViewportExtent(const QSize &pixelSize, qreal logicalScale, qreal backendScale)
++{
++    // A mirror can have a different scale from its logical output.
++    return (QSizeF(pixelSize) / logicalScale * backendScale).toSize();
++}
++
++inline RectF outputViewport(const QPointF &position, const QSize &pixelSize, qreal logicalScale, qreal backendScale)
++{
++    // Snap the origin once. Rounding the far edge separately can change
++    // the width or height by one pixel at a half-pixel origin.
++    const QPoint origin = (position * backendScale).toPoint();
++    const QSize extent = outputViewportExtent(pixelSize, logicalScale, backendScale);
++    return Rect(origin, extent).scaled(1.0 / backendScale);
++}
++
++inline Rect snapOutputScanoutRect(const Rect &itemDeviceRect, const Rect &outputDeviceRect,
++                                  const RectF &itemLogicalRect, const RectF &outputLogicalRect,
++                                  const QSizeF &orientedSourceSize)
++{
++    // Fullscreen Wayland clients configure at integer logical size
++    // (rounded or rounded out from pixelSize / scale). Scaling that
++    // integer size back by a fractional scale can miss the output extent
++    // by a pixel (e.g. round(2160 / 1.7) * 1.7 = 2160.7 -> 2161).
++    // Snap each axis covering the logical output to the exact output
++    // extent unless the source buffer already matches the rounded
++    // device size (e.g. wp_fractional_scale_v1 clients).
++    const auto matchesLogicalExtent = [](qreal itemSize, qreal outputSize) {
++        return qFuzzyCompare(itemSize, outputSize)
++            || qFuzzyCompare(itemSize, std::round(outputSize))
++            || qFuzzyCompare(itemSize, std::ceil(outputSize));
++    };
++
++    Rect snapped = itemDeviceRect;
++    if (snapped.left() == outputDeviceRect.left()
++        && snapped.width() > 0 && outputDeviceRect.width() > 0
++        && matchesLogicalExtent(itemLogicalRect.width(), outputLogicalRect.width())
++        && !qFuzzyCompare(orientedSourceSize.width(), qreal(snapped.width()))) {
++        snapped.setWidth(outputDeviceRect.width());
++    }
++    if (snapped.top() == outputDeviceRect.top()
++        && snapped.height() > 0 && outputDeviceRect.height() > 0
++        && matchesLogicalExtent(itemLogicalRect.height(), outputLogicalRect.height())
++        && !qFuzzyCompare(orientedSourceSize.height(), qreal(snapped.height()))) {
++        snapped.setHeight(outputDeviceRect.height());
++    }
++    return snapped;
++}
++
++} // namespace KWin

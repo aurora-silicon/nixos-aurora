@@ -1,0 +1,743 @@
+Subject: [PATCH] scene: keep output-local windows on their logical output and clip in view space
+
+A 2408-pixel panel at logical X=477 and 150% ends at X=2082 on the
+integer layout grid. Its last device column is 3123, which is also
+the first column of an adjacent output at X=2082. Snapping content
+to the device grid can put a window in that column on both outputs.
+
+Across adjacent fractional-scale outputs with different scales (for
+example 3840x2160 at 170% beside 2408x1506 at 145%), two additional
+issues wake and composite the idle neighbor on every frame of the
+active window:
+1. XdgToplevelWindow snaps its window geometry with snapToPixels() to
+   owner->scale(), which can extend up to half a device pixel past the
+   integer output size (e.g. 2161/1.7 = 1271.18 > 1271), making the
+   output-containment check reject fullscreen windows.
+2. SurfaceItem::addDamage() pads logical damage across differing view
+   scales and Item repaint/frame scheduling does not exclude views on
+   disjoint outputs, so boundary damage wakes the idle neighbor render
+   loop and composites its primary plane every frame.
+
+Additionally, WorkspaceScene::paintSimpleScreen() clipped non-transformed
+windows with mapToScene(boundingRect()) (unsnapped position) while the
+renderer and addOpaqueRegionRecursive() use the snapped position via
+mapToView(). For layer-shell windows (wallpapers and full-width panels),
+which keep integer logical coordinates without snapToPixels() size
+expansion, a 2408-pixel panel at 150% and logical X=477 clipped the
+window at (2082 - 477.333...) * 1.5 = 2407 while addOpaqueRegionRecursive()
+still marked column 2407 opaque, leaving a 1-pixel black or stale column.
+
+Keep a window inside its own disjoint output when its entire item tree
+fits within the output bounds (allowing the half-device-pixel slack of
+snapToPixels() at owner->scale()). Share this check across simple
+painting, occlusion, HDR headroom, overlay selection, primary view
+selection, and Item repaint/frame scheduling (skipped while effects are
+active on the window). Moving, resizing, or removing an item that
+previously spanned the neighbor still schedules its old-geometry damage
+before bounds shrink. Clip non-transformed windows in paintSimpleScreen()
+using mapToView(boundingRect(), painted_delegate) so painting matches
+the renderer and opaque region across all fractional positions and scales.
+
+Initialize WindowItem::m_window before m_windowContainer so the repaint
+check triggered when m_windowContainer adds itself as a child never
+reads an uninitialized window pointer. Also record the first candidate
+view's pixel count in SurfaceItemWayland::primaryView() so subsequent
+views compare against it properly.
+
+Exercise boundary isolation, layer-shell right-edge coverage (including
+uncovering an opaque wallpaper after minimizing an overlay window), zero
+idle neighbor repaints/frames across both 150% and 170%/145% adjacent
+layouts, and one-shot repaint restore when moving back from a spanning
+position in FractionalRepaintTest.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+diff --git a/autotests/integration/fractional_repaint_test.cpp b/autotests/integration/fractional_repaint_test.cpp
+index 35f725c..216e4e3 100644
+--- a/autotests/integration/fractional_repaint_test.cpp
++++ b/autotests/integration/fractional_repaint_test.cpp
+@@ -8,11 +8,15 @@
+ 
+ #include "backends/virtual/virtual_egl_backend.h"
+ #include "compositor.h"
++#include "core/outputlayer.h"
++#include "core/renderloop.h"
+ #include "cursor.h"
+ #include "effect/effecthandler.h"
+ #include "wayland_server.h"
+ #include "workspace.h"
+ 
++#include <KWayland/Client/output.h>
++
+ namespace KWin
+ {
+ 
+@@ -22,9 +26,14 @@ class FractionalRepaintTest : public QObject
+ 
+ private Q_SLOTS:
+     void initTestCase();
++    void init();
+     void cleanup();
+ 
+     void testBottomRow();
++    void testOutputBoundary_data();
++    void testOutputBoundary();
++    void testLayerShellOutputBoundary();
++    void testAdjacentFractionalIdleOutput();
+ };
+ 
+ void FractionalRepaintTest::initTestCase()
+@@ -34,26 +43,33 @@ void FractionalRepaintTest::initTestCase()
+     QVERIFY(waylandServer()->init(qAppName()));
+     kwinApp()->start();
+ 
+-    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat | Test::AdditionalWaylandInterface::PresentationTime));
++    // make sure open/close effects don't get in the way
++    // of image comparisons
++    effects->unloadAllEffects();
++}
+ 
++void FractionalRepaintTest::init()
++{
++    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat
++                                         | Test::AdditionalWaylandInterface::PresentationTime
++                                         | Test::AdditionalWaylandInterface::LayerShellV1));
++    Cursors::self()->hideCursor();
++}
++
++void FractionalRepaintTest::cleanup()
++{
++    Cursors::self()->showCursor();
++    Test::destroyWaylandConnection();
++}
++
++void FractionalRepaintTest::testBottomRow()
++{
+     // default config of a OnePlus 6
+     Test::setOutputConfig({Test::OutputInfo{
+         .scale = 2.65,
+         .modes = {{QSize(1080, 2280), 60'000ul, OutputModeline::Flag::Preferred}},
+     }});
+ 
+-    // make sure open/close effects don't get in the way
+-    // of image comparisons
+-    effects->unloadAllEffects();
+-}
+-
+-void FractionalRepaintTest::cleanup()
+-{
+-    Test::destroyWaylandConnection();
+-}
+-
+-void FractionalRepaintTest::testBottomRow()
+-{
+     // this test verifies that with odd resolution + scale factor combinations,
+     // the row of pixels "rounded away" by the logical coordinate grid still gets
+     // repainted properly and doesn't have any glitches in it
+@@ -67,8 +83,6 @@ void FractionalRepaintTest::testBottomRow()
+     QVERIFY(window.show(QSize(1080, 861), Qt::red));
+     window.m_window->move(output->geometry().topLeft());
+ 
+-    Cursors::self()->hideCursor();
+-
+     // render a few frames, to make sure the swapchain is entirely red
+     for (int i = 0; i < 3; i++) {
+         QVERIFY(window.presentWait());
+@@ -93,6 +107,320 @@ void FractionalRepaintTest::testBottomRow()
+     QCOMPARE(layer->texture()->toImage(), img);
+ }
+ 
++void FractionalRepaintTest::testOutputBoundary_data()
++{
++    QTest::addColumn<int>("rightX");
++    QTest::addColumn<bool>("panelOnTop");
++    QTest::addColumn<bool>("span");
++
++    QTest::addRow("above") << 0 << true << false;
++    QTest::addRow("snapped") << 2083 << false << false;
++    QTest::addRow("neighbor-on-top") << 2082 << false << false;
++    QTest::addRow("panel-on-top") << 2082 << true << false;
++    QTest::addRow("overlapping-outputs") << 2081 << false << false;
++    QTest::addRow("spanning") << 2082 << false << true;
++}
++
++void FractionalRepaintTest::testOutputBoundary()
++{
++    QFETCH(int, rightX);
++    QFETCH(bool, panelOnTop);
++    QFETCH(bool, span);
++
++    // The output above keeps the panel at x=477 after layout normalization.
++    // The panel spans 1605 logical and 2408 device pixels at 150%. Its last
++    // device column and x=2082 both map to global device coordinate 3123.
++    QList<Test::OutputInfo> outputs{
++        {.geometry = Rect(0, 0, 2560, 1440), .scale = 1.5},
++        {.geometry = Rect(477, 1440, 1605, 1004), .scale = 1.5},
++    };
++    if (rightX) {
++        outputs.append(Test::OutputInfo{.geometry = Rect(rightX, 1440, 128, 1004), .scale = 1.5});
++    }
++    Test::setOutputConfig(outputs);
++    LogicalOutput *panel = workspace()->outputAt(QPointF(500, 1500));
++    LogicalOutput *other = workspace()->outputAt(rightX ? QPointF(rightX + 10, 1500) : QPointF(10, 10));
++    QCOMPARE(panel->geometry(), outputs[1].geometry);
++    QCOMPARE(panel->pixelSize(), QSize(2408, 1506));
++    QCOMPARE(other->geometry(), outputs[rightX ? 2 : 0].geometry);
++
++    Test::XdgToplevelWindow a;
++    Test::XdgToplevelWindow b;
++    // Exercise both the opaque-region calculation and the actual draw.
++    QImage green(panel->geometry().size(), QImage::Format_RGB32);
++    green.fill(Qt::green);
++    QImage magenta(other->geometry().size(), QImage::Format_RGB32);
++    magenta.fill(Qt::magenta);
++    QVERIFY(a.show(green));
++    a.m_window->move(panel->geometry().topLeft());
++    QVERIFY(b.show(magenta));
++    b.m_window->move(other->geometry().topLeft() - QPoint(span ? 1 : 0, 0));
++    Window *top = panelOnTop ? a.m_window : b.m_window;
++    workspace()->raiseWindow(top);
++    QCOMPARE(workspace()->stackingOrder().last(), top);
++    QVERIFY(a.presentWait());
++    QVERIFY(b.presentWait());
++
++    const auto layerFor = [](LogicalOutput *output) {
++        return static_cast<VirtualEglLayer *>(Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput()).front());
++    };
++    const auto panelLayer = layerFor(panel);
++    const auto otherLayer = layerFor(other);
++    QCOMPARE(panelLayer->targetRect().size(), panel->pixelSize());
++    QCOMPARE(otherLayer->targetRect().size(), other->pixelSize());
++    const QImage panelImage = panelLayer->texture()->toImage();
++    const QImage otherImage = otherLayer->texture()->toImage();
++    QCOMPARE(panelImage.size(), panel->pixelSize());
++    QCOMPARE(otherImage.size(), other->pixelSize());
++    const bool overlap = span || other->geometry().intersects(panel->geometry());
++    for (int y = 0; y < panelImage.height(); ++y) {
++        QCOMPARE(panelImage.pixelColor(2407, y), QColor(overlap ? Qt::magenta : Qt::green));
++        QCOMPARE(otherImage.pixelColor(0, y), QColor(Qt::magenta));
++    }
++    if (!overlap) {
++        QSignalSpy panelRepaints(panelLayer, &OutputLayer::repaintScheduled);
++        QSignalSpy panelFrames(panel->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++        for (int i = 0; i < 3; ++i) {
++            b.m_surface->damage(QRect(QPoint(0, 0), other->geometry().size()));
++            QVERIFY(b.presentWait());
++        }
++        QCOMPARE(panelRepaints.count(), 0);
++        QCOMPARE(panelFrames.count(), 0);
++    }
++    if (span) {
++        // Moving back must schedule a repaint for the previously covered column.
++        {
++            QSignalSpy panelRepaints(panelLayer, &OutputLayer::repaintScheduled);
++            b.m_window->move(other->geometry().topLeft());
++            QVERIFY(panelRepaints.count() > 0);
++        }
++        QVERIFY(a.presentWait());
++        const QImage restored = panelLayer->texture()->toImage();
++        for (int y = 0; y < restored.height(); ++y) {
++            QCOMPARE(restored.pixelColor(2407, y), QColor(Qt::green));
++        }
++        // Further commits once confined back to other must not wake panel.
++        QSignalSpy panelRepaints(panelLayer, &OutputLayer::repaintScheduled);
++        QSignalSpy panelFrames(panel->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++        for (int i = 0; i < 3; ++i) {
++            b.m_surface->damage(QRect(QPoint(0, 0), other->geometry().size()));
++            QVERIFY(b.presentWait());
++        }
++        QCOMPARE(panelRepaints.count(), 0);
++        QCOMPARE(panelFrames.count(), 0);
++    }
++}
++
++void FractionalRepaintTest::testLayerShellOutputBoundary()
++{
++    // A 2408x1506 panel at 150% and logical X=477 has a 2408 px viewport
++    // starting at device X=716 (logical 477.333...). Layer-shell windows
++    // (wallpapers, full-width panels) sit at integer logical bounds
++    // [477, 2082) without snapToPixels() size expansion, so paintSimpleScreen
++    // must clip using mapToView() to match the renderer and opaque region and
++    // cover column 2407 (including after an overlay app window is minimized).
++    const QList<Test::OutputInfo> outputs{
++        {.geometry = Rect(0, 0, 2560, 1440), .scale = 1.5},
++        {.geometry = Rect(477, 1440, 1605, 1004), .scale = 1.5},
++        {.geometry = Rect(2082, 1440, 128, 1004), .scale = 1.5},
++    };
++    Test::setOutputConfig(outputs);
++    LogicalOutput *panel = workspace()->outputAt(QPointF(500, 1500));
++    LogicalOutput *other = workspace()->outputAt(QPointF(2100, 1500));
++    QCOMPARE(panel->geometry(), outputs[1].geometry);
++    QCOMPARE(panel->pixelSize(), QSize(2408, 1506));
++    QCOMPARE(other->geometry(), outputs[2].geometry);
++
++    QTRY_VERIFY(Test::waylandOutput(panel->name()));
++    KWayland::Client::Output *panelOutput = Test::waylandOutput(panel->name());
++
++    const auto presentSurface = [](KWayland::Client::Surface *surface) {
++        auto feedback = std::make_unique<Test::WpPresentationFeedback>(Test::presentationTime()->feedback(*surface));
++        surface->commit(KWayland::Client::Surface::CommitFlag::None);
++        QSignalSpy spy(feedback.get(), &Test::WpPresentationFeedback::presented);
++        return spy.wait();
++    };
++
++    // Opaque full-output layer-shell wallpaper on panel (integer logical bounds).
++    std::unique_ptr<KWayland::Client::Surface> wallpaperSurface(Test::createSurface());
++    std::unique_ptr<Test::LayerSurfaceV1> wallpaperShell(Test::createLayerSurfaceV1(
++        wallpaperSurface.get(), QStringLiteral("desktop"), panelOutput, Test::LayerShellV1::layer_background));
++    QVERIFY(Test::waylandSync());
++    wallpaperShell->set_anchor(Test::LayerSurfaceV1::anchor_top
++                               | Test::LayerSurfaceV1::anchor_bottom
++                               | Test::LayerSurfaceV1::anchor_left
++                               | Test::LayerSurfaceV1::anchor_right);
++    wallpaperShell->set_exclusive_zone(-1);
++    wallpaperShell->set_size(0, 0);
++    wallpaperSurface->commit(KWayland::Client::Surface::CommitFlag::None);
++
++    QSignalSpy configureSpy(wallpaperShell.get(), &Test::LayerSurfaceV1::configureRequested);
++    QVERIFY(configureSpy.wait());
++    const QSize configuredSize = configureSpy.last().at(1).toSize();
++    QCOMPARE(configuredSize, panel->geometry().size());
++
++    wallpaperShell->ack_configure(configureSpy.last().at(0).toUInt());
++    QImage green(configuredSize, QImage::Format_RGB32);
++    green.fill(Qt::green);
++    Window *wallpaper = Test::renderAndWaitForShown(wallpaperSurface.get(), green);
++    QVERIFY(wallpaper);
++    QCOMPARE(wallpaper->frameGeometry(), RectF(panel->geometry()));
++    QVERIFY(presentSurface(wallpaperSurface.get()));
++
++    const auto layerFor = [](LogicalOutput *output) {
++        return static_cast<VirtualEglLayer *>(Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput()).front());
++    };
++    const auto panelLayer = layerFor(panel);
++    QCOMPARE(panelLayer->targetRect().size(), panel->pixelSize());
++    {
++        const QImage panelImage = panelLayer->texture()->toImage();
++        QCOMPARE(panelImage.size(), panel->pixelSize());
++        for (int y = 0; y < panelImage.height(); ++y) {
++            QCOMPARE(panelImage.pixelColor(2407, y), QColor(Qt::green));
++        }
++    }
++
++    // Cover panel with an opaque XDG window, then minimize it so the swapchain
++    // would retain a stale red column 2407 if paintSimpleScreen clipped the
++    // opaque wallpaper short while addOpaqueRegionRecursive skipped clear.
++    Test::XdgToplevelWindow app;
++    QImage red(panel->geometry().size(), QImage::Format_RGB32);
++    red.fill(Qt::red);
++    QVERIFY(app.show(red));
++    app.m_window->move(panel->geometry().topLeft());
++    for (int i = 0; i < 3; ++i) {
++        app.m_surface->damage(QRect(QPoint(0, 0), panel->geometry().size()));
++        QVERIFY(app.presentWait());
++    }
++    QCOMPARE(panelLayer->texture()->toImage().pixelColor(2407, 0), QColor(Qt::red));
++
++    app.m_window->setMinimized(true);
++    QVERIFY(presentSurface(wallpaperSurface.get()));
++    {
++        const QImage restored = panelLayer->texture()->toImage();
++        for (int y = 0; y < restored.height(); ++y) {
++            QCOMPARE(restored.pixelColor(2407, y), QColor(Qt::green));
++        }
++    }
++
++    // Activity on the adjacent output at X=2082 must neither overwrite column
++    // 2407 nor wake the panel render loop.
++    workspace()->setActiveOutput(other);
++    Test::XdgToplevelWindow neighbor;
++    QImage magenta(other->geometry().size(), QImage::Format_RGB32);
++    magenta.fill(Qt::magenta);
++    QVERIFY(neighbor.show(magenta));
++    neighbor.m_window->move(other->geometry().topLeft());
++    QVERIFY(presentSurface(wallpaperSurface.get()));
++    QVERIFY(neighbor.presentWait());
++
++    QSignalSpy panelRepaints(panelLayer, &OutputLayer::repaintScheduled);
++    QSignalSpy panelFrames(panel->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++    for (int i = 0; i < 3; ++i) {
++        neighbor.m_surface->damage(QRect(QPoint(0, 0), other->geometry().size()));
++        QVERIFY(neighbor.presentWait());
++    }
++    QCOMPARE(panelRepaints.count(), 0);
++    QCOMPARE(panelFrames.count(), 0);
++    QCOMPARE(panelLayer->texture()->toImage().pixelColor(2407, 0), QColor(Qt::green));
++
++    wallpaperShell.reset();
++    QVERIFY(Test::waitForWindowClosed(wallpaper));
++}
++
++void FractionalRepaintTest::testAdjacentFractionalIdleOutput()
++{
++    // 4K at 170% (2259x1271 logical, snapped height 2161/1.7 = 1271.18)
++    // adjacent to 2408x1506 at 145% (1661x1039 logical at x=2259).
++    // SurfaceItem::addDamage pads logical damage across differing scales,
++    // which must not wake or repaint the adjacent idle display.
++    Test::setOutputConfig({
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 0, 0),
++            .scale = 1.7,
++            .modes = {{QSize(3840, 2160), 60'000ul, OutputModeline::Flag::Preferred}},
++        },
++        Test::OutputInfo{
++            .geometry = Rect(2259, 0, 0, 0),
++            .scale = 1.45,
++            .modes = {{QSize(2408, 1506), 60'000ul, OutputModeline::Flag::Preferred}},
++        },
++    });
++    LogicalOutput *left = workspace()->outputAt(QPointF(100, 100));
++    LogicalOutput *right = workspace()->outputAt(QPointF(2400, 100));
++    QCOMPARE(left->pixelSize(), QSize(3840, 2160));
++    QCOMPARE(left->geometry(), Rect(0, 0, 2259, 1271));
++    QCOMPARE(right->pixelSize(), QSize(2408, 1506));
++    QCOMPARE(right->geometry(), Rect(2259, 0, 1661, 1039));
++
++    Test::XdgToplevelWindow leftWin;
++    Test::XdgToplevelWindow rightWin;
++    QImage blue(left->geometry().size(), QImage::Format_RGB32);
++    blue.fill(Qt::blue);
++    QImage green(right->geometry().size(), QImage::Format_RGB32);
++    green.fill(Qt::green);
++    QVERIFY(leftWin.show(blue));
++    leftWin.m_window->move(left->geometry().topLeft());
++    QVERIFY(rightWin.show(green));
++    rightWin.m_window->move(right->geometry().topLeft());
++    QVERIFY(leftWin.presentWait());
++    QVERIFY(rightWin.presentWait());
++
++    const auto layerFor = [](LogicalOutput *output) {
++        return static_cast<VirtualEglLayer *>(Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput()).front());
++    };
++    const auto leftLayer = layerFor(left);
++    const auto rightLayer = layerFor(right);
++
++    {
++        QSignalSpy rightRepaints(rightLayer, &OutputLayer::repaintScheduled);
++        QSignalSpy rightFrames(right->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++        for (int i = 0; i < 4; ++i) {
++            leftWin.m_surface->damage(QRect(QPoint(0, 0), left->geometry().size()));
++            QVERIFY(leftWin.presentWait());
++        }
++        QCOMPARE(rightRepaints.count(), 0);
++        QCOMPARE(rightFrames.count(), 0);
++    }
++
++    {
++        QSignalSpy leftRepaints(leftLayer, &OutputLayer::repaintScheduled);
++        QSignalSpy leftFrames(left->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++        for (int i = 0; i < 4; ++i) {
++            rightWin.m_surface->damage(QRect(QPoint(0, 0), right->geometry().size()));
++            QVERIFY(rightWin.presentWait());
++        }
++        QCOMPARE(leftRepaints.count(), 0);
++        QCOMPARE(leftFrames.count(), 0);
++    }
++
++    // Crossing into the right display must repaint it, and moving back must
++    // restore the edge once and return to zero idle wakes.
++    workspace()->raiseWindow(leftWin.m_window);
++    leftWin.m_window->move(QPoint(2, 0));
++    QVERIFY(rightWin.presentWait());
++    QCOMPARE(rightLayer->texture()->toImage().pixelColor(0, 100), QColor(Qt::blue));
++
++    {
++        QSignalSpy rightRepaints(rightLayer, &OutputLayer::repaintScheduled);
++        leftWin.m_window->move(left->geometry().topLeft());
++        QVERIFY(rightRepaints.count() > 0);
++    }
++    QVERIFY(rightWin.presentWait());
++    QCOMPARE(rightLayer->texture()->toImage().pixelColor(0, 100), QColor(Qt::green));
++
++    {
++        QSignalSpy rightRepaints(rightLayer, &OutputLayer::repaintScheduled);
++        QSignalSpy rightFrames(right->backendOutput()->renderLoop(), &RenderLoop::frameRequested);
++        for (int i = 0; i < 4; ++i) {
++            leftWin.m_surface->damage(QRect(QPoint(0, 0), left->geometry().size()));
++            QVERIFY(leftWin.presentWait());
++        }
++        QCOMPARE(rightRepaints.count(), 0);
++        QCOMPARE(rightFrames.count(), 0);
++    }
++}
++
+ }
+ 
+ WAYLANDTEST_MAIN(KWin::FractionalRepaintTest)
+diff --git a/src/scene/item.cpp b/src/scene/item.cpp
+index 816dac6..a6ee94a 100644
+--- a/src/scene/item.cpp
++++ b/src/scene/item.cpp
+@@ -5,12 +5,17 @@
+ */
+ 
+ #include "scene/item.h"
++#include "core/output.h"
+ #include "core/outputlayer.h"
+ #include "core/pixelgrid.h"
+ #include "scene/scene.h"
++#include "scene/windowitem.h"
+ #include "utils/common.h"
++#include "window.h"
+ #include "workspace.h"
+ 
++#include <algorithm>
++
+ namespace KWin
+ {
+ 
+@@ -441,6 +446,56 @@ void Item::scheduleRepaint(RenderView *view, const RegionF &region)
+     }
+ }
+ 
++static const WindowItem *enclosingWindowItem(const Item *item)
++{
++    for (const Item *it = item; it; it = it->parentItem()) {
++        if (const auto *windowItem = qobject_cast<const WindowItem *>(it)) {
++            return windowItem;
++        }
++    }
++    return nullptr;
++}
++
++static bool windowConfinedToOtherOutput(const RenderView *view, const WindowItem *windowItem)
++{
++    // A region screencast can cover more than its reference output.
++    if (!view || !view->backendOutput() || !windowItem) {
++        return false;
++    }
++    const Window *window = windowItem->window();
++    const LogicalOutput *owner = window ? window->output() : nullptr;
++    const LogicalOutput *target = view->logicalOutput();
++    if (!owner || !target || owner == target || owner->geometry().intersects(target->geometry())) {
++        return false;
++    }
++
++    // Adjacent logical outputs can share a column or row after device
++    // snapping, and SurfaceItem::addDamage pads damage across differing
++    // scales. Respect the integer layout, the fractional mode extent,
++    // and the half-device-pixel rounding slack that snapToPixels can add
++    // when snapping integer window geometry to owner->scale(). Include
++    // shadows and subsurfaces so real overlap still paints and repaints.
++    const RectF bounds = windowItem->mapToScene(windowItem->boundingRect());
++    const qreal scale = owner->scale();
++    const qreal slack = scale > 1.0 ? std::min(0.5 / scale + 1e-6, 0.5 - 1e-6) : 0.0;
++    const RectF ownerBounds = owner->geometryF().united(RectF(owner->geometry()).adjusted(-slack, -slack, slack, slack));
++    return ownerBounds.contains(bounds);
++}
++
++bool Item::isConfinedToOtherOutput(const RenderView *view) const
++{
++    return windowConfinedToOtherOutput(view, enclosingWindowItem(this));
++}
++
++bool Item::isRepaintConfinedToOtherOutput(const RenderView *view) const
++{
++    const WindowItem *windowItem = enclosingWindowItem(this);
++    if (!windowItem || windowItem->hasEffects()) {
++        return false;
++    }
++    return windowConfinedToOtherOutput(view, windowItem);
++}
++
+ void Item::scheduleRepaintInternal(const RegionF &region)
+ {
+     if (Q_UNLIKELY(!m_scene)) {
+@@ -448,7 +503,7 @@ void Item::scheduleRepaintInternal(const RegionF &region)
+     }
+     const QList<RenderView *> views = m_scene->views();
+     for (RenderView *view : views) {
+-        if (!view->shouldRenderItem(this)) {
++        if (!view->shouldRenderItem(this) || isRepaintConfinedToOtherOutput(view)) {
+             continue;
+         }
+         const Region dirtyRegion = paintedDeviceArea(view, region);
+@@ -466,7 +521,7 @@ void Item::scheduleMoveRepaint(Item *originallyMovedItem)
+     }
+     const QList<RenderView *> views = m_scene->views();
+     for (RenderView *view : views) {
+-        if (!view->shouldRenderItem(this)) {
++        if (!view->shouldRenderItem(this) || isRepaintConfinedToOtherOutput(view)) {
+             continue;
+         }
+         const Region dirtyRegion = paintedDeviceArea(view, rect());
+@@ -486,7 +541,7 @@ void Item::scheduleMoveRepaint(Item *originallyMovedItem)
+ 
+ void Item::scheduleRepaintInternal(RenderView *view, const RegionF &region)
+ {
+-    if (Q_UNLIKELY(!m_scene) || !view->shouldRenderItem(this)) {
++    if (Q_UNLIKELY(!m_scene) || !view->shouldRenderItem(this) || isRepaintConfinedToOtherOutput(view)) {
+         return;
+     }
+     const Region dirtyRegion = paintedDeviceArea(view, region);
+@@ -506,7 +561,7 @@ void Item::scheduleFrame(std::optional<std::chrono::steady_clock::time_point> ta
+     }
+     const QList<RenderView *> views = m_scene->views();
+     for (RenderView *view : views) {
+-        if (!view->shouldRenderItem(this)) {
++        if (!view->shouldRenderItem(this) || isRepaintConfinedToOtherOutput(view)) {
+             continue;
+         }
+         const Rect geometry = paintedDeviceArea(view, rect());
+@@ -523,7 +578,7 @@ void Item::scheduleSceneRepaintInternal(const RegionF &region)
+     }
+     const QList<RenderView *> views = m_scene->views();
+     for (RenderView *view : views) {
+-        if (!view->shouldRenderItem(this) && !view->shouldRenderHole(this)) {
++        if ((!view->shouldRenderItem(this) && !view->shouldRenderHole(this)) || isRepaintConfinedToOtherOutput(view)) {
+             continue;
+         }
+         const Region dirtyRegion = paintedDeviceArea(view, region);
+diff --git a/src/scene/item.h b/src/scene/item.h
+index a1905ea..b52493b 100644
+--- a/src/scene/item.h
++++ b/src/scene/item.h
+@@ -163,6 +163,7 @@ public:
+     void scheduleSceneRepaint(const RegionF &region);
+     void scheduleRepaint(RenderView *delegate, const RegionF &region);
+     void scheduleFrame(std::optional<std::chrono::steady_clock::time_point> targetTime = std::nullopt);
++    bool isConfinedToOtherOutput(const RenderView *view) const;
+     bool hasRepaints(RenderView *view) const;
+     Region takeDeviceRepaints(RenderView *delegate);
+     void resetRepaints(RenderView *delegate);
+@@ -225,6 +226,7 @@ private:
+     void scheduleRepaintInternal(const RegionF &region);
+     void scheduleRepaintInternal(RenderView *delegate, const RegionF &region);
+     void scheduleSceneRepaintInternal(const RegionF &region);
++    bool isRepaintConfinedToOtherOutput(const RenderView *view) const;
+     void markSortedChildItemsDirty();
+ 
+     bool computeEffectiveVisibility() const;
+diff --git a/src/scene/surfaceitem_wayland.cpp b/src/scene/surfaceitem_wayland.cpp
+index c3ed0c5..a3a2fc4 100644
+--- a/src/scene/surfaceitem_wayland.cpp
++++ b/src/scene/surfaceitem_wayland.cpp
+@@ -252,15 +252,19 @@ SceneView *SurfaceItemWayland::primaryView() const
+     SceneView *current = nullptr;
+     const auto views = scene()->sceneViews();
+     for (SceneView *view : views | std::views::filter(&SceneView::backendOutput)) {
++        if (isConfinedToOtherOutput(view)) {
++            continue;
++        }
+         const Rect local = view->mapToDeviceCoordinates(mapToView(rect(), view)).rounded() & view->deviceRect();
+         if (local.isEmpty()) {
+             continue;
+         }
++        const uint64_t pixels = uint64_t(local.width()) * local.height();
+         if (!current) {
+             current = view;
++            currentPixels = pixels;
+             continue;
+         }
+-        const uint64_t pixels = local.width() * local.height();
+         if (pixels < currentPixels) {
+             continue;
+         }
+diff --git a/src/scene/windowitem.cpp b/src/scene/windowitem.cpp
+index f8a05bf..1d1e28e 100644
+--- a/src/scene/windowitem.cpp
++++ b/src/scene/windowitem.cpp
+@@ -26,8 +26,8 @@ namespace KWin
+ 
+ WindowItem::WindowItem(Window *window, Item *parent)
+     : Item(parent)
+-    , m_windowContainer(std::make_unique<Item>(this))
+     , m_window(window)
++    , m_windowContainer(std::make_unique<Item>(this))
+ {
+     connect(window, &Window::decorationChanged, this, &WindowItem::updateDecorationItem);
+     updateDecorationItem();
+diff --git a/src/scene/windowitem.h b/src/scene/windowitem.h
+index b4f5fa4..dd065b6 100644
+--- a/src/scene/windowitem.h
++++ b/src/scene/windowitem.h
+@@ -66,6 +66,8 @@ protected:
+     explicit WindowItem(Window *window, Item *parent = nullptr);
+     void updateSurfaceItem(std::unique_ptr<SurfaceItem> &&surfaceItem);
+ 
++    // Initialize before m_windowContainer adds itself as a child item.
++    Window *m_window;
+     const std::unique_ptr<Item> m_windowContainer;
+ 
+ private Q_SLOTS:
+@@ -84,7 +86,6 @@ private:
+     void markDamaged();
+     void freeze();
+ 
+-    Window *m_window;
+     std::unique_ptr<SurfaceItem> m_surfaceItem;
+     std::unique_ptr<DecorationItem> m_decorationItem;
+     std::unique_ptr<ShadowItem> m_shadowItem;
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 2c7d7a3..601125f 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -306,6 +306,9 @@ static std::optional<bool> findOverlayCandidates(SceneView *view, Item *item, ss
+         needsCompositedScene = true;
+         return std::nullopt;
+     }
++    if (auto window = qobject_cast<WindowItem *>(item); window && window->isConfinedToOtherOutput(view)) {
++        return std::nullopt;
++    }
+     opacity *= item->opacity();
+     if (opacity < 1.0) {
+         // TODO make the compositor handle this
+@@ -510,7 +513,8 @@ double WorkspaceScene::desiredHdrHeadroom() const
+ {
+     double maxHeadroom = 1;
+     for (const auto &item : stacking_order) {
+-        if (!item->window()->frameGeometry().intersects(painted_delegate->viewport())) {
++        if (!item->window()->frameGeometry().intersects(painted_delegate->viewport())
++            || item->isConfinedToOtherOutput(painted_delegate)) {
+             continue;
+         }
+         maxHeadroom = std::max(maxHeadroom, getDesiredHdrHeadroom(item));
+@@ -651,8 +655,11 @@ void WorkspaceScene::preparePaintSimpleScreen()
+ 
+         effects->prePaintWindow(painted_delegate, windowItem->effectWindow(), data);
+ 
++        // Keep collecting damage from the previous position when a window
++        // moves off this output, but don't let it paint or occlude the edge.
++        const bool outside = !(data.mask & PAINT_WINDOW_TRANSFORMED) && windowItem->isConfinedToOtherOutput(painted_delegate);
+         Region opaque;
+-        if (window->opacity() == 1.0 && !(data.mask & PAINT_WINDOW_TRANSLUCENT)) {
++        if (!outside && window->opacity() == 1.0 && !(data.mask & PAINT_WINDOW_TRANSLUCENT)) {
+             addOpaqueRegionRecursive(painted_delegate, windowItem, std::nullopt, opaque);
+         }
+         m_paintContext.phase2Data.append(Phase2Data{
+@@ -660,6 +667,7 @@ void WorkspaceScene::preparePaintSimpleScreen()
+             .deviceRegion = Region{},
+             .deviceOpaque = std::move(opaque),
+             .mask = data.mask,
++            .outside = outside,
+         });
+     }
+ }
+@@ -770,10 +778,14 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+     Region visible = deviceRegion;
+     for (int i = m_paintContext.phase2Data.size() - 1; i >= 0; --i) {
+         Phase2Data *data = &m_paintContext.phase2Data[i];
++        if (data->outside) {
++            data->deviceRegion = Region{};
++            continue;
++        }
+         data->deviceRegion = visible & viewport.deviceRect();
+ 
+         if (!(data->mask & PAINT_WINDOW_TRANSFORMED)) {
+-            data->deviceRegion &= viewport.mapToDeviceCoordinatesAligned(data->item->mapToScene(data->item->boundingRect()));
++            data->deviceRegion &= viewport.mapToDeviceCoordinatesAligned(data->item->mapToView(data->item->boundingRect(), painted_delegate));
+ 
+             // TODO change effects API, so occlusion culling is per item, rather than per window
+             const bool canCover = painted_delegate->shouldRenderItem(data->item->surfaceItem())
+diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
+index 21d56df..407c305 100644
+--- a/src/scene/workspacescene.h
++++ b/src/scene/workspacescene.h
+@@ -96,6 +96,7 @@ protected:
+         Region deviceRegion;
+         Region deviceOpaque;
+         int mask = 0;
++        bool outside = false;
+     };
+ 
+     struct PaintContext

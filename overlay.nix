@@ -191,6 +191,12 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Preserve fractional output viewport extents, snap fullscreen direct
+        # scanout targets, isolate adjacent fractional outputs, and clip
+        # non-transformed windows in paintSimpleScreen using snapped view
+        # coordinates
+        ./patches/kwin-output-viewport.patch
+        ./patches/kwin-output-boundary.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
