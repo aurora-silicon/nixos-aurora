@@ -94,7 +94,15 @@ let
         "early display audio carries the sequencer" = lib.elem "snd-seq" config.boot.initrd.availableKernelModules;
         "USB-C keyboards have their controller and HID drivers before root unlock" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
-            [ "dwc3-apple" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ];
+            [ "dwc3-apple" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple"
+              "hid-logitech-dj" "hid-logitech-hidpp" "hid-logitech" "hid-cherry"
+              "hid-microsoft" "hid-corsair" "hid-holtek-kbd" "hid-chicony"
+              "hid-redragon" "hid-multitouch" "hid-steelseries" "hid-macally" ]
+          && (if config.aurora.edge.enable
+            then lib.all (m: !(lib.elem m config.boot.initrd.availableKernelModules))
+              [ "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo" ]
+            else lib.all (m: lib.elem m config.boot.initrd.availableKernelModules)
+              [ "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo" ]);
         "the Type-C port controllers find their USB4 router in the initrd" =
           lib.all (m: lib.elem m config.boot.initrd.availableKernelModules) [ "tps6598x" "thunderbolt_apple" ];
         "bolt authorizes USB4 and Thunderbolt PCIe tunnels on every profile, with Plasma's Thunderbolt settings on KDE, as on Fedora and ALARM" =
