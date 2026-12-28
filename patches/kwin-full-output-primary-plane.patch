@@ -4,6 +4,17 @@ Origin: https://github.com/KDE/kwin/commit/bdc9f5b22efa052e186c80689ed56b9c2ee22
 Subject: backends/drm: require a full screen primary plane for modesets
 Bug: https://bugs.kde.org/show_bug.cgi?id=528906
 
+Aurora divergence from upstream bdc9f5b22efa: check
+!(*primary)->targetRect().contains(fullMode) instead of != fullMode.
+When mirroring a MacBook panel onto an external display, KWin's
+calculateRenderOffset() rounds (dstResolution - usedArea) / 2 up by 1 px
+when odd and prepareRendering() adds that border on both sides, producing
+a primary targetRect 1 px wider than the mode (e.g. 1921x1080 on a
+1920x1080 display). Strict equality rejects every fallback and deadlocks
+DrmGpu::maybeModeset(); contains(fullMode) still rejects sub-output
+planes such as a 32x32 cursor on the primary plane while allowing the
+1 px mirrored overhang that the Apple display driver clips.
+
 --- a/src/backends/drm/drm_output.cpp
 +++ b/src/backends/drm/drm_output.cpp
 @@ -287,6 +287,15 @@ std::expected<void, OutputError> DrmOutput::testPresentation(const std::shared_p
@@ -35,7 +46,7 @@ Bug: https://bugs.kde.org/show_bug.cgi?id=528906
 +            return layer->type() == OutputLayerType::Primary;
 +        });
 +        const Rect fullMode(QPoint(0, 0), m_pipeline->mode()->size());
-+        if ((*primary)->targetRect() != fullMode) {
++        if (!(*primary)->targetRect().contains(fullMode)) {
 +            return std::unexpected(OutputError{
 +                .code = OutputErrorCode::NeedsModeset,
 +                .message = QStringLiteral("Modesets need a primary plane that covers the whole output"),
