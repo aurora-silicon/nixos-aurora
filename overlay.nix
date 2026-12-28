@@ -185,6 +185,12 @@ in {
         # A saved HDR setting on a display that doesn't offer HDR: keep brightness
         # control
         ./patches/kwin-hdr-not-offered.patch
+        # Run the maximize animation at fractional scales
+        ./patches/kwin-maximize-ignore-rounding.patch
+        # Keep the pointer moving next to a drawing window with adaptive sync, and
+        # while the Alt-Tab switcher opens
+        ./patches/kwin-vrr-fallback-timer.patch
+        ./patches/kwin-tabbox-keep-switcher.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {

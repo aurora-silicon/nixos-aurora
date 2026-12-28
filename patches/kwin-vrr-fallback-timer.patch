@@ -1,0 +1,26 @@
+From: Ryan Murray <ryan@aurorasilicon.org>
+Subject: [PATCH] renderloop: do not keep postponing repaints next to a driving window
+
+With adaptive sync the active window sets the pace, and a repaint of anything else only
+starts a 33 ms timer. Every further repaint started it again, so a moving pointer that is
+drawn by the compositor could stay still for 100 ms and more. Let a running timer run.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+diff --git a/src/core/renderloop.cpp b/src/core/renderloop.cpp
+index af4c532..49207b8 100644
+--- a/src/core/renderloop.cpp
++++ b/src/core/renderloop.cpp
+@@ -296,7 +296,11 @@ void RenderLoop::scheduleRepaint(Item *item, OutputLayer *outputLayer, std::opti
+     const auto surfaceItem = repaintDriver();
+     if ((item || outputLayer) && d->output && surfaceItem && item != surfaceItem && (!item || !surfaceItem->isAncestorOf(item))) {
+         constexpr std::chrono::milliseconds s_delayVrrTimer = 1'000ms / 30;
+-        d->delayedVrrTimer.start(s_delayVrrTimer, Qt::PreciseTimer, this);
++        // Don't restart a running timer: a pointer that is drawn by the compositor asks for a
++        // repaint with every movement and would keep pushing the deadline back.
++        if (!d->delayedVrrTimer.isActive()) {
++            d->delayedVrrTimer.start(s_delayVrrTimer, Qt::PreciseTimer, this);
++        }
+         return;
+     }
+     d->delayedVrrTimer.stop();
