@@ -255,12 +255,14 @@ in {
       ++ [ "-Dhsi=enabled" ];
   });
   # Settings switch for the ambient white point on the Night Light page, shown
-  # where a light sensor reports colour. The same patch is in fedora-aurora's
-  # and alarm-aurora's gnome-control-center packages.
+  # where a light sensor reports colour, and a touchpad scroll speed slider on
+  # the mouse page. The same patches are in fedora-aurora's and alarm-aurora's
+  # gnome-control-center packages.
   gnome-control-center = prev.gnome-control-center.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/device-security.patch)
       (stableFile ./patches/gnome-control-center-ambient-white-point-switch.patch)
+      (stableFile ./patches/gnome-control-center-touchpad-scroll-speed.patch)
     ];
   });
   # Ambient white point in the colour plugin
