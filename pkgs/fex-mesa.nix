@@ -1,12 +1,16 @@
-{ runCommand, binutils, glibc, pin, mesa64, mesa32 }:
+{ runCommand, binutils, glibc, nukeReferences, pin, mesa64, mesa32 }:
 runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}" {
   nativeBuildInputs = [ binutils ];
+  allowedReferences = [ "out" ];
   passthru = { inherit (pin) commit; };
 } ''
   # A minimal guest can lack ldconfig. If pressure-vessel uses the ARM
   # host tool instead, the cache labels x86-64 libraries as AArch64.
   tool=$out/usr/bin/ldconfig
   install -Dm755 ${glibc.bin}/bin/ldconfig "$tool"
+  # The static tool has store paths for its compiled-in defaults.
+  # pressure-vessel passes both the config and the cache path explicitly.
+  ${nukeReferences}/bin/nuke-refs "$tool"
   readelf -h "$tool" | grep -q 'Class:.*ELF64'
   readelf -h "$tool" | grep -q 'Machine:.*X86-64'
   if readelf -lW "$tool" | grep -q INTERP; then
