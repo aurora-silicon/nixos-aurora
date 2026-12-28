@@ -191,6 +191,8 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Require an enabled full-output primary plane during pending DRM modesets (KDE 528906)
+        ./patches/kwin-full-output-primary-plane.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
