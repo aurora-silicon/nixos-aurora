@@ -6,7 +6,7 @@
 #   explicit MADV_HUGEPAGE working for FEX, games, and JVMs while stopping
 #   blind 2 MiB folio inflation across small heaps and glibc thread arenas).
 # - Cap volatile /run/log/journal at 32 MiB before systemd-journald starts.
-# - Emit glibc malloc arena/THP/trim tunables via system and user environment
+# - Emit glibc malloc arena/THP tunables via system and user environment
 #   generators without overriding pre-existing environment settings.
 # - Gate background content indexers (Baloo / LocalSearch) to > 9 GiB.
 #
@@ -29,7 +29,7 @@ in
     default = true;
     description = ''
       Apply low-RAM (<= 9 GiB) memory defaults: 2 MiB mTHP in madvise mode with
-      khugepaged max_ptes_none=0, glibc malloc arena/THP/trim environment
+      khugepaged max_ptes_none=0, glibc malloc arena/THP environment
       generators, 32 MiB volatile journald cap, and > 9 GiB gating for
       background desktop content indexers. Larger Macs are unaffected.
     '';

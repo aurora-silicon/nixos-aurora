@@ -65,9 +65,8 @@ class Mem8GBDietTests(unittest.TestCase):
             meminfo.write_text('MemTotal:        7651440 kB\n')
             res = subprocess.run([str(gen)], capture_output=True, text=True, env=base_env, check=True)
             self.assertEqual(res.stdout.splitlines(), [
-                'GLIBC_TUNABLES=glibc.malloc.hugetlb=0:glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=65536',
+                'GLIBC_TUNABLES=glibc.malloc.hugetlb=0:glibc.malloc.arena_max=2',
                 'MALLOC_ARENA_MAX=2',
-                'MALLOC_TRIM_THRESHOLD_=65536',
             ])
             meminfo.write_text('MemTotal:       16777216 kB\n')
             res = subprocess.run([str(gen)], capture_output=True, text=True, env=base_env, check=True)

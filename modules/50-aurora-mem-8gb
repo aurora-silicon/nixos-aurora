@@ -33,16 +33,9 @@ if [ -z "${GLIBC_TUNABLES+x}" ]; then
     if [ -z "${MALLOC_ARENA_MAX+x}" ]; then
         tunables="${tunables}:glibc.malloc.arena_max=2"
     fi
-    if [ -z "${MALLOC_TRIM_THRESHOLD_+x}" ]; then
-        tunables="${tunables}:glibc.malloc.trim_threshold=65536"
-    fi
     printf 'GLIBC_TUNABLES=%s\n' "$tunables"
 fi
 
 if [ -z "${MALLOC_ARENA_MAX+x}" ]; then
     printf 'MALLOC_ARENA_MAX=2\n'
-fi
-
-if [ -z "${MALLOC_TRIM_THRESHOLD_+x}" ]; then
-    printf 'MALLOC_TRIM_THRESHOLD_=65536\n'
 fi

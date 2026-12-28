@@ -1162,7 +1162,7 @@ drop-ins and retains their packaged behavior.
 ## `aurora.systemFixes.mem8gbDiet`
 
 Apply low-RAM (<= 9 GiB) memory defaults: 2 MiB mTHP in madvise mode with
-khugepaged max_ptes_none=0, glibc malloc arena/THP/trim environment
+khugepaged max_ptes_none=0, glibc malloc arena/THP environment
 generators, 32 MiB volatile journald cap, and > 9 GiB gating for
 background desktop content indexers. Larger Macs are unaffected.
 
