@@ -20,20 +20,17 @@ let
     url = steamNativePin.source_url;
     hash = steamNativePin.nix_hash;
   };
-  # Preserve patches/protonprep-valve-staging.sh order.
+  # GE's remaining DXVK patches after aurora-silicon/dxvk carries the three
+  # Wine-Wayland swapchain/HDR patches and Aurora's D3D11/TBDR fixes.
   gePatches = [
     "layered-overlay-dxvk.patch"
-    "dxvk-preserve-swapchain-on-acquire-backpressure.patch"
     "dxgi-defer-initial-fullscreen-for-probe-swapchains.patch"
     "dxgi-follow-d3d12-fullscreen-client-resizes.patch"
     "dxgi-keep-fullscreen-on-focus-loss.patch"
     "black-desert-keep-fullscreen-on-focus-loss.patch"
     "assassins-creed-keep-fullscreen-on-focus-loss.patch"
-    "dxgi-respect-output-hdr-state.patch"
-    "dxgi-auto-detect-hdr.patch"
     "starcraft2-disable-constant-buffer-streaming.patch"
   ];
-  auroraPatches = [ "event-query-routing" "storage-oom" ];
   dlls = [ "d3d8.dll" "d3d9.dll" "d3d10core.dll" "d3d11.dll" "dxgi.dll" ];
   short = builtins.substring 0 15 proton.dxvk_commit;
 in
@@ -75,9 +72,6 @@ stdenv.mkDerivation {
   postPatch = ''
     for name in ${lib.escapeShellArgs gePatches}; do
       patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/ge-dxvk-patches/$name"
-    done
-    for name in ${lib.escapeShellArgs auroraPatches}; do
-      patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/steam-native/proton/dxvk-$name.patch"
     done
     substituteInPlace version.h.in --replace-fail '@VCS_TAG@' '${short}-aurora'
     patchShebangs --build .
@@ -127,8 +121,8 @@ stdenv.mkDerivation {
   };
 
   meta = {
-    description = "ARM64X DXVK for Aurora Proton with D3D11 event-query and storage allocation fixes";
-    homepage = "https://github.com/doitsujin/dxvk";
+    description = "ARM64X DXVK for Aurora Proton from aurora-silicon/dxvk (Borealis TBDR, D3D11 event-query and storage OOM fixes)";
+    homepage = "https://github.com/aurora-silicon/dxvk";
     platforms = [ "aarch64-linux" ];
     license = with lib.licenses; [ zlib mit ];
   };
