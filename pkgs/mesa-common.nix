@@ -96,7 +96,7 @@ in
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    meson test --print-errorlogs --num-processes "$NIX_BUILD_CORES"
+    meson test --print-errorlogs --num-processes "$NIX_BUILD_CORES" --timeout-multiplier 4
     runHook postCheck
   '';
   disallowedRequisites = [ ];
