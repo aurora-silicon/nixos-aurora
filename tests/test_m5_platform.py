@@ -29,7 +29,14 @@ class M5PlatformTests(unittest.TestCase):
         self.assertEqual(unit['Service']['RemainAfterExit'], 'yes')
         self.assertIn('systemd-logind.service', unit['Unit']['Before'].split())
         self.assertIn('grep -Fq "[deep]" /sys/power/mem_sleep', unit['Service']['ExecStart'])
-        self.assertEqual(set(ini(FILES / '90-aurora-m5-lid.conf')['Login'].values()), {'suspend'})
+        self.assertIn('/run/systemd/logind.conf.d/90-aurora-m5-lid.conf', unit['Service']['ExecStart'])
+        self.assertIn('/run/systemd/logind.conf.d/01-aurora-m5-lid.conf', unit['Service']['ExecStart'])
+        login = ini(FILES / '01-aurora-m5-lid.conf')['Login']
+        self.assertEqual(dict(login), {
+            'HandleLidSwitch': 'suspend',
+            'HandleLidSwitchExternalPower': 'suspend',
+        })
+        self.assertNotIn('HandleLidSwitchDocked', login)
 
     def test_module_is_imported_and_the_unit_gets_store_paths(self):
         module = (ROOT / 'modules/m5-platform.nix').read_text()
@@ -39,7 +46,7 @@ class M5PlatformTests(unittest.TestCase):
         overlay = (ROOT / 'overlay.nix').read_text()
         package = overlay.split('aurora-m5-platform-config = final.stdenvNoCC.mkDerivation {', 1)[1].split('\n  };\n', 1)[0]
         unit = (FILES / 'aurora-m5-sleep-policy.service').read_text()
-        for replaced in ('/usr/bin/sh', '/usr/bin/grep', '/usr/bin/install',
+        for replaced in ('/usr/bin/sh', '/usr/bin/rm', '/usr/bin/grep', '/usr/bin/install',
                          '/usr/share/aurora-m5-platform-config', '/usr/share/doc'):
             self.assertIn('--replace-fail ' + replaced + ' ', package)
             self.assertIn(replaced, unit)

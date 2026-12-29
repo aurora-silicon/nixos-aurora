@@ -1025,17 +1025,20 @@ in {
     checkPhase = ''
       grep -Fxq 'RemainAfterExit=yes' aurora-m5-sleep-policy.service
       grep -Fq 'grep -Fq "[deep]" /sys/power/mem_sleep' aurora-m5-sleep-policy.service
-      grep -Fxq 'HandleLidSwitchDocked=suspend' 90-aurora-m5-lid.conf
+      grep -Fxq 'HandleLidSwitch=suspend' 01-aurora-m5-lid.conf
+      grep -Fxq 'HandleLidSwitchExternalPower=suspend' 01-aurora-m5-lid.conf
+      ! grep -Eq '^[[:space:]]*HandleLidSwitchDocked[[:space:]]*=' 01-aurora-m5-lid.conf
     '';
     installPhase = ''
       runHook preInstall
       share=$out/share/aurora-m5-platform-config
-      install -Dm644 -t $share 90-aurora-m5-lid.conf
+      install -Dm644 -t $share 01-aurora-m5-lid.conf
       install -Dm644 README.md $out/share/doc/aurora-m5-platform-config/README.md
       unit=$out/lib/systemd/system/aurora-m5-sleep-policy.service
       install -Dm644 aurora-m5-sleep-policy.service $unit
       substituteInPlace $unit \
         --replace-fail /usr/bin/sh ${final.bash}/bin/sh \
+        --replace-fail /usr/bin/rm ${final.coreutils}/bin/rm \
         --replace-fail /usr/bin/grep ${final.gnugrep}/bin/grep \
         --replace-fail /usr/bin/install ${final.coreutils}/bin/install \
         --replace-fail /usr/share/aurora-m5-platform-config $share \

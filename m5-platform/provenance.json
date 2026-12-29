@@ -1,12 +1,12 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "daf7cc33fbb5c61e36a02e749466762d7b288f0f",
-  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/533",
+  "commit": "44469c7055840e33e424a09c157aeeda2b853ed9",
+  "pull_request": "https://github.com/aurora-silicon/fedora-aurora/pull/860",
   "source_directory": "packages/aurora-m5-platform-config",
   "upstream_files_sha256": {
-    "90-aurora-m5-lid.conf": "a06c9ee2c7053650e9dccf5ece5c3eeb5d164ae09190385baf56906b34c8ebd6",
-    "README.md": "048d96970f584d440001374946bbcf4695b6b18fbeff1e4f1b8ad73c10a56591",
-    "aurora-m5-sleep-policy.service": "d90b6cd9433046ce88cfa2caafc8edf709d9e764a47eeed0886d5f437946b3d0"
+    "01-aurora-m5-lid.conf": "2bd66edb20ac0c3483ed1ae7d05d6b9532ac231399e26c2329dd7f730794793e",
+    "README.md": "24210966a68d877123d86bfcce89911a2f39053942835d4967f539db0175e7bf",
+    "aurora-m5-sleep-policy.service": "aea85593b54f85cea48c9773e29f7ad83f3ec58ca3eeb294bd7c3a01ed35c138"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. The package (overlay.nix aurora-m5-platform-config) points the unit's sh, grep and install at store paths and its data and doc paths into the store."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. The package (overlay.nix aurora-m5-platform-config) points the unit's sh, rm, grep and install at store paths and its data and doc paths into the store."
 }
