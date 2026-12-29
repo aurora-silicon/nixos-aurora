@@ -957,7 +957,7 @@ in {
         install -Dm644 packaging/systemd/$d/50-speakerguardd-rt.conf -t $out/lib/systemd/user/$d
       done
       # The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
-      grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 30" $out/lib/systemd/user/speakerguardd-v2-ready.service
+      grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 3" $out/lib/systemd/user/speakerguardd-v2-ready.service
       sd=$out/lib/systemd/system
       grep -qx "ExecStart=$lx/speakerguardd \$SGV2_ARGS" $sd/speakerguardd-v2.service
       grep -qx 'Requires=speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service' $sd/speakerguardd-v2.service
