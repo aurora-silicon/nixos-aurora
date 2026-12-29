@@ -106,6 +106,12 @@ in
       "nvmem_apple_efuses" "spi-apple" "spi-hid-apple" "spi-hid-apple-of"
       "rtc-macsmc" "spmi-apple-controller" "apple-dockchannel" "dockchannel-hid"
       "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic" "hid-apple"
+      # Common vendor USB keyboard and wireless receiver HID drivers omitted by
+      # includeDefaultModules = false (e.g. Logitech Unifying/Bolt receivers
+      # cannot be driven by hid-generic during early LUKS unlock).
+      "hid-logitech-dj" "hid-logitech-hidpp" "hid-logitech" "hid-cherry" "hid-microsoft"
+      "hid-corsair" "hid-holtek-kbd" "hid-chicony" "hid-redragon" "hid-multitouch"
+      "hid-steelseries" "hid-macally"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
       "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
       # The display chain, its PMP and the display audio DMA controller
@@ -117,6 +123,10 @@ in
       # apple-admac remains unbound on an encrypted root. udev loads them during
       # coldplug.
       "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm"
+    ] ++ lib.optionals (!config.aurora.edge.enable) [
+      # Enabled in the Testing kernel config but not yet in kernel/edge/config;
+      # modules-closure.sh fails if an unavailable module is listed.
+      "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo"
     ];
     # Apple silicon Macs have no TPM, and the shared distribution kernel has no
     # TPM drivers (its TPM 2.0 CRB interface would need ACPI). Do not ask the

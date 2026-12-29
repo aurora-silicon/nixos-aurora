@@ -38,8 +38,9 @@ let
     assert lib.assertMsg (baseHost.config.boot.kernelPackages.kernel.drvPath == pkgs.linux-asahi.kernel.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing kernel directly";
     assert lib.assertMsg (lib.all (host:
-      lib.hasPrefix "${host.config.system.modulesTree}/" host.config.system.build.auroraKernelImage.moduleCertificates
-    ) [ baseHost edgeHost ]) "Hardware-only hosts must rebuild the kernel with their module certificates";
+      host.config.boot.kernelPackages.kernel.auroraModuleCertificates ->
+        lib.hasPrefix "${host.config.system.modulesTree}/" host.config.system.build.auroraKernelImage.moduleCertificates
+    ) [ baseHost edgeHost ]) "Hardware-only hosts must rebuild a kernel compiled by Nix with their module certificates";
     assert lib.assertMsg (baseHost.config.hardware.graphics.package.drvPath == pkgs.mesa.drvPath)
       "nixosModules.hardware must pull Aurora's cached Testing Mesa directly";
     assert lib.assertMsg (baseHost.config.aurora.hardware.packages.aura.drvPath == pkgs.m1n1.drvPath)
@@ -80,9 +81,17 @@ let
       "nixosModules.hardware must register aurora-vendor-firmware in stage-1 initrd";
     assert lib.assertMsg (lib.all (host:
       lib.all (m: lib.elem m host.config.boot.initrd.availableKernelModules)
-        [ "dwc3-apple" "phy-apple-atc" "tps6598x" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple" ]
+        [ "dwc3-apple" "phy-apple-atc" "tps6598x" "xhci-plat-hcd" "xhci-pci" "usbhid" "hid-apple"
+          "hid-logitech-dj" "hid-logitech-hidpp" "hid-logitech" "hid-cherry" "hid-microsoft"
+          "hid-corsair" "hid-holtek-kbd" "hid-chicony" "hid-redragon" "hid-multitouch"
+          "hid-steelseries" "hid-macally" ]
     ) [ baseHost edgeHost ])
       "nixosModules.hardware must include the USB-C keyboard chain for early root unlock";
+    assert lib.assertMsg (lib.all (m: lib.elem m baseHost.config.boot.initrd.availableKernelModules)
+      [ "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo" ]
+      && lib.all (m: !(lib.elem m edgeHost.config.boot.initrd.availableKernelModules))
+      [ "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo" ])
+      "nixosModules.hardware must gate Testing-only USB HID keyboard drivers off Edge";
     assert lib.assertMsg (!baseHost.config.boot.initrd.systemd.tpm2.enable)
       "nixosModules.hardware must default boot.initrd.systemd.tpm2.enable to false on Apple Silicon";
     assert lib.assertMsg (lib.all (m: lib.elem m baseHost.config.boot.initrd.availableKernelModules)

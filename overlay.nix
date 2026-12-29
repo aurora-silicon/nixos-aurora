@@ -263,12 +263,14 @@ in {
       ++ [ "-Dhsi=enabled" ];
   });
   # Settings switch for the ambient white point on the Night Light page, shown
-  # where a light sensor reports colour. The same patch is in fedora-aurora's
-  # and alarm-aurora's gnome-control-center packages.
+  # where a light sensor reports colour, and a touchpad scroll speed slider on
+  # the mouse page. The same patches are in fedora-aurora's and alarm-aurora's
+  # gnome-control-center packages.
   gnome-control-center = prev.gnome-control-center.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/device-security.patch)
       (stableFile ./patches/gnome-control-center-ambient-white-point-switch.patch)
+      (stableFile ./patches/gnome-control-center-touchpad-scroll-speed.patch)
     ];
   });
   # Ambient white point in the colour plugin
@@ -305,6 +307,8 @@ in {
   }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (stableFile ./patches/gnome-shell-leave-capture-icons-to-kernel.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-superseded-begin.patch)
+      (stableFile ./patches/gnome-shell-userVerifier-mechanisms-changed.patch)
     ];
   });
   gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
@@ -789,6 +793,8 @@ in {
   # The renderer drops the onscreens it queued for power save page flips when
   # it is disposed, before the Cogl display goes away, so gnome-shell does not
   # crash at shutdown while outputs are in power save.
+  # Finger scrolling follows the touchpad scroll-speed setting, which GNOME 51
+  # has in its schema but does not apply.
   # Each stage view keeps its GL viewport within its own framebuffer, so a
   # scaled built-in panel next to several monitors is not squashed when the
   # stage is wider than GL's 16384 pixel viewport limit, a PCI GPU behind
@@ -802,6 +808,7 @@ in {
       ./patches/mutter-pq-reference-luminance.patch
       ./patches/mutter-builtin-desktop-vrr.patch
       ./patches/mutter-power-save-onscreens-dispose.patch
+      ./patches/mutter-touchpad-scroll-speed.patch
       ./patches/mutter-linear-backlight-perceptual-scale.patch
       ./patches/mutter-drm-lease-ignore-outputs-without-a-monitor.patch
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch

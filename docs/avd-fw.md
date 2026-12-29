@@ -1,5 +1,20 @@
 # AVD firmware changelog
 
+## 2026-12-27: firmware selection
+
+The default and hardware-only modules use `lib.mkBefore` for Aurora's AVD
+package. With `nixos-apple-silicon` enabled, NixOS can otherwise select
+same-named files from nixpkgs' `avd-fw` even when Aurora's package passes
+the kernel version check. On T8122 the 72 KiB v4-t0 image then fails to
+fit the 64 KiB code region and the driver logs `firmware probe boot failed: -22`.
+
+`nix build --no-link .#checks.aarch64-linux.peripheral-firmware` compares
+the merged images with Aurora's package for both modules. Hosts that
+intentionally supply their own decoder firmware can give it an earlier
+list order than `lib.mkBefore` (500). Check the booted system's
+`/run/booted-system/firmware/apple/` after a rebuild and reboot, then
+[verify hardware decoding](avd-vaapi.md#checking-hardware-decode).
+
 ## 2026-11-21: ea8ae7c8
 
 Update the pinned MIT-licensed firmware to

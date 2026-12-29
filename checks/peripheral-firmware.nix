@@ -1,19 +1,23 @@
 { pkgs, nixpkgs, self }:
 let
   tools = import ../firmware/package.nix { inherit pkgs; };
-  probe = nixpkgs.lib.nixosSystem {
+  probe = module: nixpkgs.lib.nixosSystem {
     system = pkgs.stdenv.hostPlatform.system;
     modules = [
       self.inputs.apple-silicon.nixosModules.default
-      ../modules/firmware.nix
+      module
       {
         nixpkgs.overlays = [ self.inputs.apple-silicon.overlays.default self.overlays.default ];
         hardware.asahi.enable = true;
+        # Exercise the two AVD providers without pulling in linux-firmware.
+        hardware.enableRedistributableFirmware = false;
+        hardware.firmwareCompression = "zstd";
         system.stateVersion = "26.05";
       }
     ];
   };
-  cfg = probe.config;
+  cfg = (probe ../modules/firmware.nix).config;
+  firmware = module: (probe module).config.hardware.firmware;
   executable = "${tools.loadFirmware}/bin/aurora-load-vendor-firmware";
 in
 assert builtins.elem "dockchannel-hid" cfg.boot.initrd.availableKernelModules;
@@ -25,7 +29,20 @@ assert cfg.systemd.services.aurora-vendor-firmware.serviceConfig.ExecStart == "$
 assert builtins.all (tool: builtins.any (entry: toString entry.source == toString tool)
   cfg.boot.initrd.systemd.storePaths)
   [ tools.loadFirmware tools.extractFirmware tools.admission ];
-pkgs.runCommand "aurora-peripheral-firmware-check" { nativeBuildInputs = [ pkgs.bash ]; } ''
+pkgs.runCommand "aurora-peripheral-firmware-check" { nativeBuildInputs = [ pkgs.bash pkgs.zstd ]; } ''
+  # nixos-apple-silicon also installs nixpkgs' avd-fw. Compare the merged
+  # images, since either package can pass its own checks in isolation.
+  for tree in ${firmware self.nixosModules.default} ${firmware self.nixosModules.hardware}; do
+    for image in ${pkgs.aurora-avd-firmware}/lib/firmware/apple/avd-fw-*.bin; do
+      path="$tree/lib/firmware/apple/$(basename "$image")"
+      if [[ -e "$path" ]]; then
+        echo "Uncompressed firmware would shadow $path.zst" >&2
+        exit 1
+      fi
+      zstd -dc < "$path.zst" | cmp "$image" -
+    done
+  done
+
   # Building these outputs also checks the installed wrappers with ShellCheck.
   test -x ${executable}
   test -x ${tools.extractFirmware}/bin/aurora-extract-vendor-firmware

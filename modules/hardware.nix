@@ -197,6 +197,12 @@ in
         "nvmem_apple_efuses" "spi-apple" "spi-hid-apple" "spi-hid-apple-of"
         "rtc-macsmc" "spmi-apple-controller" "apple-dockchannel" "dockchannel-hid"
         "apple-rtkit-helper" "usb-storage" "xhci-plat-hcd" "usbhid" "hid_generic" "hid-apple"
+        # Common vendor USB keyboard and wireless receiver HID drivers omitted by
+        # includeDefaultModules = false (e.g. Logitech Unifying/Bolt receivers
+        # cannot be driven by hid-generic during early LUKS unlock).
+        "hid-logitech-dj" "hid-logitech-hidpp" "hid-logitech" "hid-cherry" "hid-microsoft"
+        "hid-corsair" "hid-holtek-kbd" "hid-chicony" "hid-redragon" "hid-multitouch"
+        "hid-steelseries" "hid-macally"
         "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat"
         "nls_cp437" "nls_iso8859-1" "snd-seq"
         # The display chain, its PMP, its display audio DMA controller
@@ -208,6 +214,10 @@ in
         # dcp_iboot_wait_audio_dma_idle() with -EBUSY.
         "apple-admac" "apple-pmp" "mux-apple-display-crossbar" "appledrm" "phy-ti-cd2e22"
         "phy-apple-dptx" "atc-t6050-dp" "phy-apple-t6040-usb2"
+      ] ++ lib.optionals (!cfg.edge) [
+        # Enabled in the Testing kernel config but not yet in kernel/edge/config;
+        # modules-closure.sh fails if an unavailable module is listed.
+        "hid-lenovo" "hid-topre" "hid-asus" "hid-razer" "hid-hyperx" "hid-rapoo"
       ];
       # nixpkgs always lists atkbd and cpufreq_schedutil; this kernel has no
       # PS/2 driver and builds schedutil in, so leaving them degrades
@@ -310,7 +320,8 @@ in
     (lib.mkIf cfg.firmware.enable {
       hardware.enableRedistributableFirmware = lib.mkDefault true;
       hardware.wirelessRegulatoryDatabase = lib.mkDefault true;
-      hardware.firmware = [ avdFirmware ];
+      # A host may already supply the same AVD filenames (see platform.nix).
+      hardware.firmware = lib.mkBefore [ avdFirmware ];
       boot.kernelParams = [ "firmware_class.path=/run/aurora-firmware/vendorfw" ];
       system.activationScripts.auroraFirmwarePath = lib.mkIf config.boot.kernel.enable {
         deps = [ "udevd" ];

@@ -41,7 +41,9 @@ in {
   # it stays inert on every other Mac.
   hardware.apple.touchBar.enable = lib.mkDefault true;
   hardware.enableRedistributableFirmware = lib.mkDefault true;
-  hardware.firmware = [ avdFirmware ];
+  # nixos-apple-silicon also adds pkgs.avd-fw. At equal package priority
+  # NixOS keeps the first copy, so put the kernel-checked package first.
+  hardware.firmware = lib.mkBefore [ avdFirmware ];
   services.upower.enable = lib.mkDefault true;
   # aurora-kbd-light writes sysfs directly. Give the system daemon UPower
   # 1.91.6's LED monitor and event fixes while retaining the macsmc fork.

@@ -36,7 +36,7 @@ class KernelBuildCacheTests(unittest.TestCase):
 
         self.assertIn('uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830', hardware)
         self.assertIn(
-            "if: success() && (matrix.package == 'kernel' || matrix.package == 'kernel-edge') "
+            "if: success() && matrix.package == 'kernel-edge' "
             "&& github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
             hardware,
         )
