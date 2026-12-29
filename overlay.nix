@@ -191,6 +191,11 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Offload YCbCr video onto Apple DCP internal panels via legacy
+        # COLOR_ENCODING/COLOR_RANGE and fixed underlay planes
+        # (alarm-aurora#1073, fedora-aurora#1220)
+        ./patches/kwin-drm-legacy-yuv-color-properties-direct-scanout.patch
+        ./patches/kwin-drm-enable-apple-dcp-yuv-underlay-planes.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {

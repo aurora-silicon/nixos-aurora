@@ -1,0 +1,235 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AxxzyWasTaken <axxzytte@gmail.com>
+Date: Tue, 29 Dec 2026 02:06:21 +0000
+Subject: [PATCH] backends/drm: support Apple DCP legacy YCbCr plane color
+ offload
+
+ColorPipeline::create() unconditionally emits a ColorYuvConversion op
+(and a ColorClamp for limited-range inputs) for YCbCr surfaces, so
+ColorPipeline::isIdentity() is always false for NV12/P010 buffers. When
+a DRM driver does not expose per-plane COLOR_PIPELINE objects, both
+EglGbmLayer::earlyScanoutChecks() and DrmPipeline::prepareAtomicPlane()
+reject every YCbCr buffer before reaching the existing legacy
+COLOR_ENCODING / COLOR_RANGE commit path.
+
+Add DrmPlane::supportsLegacyYuvOffload(), scoped to the "apple" DRM
+driver's internal panel so non-Apple GPUs and external Apple DCP
+displays are unaffected, validating in O(1) without allocations that:
+- the plane supports the requested COLOR_ENCODING and COLOR_RANGE enums;
+- the output is internal, in PreferEfficiency SDR mode without shadow
+  buffer, ICC profile, active HDR, active EDR headroom, SDR gamut
+  widening, or software brightness dimming (non-CTM Night Light /
+  dimming sets needsShadowBuffer() in tryKmsColorOffloading());
+- the source is SDR (gamma22, sRGB, or BT.1886) with primaries matching
+  the hardware YCbCr colorspace programmed by appledrm, while CRTC CTM
+  applies Night Light / ambient white point post-blending.
+
+Note: appledrm tags YCbCr planes as DCP_COLORSPACE_{BT601,BT709,BT2020}
+with DCP_XFER_FUNC_{BT601,BT1886} while RGB planes use Display P3 /
+sRGB. Accepting gamma22/sRGB/BT1886 SDR sources under PreferEfficiency
+is a deliberate power tradeoff (matching tryKmsColorOffloading's
+non-linear Night Light fallback); non-PreferEfficiency modes reject it
+and force shader composition.
+---
+ src/backends/drm/drm_egl_layer.cpp |   2 +-
+ src/backends/drm/drm_pipeline.cpp  |   2 +
+ src/backends/drm/drm_plane.cpp     | 123 +++++++++++++++++++++++++++++
+ src/backends/drm/drm_plane.h       |   2 +
+ 4 files changed, 128 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer.cpp
+index f7c02b7..a189f89 100644
+--- a/src/backends/drm/drm_egl_layer.cpp
++++ b/src/backends/drm/drm_egl_layer.cpp
+@@ -112,7 +112,7 @@ bool EglGbmLayer::earlyScanoutChecks()
+         const bool match = std::ranges::any_of(pipelines, [this](DrmColorOp *colorop) {
+             return colorop->colorOp()->matchPipeline(gpu(), m_colorPipeline);
+         });
+-        if (!match) {
++        if (!match && !m_plane->supportsLegacyYuvOffload(drmOutput(), m_color)) {
+             return false;
+         }
+     }
+diff --git a/src/backends/drm/drm_pipeline.cpp b/src/backends/drm/drm_pipeline.cpp
+index 3a69f8d..b158962 100644
+--- a/src/backends/drm/drm_pipeline.cpp
++++ b/src/backends/drm/drm_pipeline.cpp
+@@ -300,6 +300,8 @@ std::expected<void, OutputError> DrmPipeline::prepareAtomicPlane(DrmAtomicCommit
+         if (plane->colorPipeline.isValid()) {
+             commit->addProperty(plane->colorPipeline, 0);
+         }
++    } else if (plane->supportsLegacyYuvOffload(m_output, layer->colorDescription())) {
++        // Handled by legacy COLOR_ENCODING and COLOR_RANGE properties below
+     } else {
+         const auto it = std::ranges::find_if(colorPipelines, [&](DrmColorOp *pipeline) {
+             return pipeline->colorOp()->matchPipeline(commit, layer->colorPipeline());
+diff --git a/src/backends/drm/drm_plane.cpp b/src/backends/drm/drm_plane.cpp
+index ca2104a..d6697f5 100644
+--- a/src/backends/drm/drm_plane.cpp
++++ b/src/backends/drm/drm_plane.cpp
+@@ -12,12 +12,15 @@
+ #include "config-kwin.h"
+ 
+ #include "core/drm_formats.h"
++#include "core/drmdevice.h"
+ #include "drm_buffer.h"
+ #include "drm_commit.h"
+ #include "drm_gpu.h"
+ #include "drm_logging.h"
++#include "drm_output.h"
+ #include "drm_pointer.h"
+ 
++#include <cmath>
+ #include <drm_fourcc.h>
+ #include <ranges>
+ #include <span>
+@@ -309,6 +312,126 @@ QList<DrmColorOp *> DrmPlane::colorPipelines() const
+     return m_colorPipelines;
+ }
+ 
++static bool matchesEdidColorimetry(const Colorimetry &actual, const Colorimetry &standard)
++{
++    // EDID chromaticity coordinates are 10-bit (1/1024 step); allow up to two steps.
++    constexpr double tolerance = 1.0 / 512.0;
++    const auto close = [](const XYZ &a, const XYZ &b) {
++        const xy axy = a.toxy();
++        const xy bxy = b.toxy();
++        return std::abs(axy.x - bxy.x) <= tolerance && std::abs(axy.y - bxy.y) <= tolerance;
++    };
++    return close(actual.red(), standard.red())
++        && close(actual.green(), standard.green())
++        && close(actual.blue(), standard.blue())
++        && close(actual.white(), standard.white());
++}
++
++bool DrmPlane::supportsLegacyYuvOffload(const DrmOutput *output, const std::shared_ptr<ColorDescription> &source) const
++{
++    // Scoped to Apple DCP until non-Apple legacy COLOR_ENCODING/COLOR_RANGE
++    // direct scanout is validated separately. Apple DCP programs per-plane YCbCr
++    // colorspace (BT.601/BT.709/BT.2020) and transfer function (BT.601/BT.1886)
++    // in display hardware from COLOR_ENCODING while RGB planes use Display P3,
++    // and applies Night Light / ambient white point post-blending via CRTC CTM.
++    // Under PreferEfficiency, accepting SDR gamma22/sRGB/BT1886 sources trades a
++    // small EOTF/gamut difference (similar to tryKmsColorOffloading's non-linear
++    // Night Light fallback) for zero-GPU-wake playback; PreferAccuracy rejects it.
++    if (gpu()->drmDevice()->driverName() != QByteArrayLiteral("apple")) {
++        return false;
++    }
++
++    if (!output
++        // Restrict to the internal panel: some external Apple DCP displays
++        // advertise NV12/P010 and pass atomic TEST_ONLY while firmware rejects
++        // YCbCr frames on presentation.
++        || !output->isInternal()
++        // When Night Light, ambient white point, or software dimming cannot be
++        // offloaded to CRTC CTM, tryKmsColorOffloading() sets needsShadowBuffer().
++        || output->needsShadowBuffer()
++        || output->colorPowerTradeoff() != BackendOutput::ColorPowerTradeoff::PreferEfficiency
++        || colorPipeline.isValid()
++        || !source
++        || source->yuvCoefficients() == YUVMatrixCoefficients::Identity) {
++        return false;
++    }
++
++    ColorEncoding encoding = ColorEncoding::BT709_YCbCr;
++    switch (source->yuvCoefficients()) {
++    case YUVMatrixCoefficients::BT601:
++        encoding = ColorEncoding::BT601_YCbCr;
++        break;
++    case YUVMatrixCoefficients::BT709:
++        encoding = ColorEncoding::BT709_YCbCr;
++        break;
++    case YUVMatrixCoefficients::BT2020:
++        encoding = ColorEncoding::BT2020_YCbCr;
++        break;
++    default:
++        return false;
++    }
++    const ColorRange range = source->range() == EncodingRange::Full
++        ? ColorRange::Full_YCbCr
++        : ColorRange::Limited_YCbCr;
++    if (!colorEncoding.isValid() || !colorRange.isValid()
++        || !colorEncoding.hasEnum(encoding) || !colorRange.hasEnum(range)) {
++        return false;
++    }
++
++    const bool effectiveHdr = output->highDynamicRange()
++        && (output->capabilities() & BackendOutput::Capability::HighDynamicRange);
++    if (effectiveHdr
++        || output->colorProfileSource() == BackendOutput::ColorProfileSource::ICC
++        || output->artificialHdrHeadroom() > 1.001
++        || output->sdrGamutWideness() > 0.001) {
++        return false;
++    }
++
++    const auto srcTf = source->transferFunction().type;
++    if (srcTf != TransferFunction::gamma22
++        && srcTf != TransferFunction::sRGB
++        && srcTf != TransferFunction::BT1886) {
++        return false;
++    }
++    if (source->maxHdrLuminance().value_or(source->referenceLuminance()) > source->referenceLuminance() * 1.001) {
++        return false;
++    }
++
++    const auto &layerBlendingColor = output->layerBlendingColor();
++    if (!layerBlendingColor) {
++        return false;
++    }
++    const auto dstTf = layerBlendingColor->transferFunction().type;
++    if (dstTf != TransferFunction::gamma22 && dstTf != TransferFunction::sRGB) {
++        return false;
++    }
++
++    const auto &origColor = output->nextState().originalColorDescription;
++    if (!origColor
++        || origColor->referenceLuminance() < origColor->transferFunction().maxLuminance * 0.999) {
++        return false;
++    }
++    if (!matchesEdidColorimetry(origColor->containerColorimetry(), Colorimetry::BT709)
++        && !matchesEdidColorimetry(origColor->containerColorimetry(), Colorimetry::DisplayP3)) {
++        return false;
++    }
++
++    const auto &srcColorimetry = source->containerColorimetry();
++    switch (source->yuvCoefficients()) {
++    case YUVMatrixCoefficients::BT709:
++        return srcColorimetry == Colorimetry::BT709;
++    case YUVMatrixCoefficients::BT601:
++        // Accept SMPTE-C/NTSC primaries or default untagged BT.709 primaries
++        // attached by SurfaceInterfacePrivate for NV12 without wp_color_management.
++        return srcColorimetry == Colorimetry::NTSC
++            || srcColorimetry == Colorimetry::BT709;
++    case YUVMatrixCoefficients::BT2020:
++        return srcColorimetry == Colorimetry::BT2020;
++    default:
++        return false;
++    }
++}
++
+ }
+ 
+ #include "moc_drm_plane.cpp"
+diff --git a/src/backends/drm/drm_plane.h b/src/backends/drm/drm_plane.h
+index 80f5602..0e756b8 100644
+--- a/src/backends/drm/drm_plane.h
++++ b/src/backends/drm/drm_plane.h
+@@ -27,6 +27,7 @@ namespace KWin
+ class DrmFramebuffer;
+ class DrmFramebufferData;
+ class DrmCrtc;
++class DrmOutput;
+ 
+ class DrmPlane : public DrmObject
+ {
+@@ -54,6 +55,7 @@ public:
+ 
+     QList<QSize> recommendedSizes() const;
+     QList<DrmColorOp *> colorPipelines() const;
++    bool supportsLegacyYuvOffload(const DrmOutput *output, const std::shared_ptr<ColorDescription> &source) const;
+ 
+     enum class TypeIndex : uint64_t {
+         Overlay = 0,
+-- 
+2.53.0
+
