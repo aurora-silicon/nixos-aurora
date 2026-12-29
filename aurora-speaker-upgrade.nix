@@ -6,7 +6,6 @@ stdenvNoCC.mkDerivation {
   pname = "aurora-speaker-upgrade";
   inherit src version;
   nativeBuildInputs = [ gnumake makeWrapper py ];
-  nativeCheckInputs = [ systemd ];
   dontBuild = true;
   doCheck = true;
   checkPhase = ''
