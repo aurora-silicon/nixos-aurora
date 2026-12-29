@@ -1,0 +1,98 @@
+From 0e66978c658f95b14207190848b5aca7bfe2d26f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Jens=20M=C3=B6lzer?= <moelzerjens@gmail.com>
+Date: Fri, 9 Oct 2026 18:22:31 +0000
+Subject: [PATCH] module-rtp: fix the sender timestamp alignment
+
+The calculation of ts_align was wrong (wrong sign and not accumulating).
+That made the timestamps jump even more instead of keeping them
+continuous for a driver change and doubled the timestamp of the first
+packets.  Because it changed on every resync, pauses and xruns also made
+the timestamps jump, which breaks the monotonic and linear timestamps
+that RTP requires.
+
+Only update the alignment when the driver changes and accumulate it. In
+all other cases follow the clock. Include it in rtp_stream_get_time()
+so that the RAOP RECORD rtptime matches the packets.
+
+[Backport of upstream 593bfe23 to the 1.6 ring buffer code, with the
+wraparound safe sender timestamp check of 7d6224c6. Both are on master
+only; 1.6.12 has the bug.
+
+An AirPlay receiver schedules audio by these timestamps. Measured with a
+fake receiver: 1.6.12 announced rtptime 14756448 in RECORD and sent its
+first packet with 29513834, minutes in the future. With this change
+RECORD said 13689580 and the first packet 13689931. The error is the
+time since the sink last ran, which on a new sink is the age of the
+driver clock. That it is what silences a real speaker is likely, but was
+not shown.]
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-rtp/audio.c  | 10 +++++++---
+ src/modules/module-rtp/stream.c |  4 +++-
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/src/modules/module-rtp/audio.c b/src/modules/module-rtp/audio.c
+index e03ae7c..6176c18 100644
+--- a/src/modules/module-rtp/audio.c
++++ b/src/modules/module-rtp/audio.c
+@@ -683,7 +683,7 @@ static void rtp_audio_process_capture(void *data)
+ 		if (SPA_FLAG_IS_SET(pos->clock.flags, SPA_IO_CLOCK_FLAG_DISCONT)) {
+ 			pw_log_info("IO clock reports discontinuity; resynchronizing");
+ 			impl->have_sync = false;
+-		} else if (SPA_ABS((int64_t)expected_timestamp - (int64_t)actual_timestamp) > (int64_t)(pos->clock.duration)) {
++		} else if (SPA_ABS((int64_t)(int32_t)(expected_timestamp - actual_timestamp)) > (int64_t)pos->clock.duration) {
+ 			/* Normally, expected and actual timestamp should be in sync, and deviate
+ 			 * only minimally at most. If a major deviation occurs, then most likely
+ 			 * the driver clock has experienced an unexpected jump. Note that the
+@@ -705,8 +705,10 @@ static void rtp_audio_process_capture(void *data)
+ 	 * that resynchronization is needed, then this will be done immediately below. */
+ 
+ 	if (!impl->have_sync) {
+-		if (!impl->direct_timestamp)
+-			impl->ts_align = actual_timestamp - impl->ring.readindex;
++		/* keep the RTP timestamps continuous when the driver changes */
++		if (!impl->direct_timestamp && !impl->separate_sender && pos &&
++		    impl->clock_id != SPA_ID_INVALID && pos->clock.id != impl->clock_id)
++			impl->ts_align += expected_timestamp - actual_timestamp;
+ 		pw_log_info("(re)sync to timestamp:%u seq:%u ts_offset:%u ts_align:%u SSRC:%u",
+ 				actual_timestamp, impl->seq, impl->ts_offset, impl->ts_align, impl->ssrc);
+ 		spa_ringbuffer_read_update(&impl->ring, actual_timestamp);
+@@ -722,6 +724,8 @@ static void rtp_audio_process_capture(void *data)
+ 			impl->refilling = true;
+ 		}
+ 	}
++	if (SPA_LIKELY(pos))
++		impl->clock_id = pos->clock.id;
+ 
+ 	pw_log_trace("writing %u samples at %u", wanted, expected_timestamp);
+ 
+diff --git a/src/modules/module-rtp/stream.c b/src/modules/module-rtp/stream.c
+index fb549a0..b55b76f 100644
+--- a/src/modules/module-rtp/stream.c
++++ b/src/modules/module-rtp/stream.c
+@@ -115,6 +115,7 @@ struct impl {
+ 	uint32_t header_size;
+ 	uint32_t payload_size;
+ 	uint32_t ts_align;
++	uint32_t clock_id;
+ 
+ 	struct spa_ringbuffer ring;
+ 	uint8_t buffer[BUFFER_SIZE];
+@@ -638,6 +639,7 @@ struct rtp_stream *rtp_stream_new(struct pw_core *core,
+ 		goto out;
+ 	}
+ 	impl->first = true;
++	impl->clock_id = SPA_ID_INVALID;
+ 	set_internal_stream_state(impl, RTP_STREAM_INTERNAL_STATE_STOPPED);
+ 	spa_hook_list_init(&impl->listener_list);
+ 	impl->direction = direction;
+@@ -1079,7 +1081,7 @@ uint64_t rtp_stream_get_time(struct rtp_stream *s, uint32_t *rate)
+ 
+ 	*rate = impl->rate;
+ 	return pos->clock.position * impl->rate *
+-		pos->clock.rate.num / pos->clock.rate.denom;
++		pos->clock.rate.num / pos->clock.rate.denom + impl->ts_align;
+ }
+ 
+ uint16_t rtp_stream_get_seq(struct rtp_stream *s)

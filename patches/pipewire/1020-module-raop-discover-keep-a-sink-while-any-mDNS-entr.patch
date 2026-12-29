@@ -1,0 +1,86 @@
+From 6e8c2075892ab57e0bfa39afc42ff13cd910f6c1 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Mon, 21 Dec 2026 11:31:51 +1100
+Subject: [PATCH] module-raop-discover: keep a sink while any mDNS entry
+ announces it
+
+Avahi reports a receiver once per interface and IP protocol, up to four
+times on a host with Ethernet and Wi-Fi. The first entry creates the
+sink and the others are skipped as duplicates, but the removal of any
+one of them destroyed the sink. The remaining entries are not reported
+again, so an AirPlay speaker that was still announced disappeared until
+all of its entries had expired and come back, for example when only its
+IPv6 announcement on Ethernet timed out.
+
+Count the entries of a receiver and destroy its sink with the last one.
+A new browser, after avahi-daemon restarted, reports all entries again
+and starts the count over.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-discover.c | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/src/modules/module-raop-discover.c b/src/modules/module-raop-discover.c
+index added03..2a067ce 100644
+--- a/src/modules/module-raop-discover.c
++++ b/src/modules/module-raop-discover.c
+@@ -161,6 +161,9 @@ struct tunnel {
+ 	struct spa_source *retry;	/* reloads the sink after it unloaded itself */
+ 	uint32_t retries;
+ 	uint64_t loaded_at;
++	/* mDNS entries that announce the receiver now: one per interface and
++	 * IP protocol, so usually 4 on a host with Ethernet and Wi-Fi */
++	uint32_t n_entries;
+ };
+ 
+ static int start_client(struct impl *impl);
+@@ -558,7 +561,14 @@ static void browser_cb(AvahiServiceBrowser *b, AvahiIfIndex interface, AvahiProt
+ 
+ 	switch (event) {
+ 	case AVAHI_BROWSER_NEW:
+-		if (t != NULL) {
++		if (t == NULL)
++			t = make_tunnel(impl, &info);
++		if (t == NULL) {
++			pw_log_error("Can't make tunnel: %m");
++			return;
++		}
++		t->n_entries++;
++		if (t->module != NULL || t->args != NULL) {
+ 			pw_log_info("found duplicate mdns entry - skipping tunnel creation");
+ 			return;
+ 		}
+@@ -573,6 +583,16 @@ static void browser_cb(AvahiServiceBrowser *b, AvahiIfIndex interface, AvahiProt
+ 	case AVAHI_BROWSER_REMOVE:
+ 		if (t == NULL)
+ 			return;
++		/* Only the entry of one interface and protocol went, for example
++		 * the IPv6 one on Ethernet. As long as another one announces the
++		 * receiver, it is still there. */
++		if (t->n_entries > 0)
++			t->n_entries--;
++		if (t->n_entries > 0) {
++			pw_log_info("'%s' is still announced by %u mdns entries, "
++					"keeping its sink", name, t->n_entries);
++			return;
++		}
+ 		free_tunnel(t);
+ 		break;
+ 	default:
+@@ -606,8 +626,14 @@ static void client_callback(AvahiClient *c, AvahiClientState state, void *userda
+ 	case AVAHI_CLIENT_S_REGISTERING:
+ 	case AVAHI_CLIENT_S_RUNNING:
+ 	case AVAHI_CLIENT_S_COLLISION:
+-		if (impl->sink_browser == NULL)
++		if (impl->sink_browser == NULL) {
++			struct tunnel *t;
++
++			/* a new browser reports every entry again */
++			spa_list_for_each(t, &impl->tunnel_list, link)
++				t->n_entries = 0;
+ 			impl->sink_browser = make_browser(impl, SERVICE_TYPE_SINK);
++		}
+ 		if (impl->sink_browser == NULL)
+ 			goto error;
+ 		break;
