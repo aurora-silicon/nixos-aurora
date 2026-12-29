@@ -8,7 +8,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "steam-unwrapped";
-  version = "0-aurora-20261226.2001-${builtins.substring 0 7 commit}";
+  version = "0-aurora-20261229.0830-${builtins.substring 0 7 commit}";
   inherit src;
   nativeBuildInputs = [ pkg-config patchelf desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
   patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];

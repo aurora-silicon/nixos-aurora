@@ -2,7 +2,7 @@
   "version": "11-9",
   "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
   "vkd3d_proton_commit": "603cf8703d694acced2e42b1b9c9ef204af1eabe",
-  "proton_patches_commit": "4cdbcf763c35cee6248c98270c0b9cda4ab04f3e",
+  "proton_patches_commit": "4d4e948f9119ecaa68b72e6b72b6597bbda318fb",
   "archives": {
     "proton": {
       "name": "GE-Proton11-9-aarch64.tar.gz",
@@ -55,9 +55,9 @@
       "hash": "sha256-NOccCFY2+8FyZIKZbZJxnQoW5qYJeXDs8pkKJ7OCEWI="
     },
     "proton-patches": {
-      "name": "aurora-steam-native-4cdbcf763c35cee6248c98270c0b9cda4ab04f3e.tar.gz",
-      "url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/4cdbcf763c35cee6248c98270c0b9cda4ab04f3e",
-      "hash": "sha256-8MZ2hmDydqwliYyGsPjU1SlRzawN7/puq56KWX1YFrk="
+      "name": "aurora-steam-native-4d4e948f9119ecaa68b72e6b72b6597bbda318fb.tar.gz",
+      "url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/4d4e948f9119ecaa68b72e6b72b6597bbda318fb",
+      "hash": "sha256-orWdsFB3nh2tBj9Qmf1flrrE4m7gJ0QssAvN6FK03Sk="
     },
     "vkd3d-proton": {
       "name": "vkd3d-proton-603cf8703d694acced2e42b1b9c9ef204af1eabe.tar.gz",
