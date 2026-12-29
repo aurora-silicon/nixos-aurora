@@ -104,7 +104,7 @@ jobs:
           nix shell --inputs-from . nixpkgs#nix-eval-jobs -c scripts/flake-check --passed flake-checks-passed \
             profiles plymouth-initrd firstboot-image sep-kernel-transition stage2-tools stage2-trial \
             fedora-parity ane-packaging speakerguardd-v2-opt-in speaker-stack sep-luks secure-boot userpages \
-            hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
+            lockdown hardware-module module-composition removed-options kernel-overrides bootloader-overrides \
             grub-install-script package-overrides peripheral-firmware
       - name: Save the list of checks that passed
         if: steps.checks.outputs.built == 'true'

@@ -38,6 +38,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   systemd-boot-kernel = import ./systemd-boot-kernel.nix { inherit pkgs imageProbe; };
   stage2-trial = import ./stage2-trial.nix { inherit pkgs nixpkgs self imageProbe; };
   userpages = import ./userpages.nix { inherit pkgs nixpkgs self; };
+  lockdown = import ./lockdown.nix { inherit pkgs nixpkgs self system; };
   plymouth-initrd = import ./plymouth-initrd.nix { inherit pkgs makeSystem; };
   firstboot-image = import ./firstboot-image.nix { inherit pkgs nixpkgs self imageProbe; };
   firstboot-rekey = import ./firstboot-rekey.nix { inherit pkgs imageProbe self; };

@@ -130,9 +130,11 @@ least as new as Aurora's locked `nixpkgs`).
 
 Set `aurora.hardware.edge = true;` to pull the Edge kernel and Mesa stack. Each
 subsystem (`kernel`, `graphics`, `audio`, `firmware`, `platform`, `substituter`)
-can be toggled independently under `aurora.hardware.<name>.enable`, and
-`aurora.hardware.packages.{aura,uboot,kernel,mesa}` exposes Aurora's cached
-bootchain and hardware derivations directly.
+can be toggled independently under `aurora.hardware.<name>.enable`,
+`aurora.hardware.lockdown` defaults to `"integrity"` while `kernel.enable` is
+on (set `"none"` for unsigned `boot.extraModulePackages` on the shared kernel
+or writable debugfs), and `aurora.hardware.packages.{aura,uboot,kernel,mesa}`
+exposes Aurora's cached bootchain and hardware derivations directly.
 
 ## Kernel source overrides
 
@@ -267,6 +269,7 @@ settings; they do not need separate imports. Full option details are in the
 | `gamemode.nix` | Apple Silicon GameMode defaults (`schedutil` governor and P-core pinning on Macs with at least four P cores), enabled by default on KDE and GNOME (`programs.gamemode.enable`). See [Power profiles](power-profiles.md#games-gamemode). |
 | `gnome-initial-setup.nix` | GNOME owner-account setup when an image layout is present. `aurora.gnomeInitialSetup.enable`; requires GDM and mutable users. |
 | `kbd-light.nix` | Ambient-light keyboard backlight control. `aurora.kbdLight.enable`, `package` and `settings`; the service skips machines without a keyboard backlight. |
+| `lockdown.nix` | Kernel lockdown (`aurora.lockdown`, default `"integrity"`, `"confidentiality"`, or `"none"`). Adds `lockdown=` to `boot.kernelParams` and rejects unsigned `boot.extraModulePackages` on the default shared kernel unless lockdown is `"none"` or the kernel is built from source. |
 | `m5-platform.nix` | Enables `aurora-m5-sleep-policy` so logind suspends on lid close when the kernel selects `[deep]` sleep; kernels using `s2idle` keep standard lid behavior. No Aurora-specific options. |
 | `nixpkgs-grub.nix` | nixpkgs' GRUB module with its `install-grub.pl` patched to load `efi_uga` only on x86 EFI GRUB: arm64-efi GRUB has no such module, and every boot printed an error for it. Goes once nixpkgs has the change. No Aurora-specific options. |
 | `nixpkgs-systemd-boot.nix` | nixpkgs' systemd-boot module with its `systemd-boot-builder.py` patched to append `arm64.nomte` on Apple T8142 before entry filenames are hashed, keeping boot-counting entries intact across rebuilds. No Aurora-specific options. |
