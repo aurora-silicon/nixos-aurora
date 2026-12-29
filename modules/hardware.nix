@@ -445,5 +445,16 @@ in
       environment.etc."NetworkManager/conf.d/80-aurora-neo-mt7932.conf".source =
         "${auroraPkgs.aurora-neo-platform-config}/lib/NetworkManager/conf.d/80-aurora-neo-mt7932.conf";
     })
+    (lib.mkIf cfg.platform.enable {
+      # The choice of the MacBook Neo's Wi-Fi driver. The service is there on every Mac
+      # but does nothing without the ticket that "aurora-wifi-driver softmac" writes.
+      environment.systemPackages = [ auroraPkgs.aurora-neo-platform-config ];
+      systemd.packages = [ auroraPkgs.aurora-neo-platform-config ];
+      systemd.services.aurora-wifi-driver = {
+        wantedBy = [ "multi-user.target" ];
+        restartIfChanged = false;
+        stopIfChanged = false;
+      };
+    })
   ];
 }

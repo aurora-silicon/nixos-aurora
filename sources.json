@@ -206,12 +206,12 @@
   },
   "aurora-neo-platform-config": {
     "repository": "https://github.com/aurora-silicon/aurora-neo-platform-config",
-    "commit": "0d06d3a87be80cb14cc17cf531d2b1cfafb4c671",
+    "commit": "132d238d6835064e15c4959862ef4273ea43552a",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-neo-platform-config/tar.gz/0d06d3a87be80cb14cc17cf531d2b1cfafb4c671",
-    "archive_root": "aurora-neo-platform-config-0d06d3a87be80cb14cc17cf531d2b1cfafb4c671",
-    "sha256": "15d12970016b93d9538e940461ef3b7977cb6c3bef8c848467976407eefb1418",
-    "nix_hash": "sha256-FdEpcAFrk9lTjpQEYe87eXfLbDvvjISEZ5dkB+77FBg="
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-neo-platform-config/tar.gz/132d238d6835064e15c4959862ef4273ea43552a",
+    "archive_root": "aurora-neo-platform-config-132d238d6835064e15c4959862ef4273ea43552a",
+    "sha256": "52416ed98dca4bb396141875def344d0356dc79005e5c13804eb22e6921bdfea",
+    "nix_hash": "sha256-UkFu2Y3KS7OWFBh13vNE0DVtx5AF5cE4BOsi5pIb3+o="
   },
   "bankstown": {
     "repository": "https://github.com/chadmed/bankstown",
