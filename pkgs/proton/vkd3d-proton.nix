@@ -13,39 +13,12 @@ let
   rootPins = builtins.fromJSON (builtins.readFile ../../sources.json);
   proton = builtins.fromJSON (builtins.readFile ./sources.json);
   archive = name: fetchurl proton.archives.${name};
-  steamNativePin = rootPins.aurora-steam-native;
-  steamNativeArchive = fetchurl {
-    name = "aurora-steam-native-${steamNativePin.commit}.tar.gz";
-    url = steamNativePin.source_url;
-    hash = steamNativePin.nix_hash;
-  };
   vulkanHeadersPin = rootPins.fex-emu.extra_sources.Vulkan-Headers;
   vulkanHeadersArchive = fetchurl {
     name = "Vulkan-Headers-${vulkanHeadersPin.commit}.tar.gz";
     url = vulkanHeadersPin.source_url;
     hash = vulkanHeadersPin.nix_hash;
   };
-  # Applied in exact order from aurora-steam-native/proton/vkd3d-*.patch.
-  vkd3dPatches = [
-    "borealis-queues"
-    "mutable-null-types"
-    "borealis-pass-continuations"
-    "skip-wbi-markers"
-    "desc-gather"
-    "direct-fence-wait"
-    "fence-worker-skip-observed-wait"
-    "latency-critical-threads"
-    "borealis-device-local-suballoc"
-    "borealis-ssbo-32bit-bab"
-    "borealis-push-cbv"
-    "borealis-pass-continuation-subsets"
-    "borealis-hoist-static-cbv"
-    "borealis-copy-desc-vtables"
-    "query-reset-hoist-readonly"
-    "borealis-general-depth-stencil"
-    "borealis-readback-transfer-dst"
-    "rov-sample-interlock"
-  ];
   geVkd3dPatches = [
     "0001-vkd3d-bound-present-waits-during-swapchain-drain.patch"
   ];
@@ -67,8 +40,7 @@ stdenv.mkDerivation {
   postUnpack = ''
     mkdir -p "$sourceRoot/khronos/SPIRV-Headers" \
       "$sourceRoot/khronos/Vulkan-Headers" \
-      "$sourceRoot/subprojects/dxil-spirv" \
-      "$TMPDIR/steam-native"
+      "$sourceRoot/subprojects/dxil-spirv"
     tar -xzf ${archive "vkd3d-spirv-headers"} --strip-components=1 \
       -C "$sourceRoot/khronos/SPIRV-Headers"
     tar -xzf ${vulkanHeadersArchive} --strip-components=1 \
@@ -84,13 +56,9 @@ stdenv.mkDerivation {
     mkdir -p "$sourceRoot/subprojects/dxil-spirv/subprojects/dxbc-spirv/submodules/spirv_headers"
     tar -xzf ${archive "vkd3d-dxbc-spirv-headers"} --strip-components=1 \
       -C "$sourceRoot/subprojects/dxil-spirv/subprojects/dxbc-spirv/submodules/spirv_headers"
-    tar -xzf ${steamNativeArchive} --strip-components=1 -C "$TMPDIR/steam-native"
   '';
 
   postPatch = ''
-    for name in ${lib.escapeShellArgs vkd3dPatches}; do
-      patch -Np1 -F0 --no-backup-if-mismatch < "$TMPDIR/steam-native/proton/vkd3d-$name.patch"
-    done
     for name in ${lib.escapeShellArgs geVkd3dPatches}; do
       tar -xzOf ${archive "ge-source"} \
         "proton-ge-custom-GE-Proton${proton.version}/patches/vkd3d-proton/$name" \
@@ -142,12 +110,11 @@ stdenv.mkDerivation {
 
   passthru = {
     commit = proton.vkd3d_proton_commit;
-    steamNativeCommit = steamNativePin.commit;
   };
 
   meta = {
     description = "vkd3d-proton ARM64X DLLs built with Aurora Borealis patches";
-    homepage = "https://github.com/HansKristian-Work/vkd3d-proton";
+    homepage = "https://github.com/aurora-silicon/vkd3d-proton";
     platforms = [ "aarch64-linux" ];
     license = with lib.licenses; [ lgpl21Plus mit ];
   };
