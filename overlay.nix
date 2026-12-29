@@ -1011,6 +1011,11 @@ in {
     # Older pins install a board-specific palm override alongside Wi-Fi settings.
     postInstall = ''
       rm -f "$out/share/libinput/60-aurora-neo-j700.quirks"
+      # Every switch to a new configuration stops local-fs.target. A service that
+      # requires it stops as well, and then no longer writes the ticket that keeps the
+      # chosen Wi-Fi driver over a restart.
+      substituteInPlace $out/lib/systemd/system/aurora-wifi-driver.service \
+        --replace-fail Requires=local-fs.target Wants=local-fs.target
     '';
   };
   # The logind lid policy for kernel-selected deep sleep: the files of
