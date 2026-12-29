@@ -25,6 +25,9 @@ in assert lib.assertMsg (kde.programs.gamemode.enable && gnome.programs.gamemode
      "the GNOME profile must get the same GameMode defaults";
    assert lib.assertMsg (own.programs.gamemode.settings.general.desiredgov == "performance")
      "an explicit programs.gamemode.settings value must win";
+   assert lib.assertMsg (kde.programs.gamemode.package.drvPath == pkgs.gamemode.drvPath
+     && gnome.programs.gamemode.package.drvPath == pkgs.gamemode.drvPath)
+     "desktop profiles must use the patched Aurora GameMode package";
    pkgs.runCommand "aurora-gamemode-defaults-check" { } ''
      grep -qx 'desiredgov=schedutil' ${kde.environment.etc."gamemode.ini".source}
      grep -qx 'pin_cores=yes' ${kde.environment.etc."gamemode.ini".source}

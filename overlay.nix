@@ -517,6 +517,17 @@ in {
   # so GNOME's About page and desktop tools show the internal disk's capacity.
   # udisks 2.12.0 has f032f09cc760 itself and the backport no longer applies,
   # so a nixpkgs bump past 2.11 drops it instead of failing the build.
+  # Do not limit games to the few cores that have an L3 cache when only some
+  # online cores have one (e.g. Apple M5 Pro/Max/Ultra), the same patch as
+  # alarm-aurora's gamemode package.
+  gamemode = prev.gamemode.overrideAttrs (old: {
+    version = "${old.version}-aurora1";
+    # Keep the upstream archive tag when only changing the carry release.
+    src = prev.gamemode.src;
+    patches = (old.patches or [ ]) ++ [
+      (stableFile ./patches/gamemode-do-not-limit-games-to-cores-with-l3.patch)
+    ];
+  });
   udisks = prev.udisks.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ final.lib.optional (final.lib.versionOlder old.version "2.12.0")
       (stableFile ./patches/udisks-nvme-namespace-size.patch);

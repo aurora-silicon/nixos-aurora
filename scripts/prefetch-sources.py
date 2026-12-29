@@ -89,6 +89,7 @@ NEEDS = {
     'gnome-desktop': [],  # nixpkgs' pinned releases, rebuilt against Aurora overlay deps
     'system-tools': ['kernel-aurora', 'aurora-touchid-rearm', 'upower-aurora'],
     'udisks': [],  # nixpkgs' pinned release, with the local patch
+    'gamemode': [],  # nixpkgs' pinned release, with the local patch
     'networkmanager': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'xdg-desktop-portal-gtk': [],  # nixpkgs' pinned release, rebuilt against Aurora overlay deps
     'lsp-plugins': [],  # nixpkgs' pinned release, with the local patch

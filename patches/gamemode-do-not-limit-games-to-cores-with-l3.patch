@@ -1,0 +1,128 @@
+From 02f4873786072f43c5ad8663a8c5bd94858878ea Mon Sep 17 00:00:00 2001
+From: Erik Bourget <erik@ebourget.net>
+Date: Mon, 28 Dec 2026 00:31:47 -0500
+Subject: [PATCH] Do not limit games to the few cores that have an L3
+
+With pin_cores enabled, GameMode looks for an odd L3 cache size before it
+looks at clock speeds. That rule finds the large-cache chiplet of an AMD
+X3D, but it ignores cores that have no L3 at all. On a chip where only
+some cores have one, those cores win and the rest are dropped, whatever
+their speed.
+
+The Apple M5 Max is such a chip. It has 12 cores at 4.38 GHz without an L3
+and 6 cores at 4.61 GHz that share one. Every game was limited to the 6,
+and the clocks were never compared.
+
+Compare L3 sizes only when every online core has an L3. Otherwise go by
+clock speed:
+
+- Find the highest clock first, then keep the cores within 10% of it. The
+  old code did both in one pass, so the result depended on how the cores
+  were numbered. Its 5% limit also split cores that differ only in boost
+  clock. Efficiency cores are much further below the limit and are still
+  left out.
+- Clear the core mask before use. Without cpufreq it was never written, so
+  games were pinned to random cores.
+
+If detection keeps every online core, leave the affinity alone. Pinning to
+all of them gained nothing and overwrote the affinity set by the game or by
+Wine. A core list written in the configuration is still applied as given.
+
+AMD X3D chips with two chiplets keep the same cores as before. So do chips
+with efficiency cores, with two exceptions: performance cores whose boost
+clocks differ by 5 to 10% now stay together, and Intel chips whose low-power
+cores have no L3 now leave out all the efficiency cores, not just those.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+ daemon/gamemode-cpu.c | 43 +++++++++++++++++++++++++++++--------------
+ 1 file changed, 29 insertions(+), 14 deletions(-)
+
+diff --git a/daemon/gamemode-cpu.c b/daemon/gamemode-cpu.c
+index f27b254..15334e9 100644
+--- a/daemon/gamemode-cpu.c
++++ b/daemon/gamemode-cpu.c
+@@ -77,9 +77,17 @@ static int walk_sysfs(char *cpulist, char **buf, size_t *buflen, GameModeCPUInfo
+ {
+ 	char path[PATH_MAX];
+ 	unsigned long long max_cache = 0, max_freq = 0;
++	bool all_have_l3 = true;
+ 	long from, to;
+ 
++	unsigned long long *freqs = calloc(info->num_cpu, sizeof(*freqs));
++	if (!freqs) {
++		LOG_ERROR("Couldn't allocate memory for the cpu frequencies\n");
++		return 0;
++	}
++
+ 	cpu_set_t *freq_cores = CPU_ALLOC(info->num_cpu);
++	CPU_ZERO_S(CPU_ALLOC_SIZE(info->num_cpu), freq_cores);
+ 
+ 	char *list = cpulist;
+ 	while ((list = parse_cpulist(list, &from, &to))) {
+@@ -113,6 +121,8 @@ static int walk_sysfs(char *cpulist, char **buf, size_t *buflen, GameModeCPUInfo
+ 
+ 					if (cache_size == max_cache)
+ 						CPU_SET_S((size_t)cpu, CPU_ALLOC_SIZE(info->num_cpu), info->to_keep);
++				} else {
++					all_have_l3 = false;
+ 				}
+ 			}
+ 
+@@ -124,26 +134,28 @@ static int walk_sysfs(char *cpulist, char **buf, size_t *buflen, GameModeCPUInfo
+ 
+ 			if (ret > 0 && ret < PATH_MAX) {
+ 				if (read_small_file(path, buf, buflen)) {
+-					unsigned long long freq = strtoull(*buf, NULL, 10);
+-					unsigned long long cutoff = (freq * 5) / 100;
+-
+-					if (freq > max_freq) {
+-						if (max_freq < freq - cutoff)
+-							CPU_ZERO_S(CPU_ALLOC_SIZE(info->num_cpu), freq_cores);
+-
+-						max_freq = freq;
+-					}
++					freqs[cpu] = strtoull(*buf, NULL, 10);
+ 
+-					if (freq + cutoff >= max_freq)
+-						CPU_SET_S((size_t)cpu, CPU_ALLOC_SIZE(info->num_cpu), freq_cores);
++					if (freqs[cpu] > max_freq)
++						max_freq = freqs[cpu];
+ 				}
+ 			}
+ 		}
+ 	}
+ 
+-	if (CPU_EQUAL_S(CPU_ALLOC_SIZE(info->num_cpu), info->online, info->to_keep) ||
++	/* keep the cores within 10% of the fastest one, whatever order they are numbered in */
++	for (size_t cpu = 0; cpu < info->num_cpu; cpu++) {
++		if (freqs[cpu] != 0 && freqs[cpu] >= max_freq - max_freq / 10)
++			CPU_SET_S(cpu, CPU_ALLOC_SIZE(info->num_cpu), freq_cores);
++	}
++
++	free(freqs);
++
++	/* L3 sizes only tell x3D chiplets apart when every core has an L3 to compare */
++	if (!all_have_l3 || CPU_EQUAL_S(CPU_ALLOC_SIZE(info->num_cpu), info->online, info->to_keep) ||
+ 	    CPU_COUNT_S(CPU_ALLOC_SIZE(info->num_cpu), info->to_keep) == 0) {
+-		LOG_MSG("cpu L3 cache was uniform, this is not a x3D with multiple chiplets\n");
++		LOG_MSG(
++		    "cpu L3 cache was uniform or incomplete, this is not a x3D with multiple chiplets\n");
+ 
+ 		CPU_FREE(info->to_keep);
+ 		info->to_keep = freq_cores;
+@@ -289,7 +301,10 @@ int game_mode_initialise_cpu(GameModeConfig *config, GameModeCPUInfo **info)
+ 		goto error_exit;
+ 	}
+ 
+-	if (CPU_COUNT_S(CPU_ALLOC_SIZE(new_info->num_cpu), new_info->to_keep) == 0) {
++	/* if detection kept every core, pinning would only overwrite the affinity the game chose */
++	if (CPU_COUNT_S(CPU_ALLOC_SIZE(new_info->num_cpu), new_info->to_keep) == 0 ||
++	    (pin_cores[0] == '\0' &&
++	     CPU_EQUAL_S(CPU_ALLOC_SIZE(new_info->num_cpu), new_info->online, new_info->to_keep))) {
+ 		game_mode_free_cpu(&new_info);
+ 		LOG_MSG("I can find no reason to perform core pinning on this system!\n");
+ 		goto error_exit;
+-- 
+2.56.1
+

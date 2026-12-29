@@ -34,6 +34,10 @@ assert pkgs.lib.assertMsg
     && hasPatch "-0005-aurora-report-data-full-without-garbage-collection.patch" pkgs.fprintd
     && (pkgs.fprintd.auroraNoEnrollGc or 0) >= 1)
   "libfprint reports DATA_FULL only beside an fprintd that never deletes a SEP print to make room";
+assert pkgs.lib.assertMsg
+  (pkgs.lib.hasSuffix "-aurora1" pkgs.gamemode.version
+    && hasPatch "-gamemode-do-not-limit-games-to-cores-with-l3.patch" pkgs.gamemode)
+  "gamemode must carry the M5 L3 core-detection patch and bumped Aurora version";
 assert pkgs.lib.assertMsg compilerSelected
   "Aurora Mesa must honor the caller's llvmPackages override";
 assert pkgs.lib.assertMsg (!pkgs.aurora-camera-denoise.enableFraming
