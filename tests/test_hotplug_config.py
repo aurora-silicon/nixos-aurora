@@ -26,7 +26,8 @@ class HotplugPeripheralTests(unittest.TestCase):
 
     def test_nixos_module_enables_hotplug_peripheral_userspace(self):
         module = (ROOT / "modules/aurora.nix").read_text()
-        for snippet in ("services.ipp-usb.enable", "hardware.sane.enable",
+        self.assertNotIn("services.ipp-usb.enable", module)
+        for snippet in ("hardware.sane.enable",
                         "pkgs.sane-airscan", "services.pcscd.enable",
                         "hardware.usb-modeswitch.enable", "pkgs.dosfstools",
                         "pkgs.exfatprogs", "pkgs.ntfs3g", "pkgs.f2fs-tools",

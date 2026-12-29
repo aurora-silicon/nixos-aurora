@@ -238,9 +238,10 @@ in
       ManagedOOMSwap = lib.mkDefault "kill";
     };
     # Desktop images can print and scan, and every profile supports USB smart
-    # card readers and cellular/modem USB mode switching.
+    # card readers and cellular/modem USB mode switching. Leave ipp-usb opt-in:
+    # nixpkgs's ipp-usb module forces services.avahi.enable = true and mDNS
+    # host publishing, which conflicts with a user's services.avahi.enable = false.
     services.printing.enable = lib.mkDefault (config.aurora.desktop != "minimal");
-    services.ipp-usb.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     hardware.sane.enable = lib.mkDefault (config.aurora.desktop != "minimal");
     hardware.sane.extraBackends = lib.mkIf (config.aurora.desktop != "minimal") [ pkgs.sane-airscan ];
     services.pcscd.enable = lib.mkDefault true;
