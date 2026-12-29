@@ -11,7 +11,7 @@
       "repository": "aurora-silicon/linux",
       "branch": "main",
       "published": true,
-      "merge": "auto-same-version"
+      "merge": "manual"
     },
     "mesa-aurora": {
       "repository": "aurora-silicon/mesa",

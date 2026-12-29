@@ -108,14 +108,17 @@ def archive_filename(key, commit, pin=None):
 
 # ---------------------------------------------------------------------- planning
 
-PAYLOAD_TAG = re.compile(r'refs/tags/(dist-(([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc([0-9]+))?-aurora([0-9]+)))')
+PAYLOAD_TAG = re.compile(r'refs/tags/(dist-release-(([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc([0-9]+))?-aurora([0-9]+)))')
 
 
 def published_kernel(slug, branch=None, api=lib.gh_api):
-    """The newest shared kernel build (linux's kernel-dist.yml), in place of a branch tip."""
-    del branch  # Only commits on main are published.
+    """The newest released shared kernel (dist-release-*), in place of a branch tip.
+
+    The plain dist-* tags are test builds; their releases get deleted again.
+    """
+    del branch  # The release's tag names the commit.
     found = []
-    pages = api(f'repos/{slug}/git/matching-refs/tags/dist-', paginate=True)
+    pages = api(f'repos/{slug}/git/matching-refs/tags/dist-release-', paginate=True)
     for ref in (ref for page in pages for ref in page):
         match = PAYLOAD_TAG.fullmatch(ref['ref'])
         if match:
