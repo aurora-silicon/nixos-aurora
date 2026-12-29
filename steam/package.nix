@@ -11,7 +11,7 @@ stdenv.mkDerivation {
   version = "0-aurora-20261229.0830-${builtins.substring 0 7 commit}";
   inherit src;
   nativeBuildInputs = [ pkg-config patchelf desktop-file-utils wrapGAppsHook4 gobject-introspection makeWrapper ];
-  patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ];
+  patches = [ ./aurora-play-nixos.patch ./aurora-fex-vk-nixos.patch ./disable-ten-core-topology.patch ];
   dontWrapGApps = true;
   buildInputs = [ bash python3 gtk4 libadwaita ffmpeg libva ];
   checkInputs = [ libgbm ];
