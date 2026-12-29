@@ -1,15 +1,15 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "19fb5b8d384197fb79d5b9ac36ca65694627e953",
+    "commit": "ec75a78e48849ad98960676830301ac0a168686d",
     "version": "7.4.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/19fb5b8d384197fb79d5b9ac36ca65694627e953",
-    "archive_root": "linux-19fb5b8d384197fb79d5b9ac36ca65694627e953",
-    "sha256": "ee4da0ce45edb8f043ce6a4a761a40da254290d245bcde944e4b0eac5d26c29e",
-    "nix_hash": "sha256-7k2gzkXtuPBDzmpKdhpA2iVCkNJFvN6UTksOrF0mwp4=",
-    "payload_release": "7.4.0-aurora26",
-    "payload_url": "https://github.com/aurora-silicon/linux/releases/download/dist-release-7.4.0-aurora26/kernel-dist-7.4.0-aurora26.tar.xz",
-    "payload_sha256": "f9c5745e135c3329fb27402781ff3f0cdd1dc22cb297f54b0e90d0b945481a38"
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ec75a78e48849ad98960676830301ac0a168686d",
+    "archive_root": "linux-ec75a78e48849ad98960676830301ac0a168686d",
+    "sha256": "803a549b07a88246923337b41257a9d37ad12fe84d0ab9ddbf3821755b0b4d83",
+    "nix_hash": "sha256-gDpUmweogkaSMze0Elep03rRL+hNCrndvzghdVsLTYM=",
+    "payload_release": "7.4.0-aurora27",
+    "payload_url": "https://github.com/aurora-silicon/linux/releases/download/dist-release-7.4.0-aurora27/kernel-dist-7.4.0-aurora27.tar.xz",
+    "payload_sha256": "6059e0af98c259350abaf4651757c8b96163346215c333a9e48ca7c2a00bf68c"
   },
   "kernel-aurora-edge": {
     "repository": "https://github.com/aurora-silicon/linux",
