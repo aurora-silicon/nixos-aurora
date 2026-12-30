@@ -1,5 +1,5 @@
 { runCommand, binutils, glibc, nukeReferences, pin, mesa64, mesa32 }:
-runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}" {
+runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}-guest1" {
   nativeBuildInputs = [ binutils ];
   allowedReferences = [ "out" ];
   passthru = { inherit (pin) commit; };
