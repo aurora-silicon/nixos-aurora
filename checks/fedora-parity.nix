@@ -185,8 +185,8 @@ let
           && !(config.systemd.services ? aurora-fido);
         "AirDrop over AWDL stays off unless asked for" = !config.aurora.awdl.enable
           && !(lib.elem value.pkgs.omdrop-awdl config.systemd.packages);
-        "aurora-diag stays off unless asked for, as on Fedora and ALARM" = !config.aurora.diag.enable
-          && !(lib.elem value.pkgs.aurora-diag config.environment.systemPackages);
+        "aurora-diag is installed by default, as on Fedora and ALARM" = config.aurora.diag.enable
+          && lib.elem value.pkgs.aurora-diag config.environment.systemPackages;
         "Flatpak and FEX use the native Mesa revision" = config.services.flatpak.enable
           && config.aurora.flatpak.enable
           && config.aurora.flatpak.package.commit == config.hardware.graphics.package.auroraCommit

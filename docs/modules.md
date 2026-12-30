@@ -257,7 +257,7 @@ settings; they do not need separate imports. Full option details are in the
 | `cec.nix` | HDMI-CEC TV power, input switch, and volume control on the built-in HDMI port (`apple-dcp` CEC adapters): turns the TV on at boot/resume/hotplug, puts it in standby on sleep unless another device is active, tags the adapter `uaccess`, and installs `aurora-cec`. `aurora.cec.enable` and `package`; Macs without an HDMI port are left untouched. |
 | `control.nix` | `aurora-control`: change settings of this Mac from a terminal, `aurora-control notch` and `aurora-control privacy`. The choices are applied before the login screen. `aurora.control.enable` and `package`; on by default. |
 | `dbus.nix` | Removes duplicate service-directory lookups from the system/session bus configuration. No Aurora-specific options. |
-| `diag.nix` | Opt-in aurora-diag, the bring-up and regression tool, and `aurora-panic-log`. `aurora.diag.enable` and `package`; off by default. See [aurora-diag](aurora-diag.md). |
+| `diag.nix` | `aurora-diag` (hardware inspection and regression checks), `aurora-help` (one-command redacted support report), and `aurora-panic-log`. `aurora.diag.enable` and `package`; on by default. See [aurora-diag](aurora-diag.md). |
 | `edge.nix` | Opt-in Edge kernel and Mesa stack, including matching FEX and Flatpak graphics providers. Controlled by `aurora.edge.enable`. |
 | `fex-mesa.nix` | Read-only guest Mesa layer, remounted across switches and rollbacks. `aurora.fexMesa.enable`, `package` and `rootfs`; an absent guest rootfs skips the mount. |
 | `fido.nix` | Opt-in Secure Enclave/Touch ID FIDO2/U2F service. `aurora.fido.enable`, `package` and `settings`; requires an enrolled finger. See the option reference for key-storage limits. |
@@ -289,7 +289,7 @@ settings; they do not need separate imports. Full option details are in the
 
 ## Troubleshooting
 
-- **Hardware and service status**: enable `aurora.diag.enable = true;` and run `aurora-diag status` (see [aurora-diag](aurora-diag.md)).
+- **Hardware and service status**: run `aurora-help` to write a redacted support report, or `aurora-diag status` for live hardware/service status (see [aurora-diag](aurora-diag.md)).
 - **Stage 2 / boot updates**: inspect `journalctl -u aurora-stage2-commit -u aurora-stage2-guard` after a kernel or Stage 2 update (see [Updates](updates.md#stage-2-on-rebuild)).
 - **Speakers quiet or stuck at floor**: check `sudo aurora-speaker-upgrade status` and `aurora-speaker-stack status` (see [speakerguardd v2](speakerguardd-v2.md)).
 - **USB4 / Thunderbolt devices**: list enrolled devices with `boltctl list`.

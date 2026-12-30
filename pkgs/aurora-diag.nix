@@ -10,7 +10,7 @@ stdenvNoCC.mkDerivation {
   inherit src;
   nativeBuildInputs = [ makeWrapper py ];
   postPatch = ''
-    for f in bin/aurora-diag bin/aurora-panic-log; do
+    for f in bin/aurora-diag bin/aurora-help bin/aurora-panic-log; do
       substituteInPlace $f --replace-fail "#!/usr/bin/python3 -I" "#!${py.interpreter} -I"
     done
     # In a Linux build sandbox the owner of / can be unmapped. Use its
@@ -33,9 +33,11 @@ stdenvNoCC.mkDerivation {
     install -Dm644 LICENSE $out/share/licenses/aurora-diag/LICENSE
     # The tools it reads are optional, as on Fedora and ALARM; the system's
     # own copies come first. EGL is loaded with ctypes.
-    wrapProgram $out/bin/aurora-diag \
-      --suffix PATH : ${lib.makeBinPath [ alsa-utils glib vulkan-tools mesa-demos iw smartmontools bluez ]} \
-      --prefix LD_LIBRARY_PATH : /run/opengl-driver/lib:${lib.makeLibraryPath [ libglvnd ]}
+    for bin in aurora-diag aurora-help; do
+      wrapProgram $out/bin/$bin \
+        --suffix PATH : ${lib.makeBinPath [ alsa-utils glib vulkan-tools mesa-demos iw smartmontools bluez ]} \
+        --prefix LD_LIBRARY_PATH : /run/opengl-driver/lib:${lib.makeLibraryPath [ libglvnd ]}
+    done
     runHook postInstall
   '';
   doInstallCheck = true;
@@ -44,12 +46,15 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$TMPDIR/empty-root"
     AURORA_DIAG_ROOT="$TMPDIR/empty-root" $out/bin/aurora-diag ane --json > ane.json
     ${py.interpreter} -c 'import json; d = json.load(open("ane.json")); assert d["devices"] == [] and d["dt_nodes"] == []; assert d["checks"][0]["level"] == "warn"'
+    $out/bin/aurora-help --help > /dev/null
+    AURORA_DIAG_ROOT="$TMPDIR/empty-root" $out/bin/aurora-help --log "$TMPDIR/help.jsonl" --json > help.json
+    ${py.interpreter} -c 'import json; d = json.load(open("help.json")); assert d["redacted"] is True and d["host"] == "<host>"'
     $out/bin/aurora-panic-log --help > /dev/null
     runHook postInstallCheck
   '';
   passthru.commit = pin.commit;
   meta = {
-    description = "Bring-up diagnostics and regression checks for Apple silicon Macs (development only)";
+    description = "Hardware diagnostics and support reports for Apple silicon Macs";
     homepage = "https://github.com/aurora-silicon/aurora-diag";
     license = lib.licenses.mit;
     mainProgram = "aurora-diag";

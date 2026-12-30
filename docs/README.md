@@ -11,7 +11,7 @@
 - [Hardware video acceleration (AVD VA-API)](avd-vaapi.md): decode/encode driver, GStreamer and Firefox.
 - [Ambient white point](ambient-white-point.md): automatic display colour temperature on supported light sensors.
 - [ANE setup](ane.md#nixos-firmware-handoff): optional tools and owner-supplied firmware.
-- [aurora-diag](aurora-diag.md): optional bring-up diagnostics and kernel regression checks.
+- [aurora-diag](aurora-diag.md): hardware diagnostics, kernel regression checks and `aurora-help` support reports.
 
 ## Maintain the repository
 

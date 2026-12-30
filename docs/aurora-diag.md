@@ -11,19 +11,21 @@ UUIDs, and writes its files mode 0600. `aurora-panic-log`
 prints the last panic iBoot kept for the next OS and any kdump crash
 dumps. Source: https://github.com/aurora-silicon/aurora-diag (MIT).
 
-It is off by default. Turn it on with:
+It is installed by default (`aurora.diag.enable = true`), so every
+NixOS Aurora system has `aurora-help` (one command to write a redacted
+support report to attach to a question or bug report), `aurora-diag`,
+and `aurora-panic-log`. Turn it off with:
 
 ```nix
-aurora.diag.enable = true;
+aurora.diag.enable = false;
 ```
 
-or add `pkgs.aurora-diag` to `environment.systemPackages`. The flake
-also exposes it as `packages.aarch64-linux.diag`. The package carries
-Textual for the dashboard and puts alsa-utils, glib, vulkan-tools,
+The flake also exposes it as `packages.aarch64-linux.diag`. The package
+carries Textual for the dashboard and puts alsa-utils, glib, vulkan-tools,
 mesa-demos, iw, smartmontools and bluez after the system's own `PATH`,
-so every section works as on Fedora (`dnf install aurora-diag`) and ALARM
-(`pacman -S aurora-diag`), which package the same commit. The build runs
-the upstream `make check` suite and an installed smoke test.
+so every section works as on Fedora, ALARM and Debian/Ubuntu, which
+install the same tool by default. The build runs the upstream
+`make check` suite and an installed smoke test.
 
 ## Updating the pin
 

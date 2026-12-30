@@ -1,19 +1,22 @@
 { pkgs, nixpkgs, makeSystem }:
 let
   inherit (nixpkgs) lib;
-  off = (makeSystem "minimal").config;
-  on = ((makeSystem "minimal").extendModules {
-    modules = [ { aurora.diag.enable = true; } ];
+  systems = map (desktop: (makeSystem desktop).config) [ "kde" "gnome" "minimal" ];
+  off = ((makeSystem "minimal").extendModules {
+    modules = [ { aurora.diag.enable = false; } ];
   }).config;
-  pkg = on.aurora.diag.package;
-in assert lib.assertMsg (!off.aurora.diag.enable
+  pkg = (builtins.head systems).aurora.diag.package;
+in assert lib.assertMsg (lib.all (c: c.aurora.diag.enable
+     && c.aurora.diag.package.pname == "aurora-diag"
+     && lib.elem c.aurora.diag.package c.environment.systemPackages) systems)
+     "aurora-diag must be installed by default in all profiles";
+   assert lib.assertMsg (!off.aurora.diag.enable
      && !(lib.elem pkgs.aurora-diag off.environment.systemPackages))
-     "aurora-diag must stay off unless asked for";
-   assert lib.assertMsg (pkg.pname == "aurora-diag" && lib.elem pkg on.environment.systemPackages)
-     "aurora.diag.enable = true must install aurora-diag";
+     "aurora.diag.enable = false must remove aurora-diag";
    pkgs.runCommand "aurora-diag-package-check" { } ''
-     p=${pkgs.aurora-diag}
+     p=${pkg}
      test -x $p/bin/aurora-diag
+     test -x $p/bin/aurora-help
      test -x $p/bin/aurora-panic-log
      test -f $p/share/aurora-diag/aurora_diag/cli.py
      test -f $p/share/aurora-diag/aurora_diag/macos_baseline.json

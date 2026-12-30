@@ -313,12 +313,13 @@ enabled in all three profiles.
 
 Install `aurora-diag` for hardware inspection and regression checks
 (sensors, clocks, hardware blocks, services, GPU APIs, plus `check`,
-`snapshot`, `diff`, and `report`), along with `aurora-panic-log` to
-read the last panic recorded by iBoot.
+`snapshot`, `diff`, and `report`), `aurora-help` to write a redacted
+support report, and `aurora-panic-log` to read the last panic recorded
+by iBoot.
 
 **Type:** boolean
 
-**Default:** `false`
+**Default:** `true`
 
 **Declared in:** [diag.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/diag.nix)
 
