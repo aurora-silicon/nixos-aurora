@@ -227,6 +227,21 @@ in {
       ];
     });
   });
+  # The pinned Blender disables Embree on aarch64-linux even though nixpkgs
+  # builds Embree 4 there. Keep upstream's settings once it enables the library.
+  blender = prev.blender.overrideAttrs (old: let
+    inherit (final) lib;
+    disabled = lib.cmakeBool "WITH_EMBREE" false;
+  in lib.optionalAttrs (builtins.elem disabled old.cmakeFlags) {
+    buildInputs = old.buildInputs ++ [ final.embree ];
+    cmakeFlags = lib.remove disabled old.cmakeFlags ++ [ (lib.cmakeBool "WITH_EMBREE" true) ];
+    postInstall = old.postInstall + lib.optionalString
+      (final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform) ''
+        "$blenderExecutable" --background --factory-startup -noaudio --python-exit-code 1 \
+          --python-expr 'import _cycles; assert _cycles.with_embree'
+      '';
+  });
+
   # The ambient light's colour temperature as SensorProxy's ColorTemperature,
   # from the IIO in_colortemp_input channel. The same patch is in
   # fedora-aurora's and alarm-aurora's iio-sensor-proxy packages.
