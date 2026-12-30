@@ -232,13 +232,17 @@ in {
   blender = prev.blender.overrideAttrs (old: let
     inherit (final) lib;
     disabled = lib.cmakeBool "WITH_EMBREE" false;
+    withoutOidn = lib.cmakeBool "WITH_OPENIMAGEDENOISE" false;
   in lib.optionalAttrs (builtins.elem disabled old.cmakeFlags) {
-    buildInputs = old.buildInputs ++ [ final.embree ];
-    cmakeFlags = lib.remove disabled old.cmakeFlags ++ [ (lib.cmakeBool "WITH_EMBREE" true) ];
+    buildInputs = old.buildInputs ++ [ final.embree final.openimagedenoise ];
+    cmakeFlags = lib.remove withoutOidn (lib.remove disabled old.cmakeFlags) ++ [
+      (lib.cmakeBool "WITH_EMBREE" true)
+      (lib.cmakeBool "WITH_OPENIMAGEDENOISE" true)
+    ];
     postInstall = old.postInstall + lib.optionalString
       (final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform) ''
         "$blenderExecutable" --background --factory-startup -noaudio --python-exit-code 1 \
-          --python-expr 'import _cycles; assert _cycles.with_embree'
+          --python-expr 'import _cycles; assert _cycles.with_embree and _cycles.with_openimagedenoise'
       '';
   });
 

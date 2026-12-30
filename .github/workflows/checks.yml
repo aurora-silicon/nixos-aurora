@@ -337,16 +337,17 @@ jobs:
           blender=$(jq -er '.[0].outputs.out' build.json)/bin/blender
           timeout 120 "$blender" --background --factory-startup -noaudio --python-exit-code 1 \
             --python-expr 'import _cycles, bpy
-          assert _cycles.with_embree
+          assert _cycles.with_embree and _cycles.with_openimagedenoise
           s = bpy.context.scene
           s.render.engine = "CYCLES"
           s.cycles.device = "CPU"
-          s.cycles.use_denoising = False
+          s.cycles.use_denoising = True
+          s.cycles.denoiser = "OPENIMAGEDENOISE"
           s.cycles.samples = 1
           s.render.resolution_x = s.render.resolution_y = 32
           s.render.resolution_percentage = 100
           assert bpy.ops.render.render() == {"FINISHED"}
-          print("Cycles CPU render passed with Embree available")'
+          print("Cycles CPU render passed with Embree and Open Image Denoise")'
       - name: Report kernel ccache usage and restore host ownership
         if: (success() || failure()) && matrix.package == 'kernel-edge'
         run: |

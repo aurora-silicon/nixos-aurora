@@ -67,7 +67,7 @@
       };
       packages.${system} = {
         inherit (pkgs)
-          plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
+          blender plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
           fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-shell gnome-initial-setup
@@ -179,7 +179,6 @@
         xart = pkgs.aurora-xart;
         sep-luks = pkgs.aurora-sep-luks;
         sep-host-state = pkgs.aurora-sep-host-state;
-        blender = pkgs.blender;
         firefox = pkgs.firefox-unwrapped;
       };
       # The payload runs in an ARM machine's x86 guest, and is built on x86.
