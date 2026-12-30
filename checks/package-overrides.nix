@@ -39,4 +39,7 @@ assert pkgs.lib.assertMsg compilerSelected
 assert pkgs.lib.assertMsg (!pkgs.aurora-camera-denoise.enableFraming
   && pkgs.aurora-camera-denoise-framing.enableFraming)
   "aurora-camera-denoise-framing must enable Center Stage framing while the minimal package stays lean";
+assert pkgs.lib.assertMsg
+  (hasPatch "-powerdevil-external-drm-connector-backlight.patch" pkgs.kdePackages.powerdevil)
+  "powerdevil must carry the external DRM connector backlight patch";
 pkgs.runCommand "aurora-package-overrides" { } "touch $out"

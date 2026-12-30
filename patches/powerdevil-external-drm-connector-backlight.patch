@@ -1,0 +1,2102 @@
+From 5d11a9b7d2fa0ea0bf30872739348e935862770d Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Wed, 30 Dec 2026 03:46:32 -0500
+Subject: [PATCH] controllers/backlight: expose external DRM connector
+ backlights
+
+Linux drivers such as Apple DCP (dcp-DP-*-bl) expose hardware backlight
+control for external displays (e.g. Apple Studio Display) as raw sysfs
+backlight devices parented under an external DRM connector
+(DEVTYPE=drm_connector with external connector prefix such as DP-*).
+
+Previously:
+- BacklightHelper only tracked one internal backlight family and on
+  desktop machines without an internal panel could either fail or
+  misclassify an external connector-bound raw backlight as internal.
+- BacklightDetector only exposed a single internal "display" device
+  without EDID data, so KWin could not match external kernel backlight
+  devices to their external outputs and fell back to software dimming.
+
+Support connector-bound external raw backlight devices end-to-end:
+- Share Linux sysfs helpers (backlightsysfs_linux.{h,cpp}) between
+  powerdevilcore and backlighthelper to identify raw backlights
+  parented under external DRM connectors (excluding internal panels
+  such as eDP/LVDS/DSI/DPI/SPI and non-physical connectors), read the
+  parent connector EDID (skipping disconnected connectors), and
+  validate backlight device basenames strictly.
+- Keep BacklightHelper's internal selection strictly non-external, and
+  accept an optional "device" parameter on the existing KAuth actions
+  (brightness, brightnessmax, setbrightness, syspath), re-validated on
+  every call against /sys/class/backlight -> /sys/devices/ with
+  O_NOFOLLOW + S_ISREG writes and [0, max_brightness] bounds checks.
+- Have BacklightDetector enumerate external connector backlights even
+  when no internal panel backlight exists, expose them as non-internal
+  (isInternal=false, usesDdcCi=false, knownSafeMinBrightness=0) with
+  their connector EDID for KWin ExternalBrightnessDeviceV1 matching,
+  and handle hotplug/unplug, DRM uevents, and late EDID arrival with a
+  bounded retry timer.
+- Add mock-sysfs and KAuth security unit tests in backlightexternaltest.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index df9ac6f..b7acd6d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -30,7 +30,7 @@ include(ECMQmlModule)
+ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Widgets DBus)
+ 
+ if(BUILD_TESTING)
+-    find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS QuickTest)
++    find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS QuickTest Test)
+ endif()
+ 
+ find_package(QCoro6 REQUIRED COMPONENTS Core DBus)
+diff --git a/autotests/CMakeLists.txt b/autotests/CMakeLists.txt
+index eecde6e..800951a 100644
+--- a/autotests/CMakeLists.txt
++++ b/autotests/CMakeLists.txt
+@@ -11,3 +11,35 @@ add_test(
+ set_tests_properties(batteryitemtest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+ 
+ add_subdirectory(migrateconfig)
++
++if (CMAKE_SYSTEM_NAME STREQUAL Linux)
++    add_executable(backlightexternaltest
++        backlightexternaltest.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/backlightsysfs_linux.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/backlighthelper_linux.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/backlightbrightness.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/displaybrightness.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/udevqtclient.cpp
++        ${CMAKE_SOURCE_DIR}/daemon/controllers/udevqtdevice.cpp
++    )
++    target_compile_definitions(backlightexternaltest PRIVATE
++        POWERDEVIL_BACKLIGHTHELPER_TESTING
++        TRANSLATION_DOMAIN="powerdevil"
++        QT_USE_QSTRINGBUILDER
++    )
++    target_include_directories(backlightexternaltest PRIVATE
++        ${CMAKE_SOURCE_DIR}/daemon
++        ${CMAKE_SOURCE_DIR}/daemon/controllers
++        ${CMAKE_BINARY_DIR}/daemon
++    )
++    target_link_libraries(backlightexternaltest PRIVATE
++        Qt6::Test
++        KF6::AuthCore
++        KF6::I18n
++        KF6::Screen
++        powerdevil_log_static
++        UDev::UDev
++    )
++    ecm_mark_as_test(backlightexternaltest)
++    add_test(NAME backlightexternaltest COMMAND backlightexternaltest)
++endif()
+diff --git a/autotests/backlightexternaltest.cpp b/autotests/backlightexternaltest.cpp
+new file mode 100644
+index 0000000..2ad5c04
+--- /dev/null
++++ b/autotests/backlightexternaltest.cpp
+@@ -0,0 +1,688 @@
++/*  This file is part of the KDE project
++ *  SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ *  SPDX-License-Identifier: LGPL-2.0-only
++ */
++
++#include "backlightbrightness.h"
++#include "backlighthelper_linux.h"
++#include "backlightsysfs_linux.h"
++
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QSignalSpy>
++#include <QTemporaryDir>
++#include <QTest>
++
++#include <algorithm>
++#include <cstring>
++
++using namespace Qt::StringLiterals;
++
++namespace
++{
++
++QByteArray makeValidEdid(const QByteArray &monitorName, quint32 serial, bool withExtensionBlock = true)
++{
++    QByteArray block(128, '\0');
++    // Standard VESA EDID 1.4 header
++    const unsigned char header[8] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
++    std::memcpy(block.data(), header, sizeof(header));
++
++    // Manufacturer ID "APP" (A=1, P=16, P=16): (1 << 10) | (16 << 5) | 16 = 0x0610
++    block[8] = static_cast<char>(0x06);
++    block[9] = static_cast<char>(0x10);
++    // Product code (Apple Studio Display-like)
++    block[10] = static_cast<char>(0x36);
++    block[11] = static_cast<char>(0xae);
++    // 32-bit serial number (little-endian)
++    block[12] = static_cast<char>(serial & 0xff);
++    block[13] = static_cast<char>((serial >> 8) & 0xff);
++    block[14] = static_cast<char>((serial >> 16) & 0xff);
++    block[15] = static_cast<char>((serial >> 24) & 0xff);
++    // Week / Year
++    block[16] = static_cast<char>(10);
++    block[17] = static_cast<char>(32); // 2022
++    // EDID version 1.4
++    block[18] = static_cast<char>(1);
++    block[19] = static_cast<char>(4);
++    // Digital input, 10-bit DisplayPort
++    block[20] = static_cast<char>(0xa5);
++    // Screen size 60cm x 34cm
++    block[21] = static_cast<char>(60);
++    block[22] = static_cast<char>(34);
++    // Gamma 2.2
++    block[23] = static_cast<char>(120);
++    // Features
++    block[24] = static_cast<char>(0x0a);
++
++    // Descriptor 1 (offset 54): Preferred timing (minimal non-zero pixel clock)
++    block[54] = static_cast<char>(0x02);
++    block[55] = static_cast<char>(0x3a);
++
++    // Descriptor 2 (offset 72): Display Product Name (tag 0xFC)
++    if (!monitorName.isEmpty()) {
++        block[72] = 0;
++        block[73] = 0;
++        block[74] = 0;
++        block[75] = static_cast<char>(0xfc);
++        block[76] = 0;
++        const QByteArray nameBytes = monitorName.left(13);
++        for (int i = 0; i < 13; ++i) {
++            if (i < nameBytes.size()) {
++                block[77 + i] = nameBytes[i];
++            } else if (i == nameBytes.size()) {
++                block[77 + i] = '\n';
++            } else {
++                block[77 + i] = ' ';
++            }
++        }
++    }
++
++    // Descriptor 3 (offset 90): Display Product Serial Number (tag 0xFF)
++    block[90] = 0;
++    block[91] = 0;
++    block[92] = 0;
++    block[93] = static_cast<char>(0xff);
++    block[94] = 0;
++    const QByteArray serialText = QByteArray::number(serial, 16).toUpper().left(13);
++    for (int i = 0; i < 13; ++i) {
++        if (i < serialText.size()) {
++            block[95 + i] = serialText[i];
++        } else if (i == serialText.size()) {
++            block[95 + i] = '\n';
++        } else {
++            block[95 + i] = ' ';
++        }
++    }
++
++    // Extension flag
++    block[126] = static_cast<char>(withExtensionBlock ? 1 : 0);
++
++    // Base block checksum
++    unsigned int sum = 0;
++    for (int i = 0; i < 127; ++i) {
++        sum += static_cast<unsigned char>(block[i]);
++    }
++    block[127] = static_cast<char>((256 - (sum & 0xff)) & 0xff);
++
++    if (!withExtensionBlock) {
++        return block;
++    }
++
++    // Add a 128-byte CTA-861 extension block (total 256 bytes, matching real Studio Display EDID)
++    QByteArray ext(128, '\0');
++    ext[0] = static_cast<char>(0x02); // CTA-861 tag
++    ext[1] = static_cast<char>(0x03); // Revision 3
++    ext[2] = static_cast<char>(0x04); // DTD offset
++    ext[3] = static_cast<char>(0x00);
++    unsigned int extSum = 0;
++    for (int i = 0; i < 127; ++i) {
++        extSum += static_cast<unsigned char>(ext[i]);
++    }
++    ext[127] = static_cast<char>((256 - (extSum & 0xff)) & 0xff);
++
++    return block + ext;
++}
++
++bool writeFile(const QString &path, const QByteArray &content)
++{
++    QFileInfo info(path);
++    if (!QDir().mkpath(info.absolutePath())) {
++        return false;
++    }
++    QFile f(path);
++    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
++        return false;
++    }
++    return f.write(content) == content.size();
++}
++
++QByteArray readFile(const QString &path)
++{
++    QFile f(path);
++    if (!f.open(QIODevice::ReadOnly)) {
++        return {};
++    }
++    return f.readAll();
++}
++
++class MockSysfs
++{
++public:
++    MockSysfs()
++    {
++        QDir(root()).mkpath(u"class/backlight"_s);
++        QDir(root()).mkpath(u"class/leds"_s);
++        QDir(root()).mkpath(u"class/drm"_s);
++        QDir(root()).mkpath(u"devices/platform/display-subsystem/drm/card1"_s);
++    }
++
++    bool isValid() const
++    {
++        return m_dir.isValid();
++    }
++
++    QString root() const
++    {
++        return m_dir.path() + u"/sys"_s;
++    }
++
++    QString outsideDir() const
++    {
++        return m_dir.path() + u"/outside"_s;
++    }
++
++    QString addPlatformBacklight(const QString &name, const QString &type, int brightness, int maxBrightness)
++    {
++        const QString devPath = root() + u"/devices/platform/dcp/"_s + name;
++        QDir().mkpath(devPath);
++        writeFile(devPath + u"/type"_s, type.toLatin1() + '\n');
++        writeFile(devPath + u"/brightness"_s, QByteArray::number(brightness) + '\n');
++        writeFile(devPath + u"/max_brightness"_s, QByteArray::number(maxBrightness) + '\n');
++        QFile::link(devPath, root() + u"/class/backlight/"_s + name);
++        return devPath;
++    }
++
++    QString addConnectorBacklight(const QString &cardConnector,
++                                  const QString &backlightName,
++                                  int brightness,
++                                  int maxBrightness,
++                                  const QByteArray &edid,
++                                  const QString &status = u"connected"_s,
++                                  const QString &enabled = u"enabled"_s)
++    {
++        const QString connectorPath = root() + u"/devices/platform/display-subsystem/drm/card1/"_s + cardConnector;
++        const QString blPath = connectorPath + u'/' + backlightName;
++        QDir().mkpath(blPath);
++        QFile::link(root() + u"/class/drm"_s, connectorPath + u"/subsystem"_s);
++        writeFile(connectorPath + u"/uevent"_s, "DEVTYPE=drm_connector\n");
++        writeFile(connectorPath + u"/status"_s, status.toLatin1() + '\n');
++        writeFile(connectorPath + u"/enabled"_s, enabled.toLatin1() + '\n');
++        writeFile(connectorPath + u"/edid"_s, edid);
++
++        writeFile(blPath + u"/type"_s, "raw\n");
++        writeFile(blPath + u"/brightness"_s, QByteArray::number(brightness) + '\n');
++        writeFile(blPath + u"/max_brightness"_s, QByteArray::number(maxBrightness) + '\n');
++        QFile::link(connectorPath, blPath + u"/device"_s);
++        QFile::link(blPath, root() + u"/class/backlight/"_s + backlightName);
++        return blPath;
++    }
++
++    void updateConnectorEdid(const QString &cardConnector, const QByteArray &edid)
++    {
++        const QString connectorPath = root() + u"/devices/platform/display-subsystem/drm/card1/"_s + cardConnector;
++        writeFile(connectorPath + u"/edid"_s, edid);
++    }
++
++    void removeBacklight(const QString &backlightName)
++    {
++        QFile::remove(root() + u"/class/backlight/"_s + backlightName);
++    }
++
++private:
++    QTemporaryDir m_dir;
++};
++
++} // namespace
++
++class BacklightExternalTest : public QObject
++{
++    Q_OBJECT
++
++private:
++    void wireDetectorToHelper(BacklightDetector &detector, BacklightHelper &helper, const QString &sysfsRoot)
++    {
++        detector.m_sysfsRoot = sysfsRoot;
++        detector.m_enableUdevMonitor = false;
++        detector.m_testInternalDetectHandler = [&helper]() -> std::optional<BacklightDetector::InternalBacklightInfo> {
++            const ActionReply brightReply = helper.brightness({});
++            if (brightReply.failed()) {
++                return std::nullopt;
++            }
++            const ActionReply maxReply = helper.brightnessmax({});
++            if (maxReply.failed()) {
++                return std::nullopt;
++            }
++            const ActionReply pathReply = helper.syspath({});
++            if (pathReply.failed()) {
++                return std::nullopt;
++            }
++            return BacklightDetector::InternalBacklightInfo{
++                .brightness = brightReply.data().value(u"brightness"_s).toInt(),
++                .maxBrightness = maxReply.data().value(u"brightnessmax"_s).toInt(),
++                .syspath = pathReply.data().value(u"syspath"_s).toString(),
++            };
++        };
++        detector.m_testSetBrightnessHandler = [&helper](const QString &deviceName, int brightness) -> bool {
++            QVariantMap args;
++            args.insert(u"brightness"_s, brightness);
++            if (!deviceName.isEmpty()) {
++                args.insert(u"device"_s, deviceName);
++            }
++            return !helper.setbrightness(args).failed();
++        };
++    }
++
++private Q_SLOTS:
++    void testLaptopWithStudioDisplay()
++    {
++        MockSysfs sysfs;
++        QVERIFY(sysfs.isValid());
++
++        const QByteArray studioEdid = makeValidEdid("StudioDisplay", 0x12345678, true);
++        const QString panelPath = sysfs.addPlatformBacklight(u"apple-panel-bl"_s, u"platform"_s, 250, 500);
++        const QString extPath = sysfs.addConnectorBacklight(u"card1-DP-3"_s, u"dcp-DP-3-bl"_s, 999, 1000, studioEdid);
++
++        BacklightHelper helper(sysfs.root());
++        QCOMPARE(helper.brightness({}).failed(), false);
++        QCOMPARE(helper.brightness({}).data().value(u"brightness"_s).toInt(), 250);
++        QCOMPARE(helper.brightnessmax({}).data().value(u"brightnessmax"_s).toInt(), 500);
++        QVERIFY(helper.syspath({}).data().value(u"syspath"_s).toString().endsWith(u"apple-panel-bl"_s));
++
++        const QVariantMap extArgs{{u"device"_s, u"dcp-DP-3-bl"_s}};
++        QCOMPARE(helper.brightness(extArgs).failed(), false);
++        QCOMPARE(helper.brightness(extArgs).data().value(u"brightness"_s).toInt(), 999);
++        QCOMPARE(helper.brightnessmax(extArgs).data().value(u"brightnessmax"_s).toInt(), 1000);
++        QVERIFY(helper.syspath(extArgs).data().value(u"syspath"_s).toString().endsWith(u"dcp-DP-3-bl"_s));
++
++        BacklightDetector detector;
++        wireDetectorToHelper(detector, helper, sysfs.root());
++
++        QSignalSpy finishedSpy(&detector, &DisplayBrightnessDetector::detectionFinished);
++        detector.detect();
++
++        QCOMPARE(finishedSpy.count(), 1);
++        QCOMPARE(finishedSpy.at(0).at(0).toBool(), true);
++
++        const QList<DisplayBrightness *> displays = detector.displays();
++        QCOMPARE(displays.size(), 2);
++
++        DisplayBrightness *internal = displays[0];
++        DisplayBrightness *external = displays[1];
++
++        QCOMPARE(internal->id(), u"display"_s);
++        QCOMPARE(internal->isInternal(), true);
++        QVERIFY(!internal->edidData().has_value());
++        QCOMPARE(internal->knownSafeMinBrightness(), 1);
++        QCOMPARE(internal->maxBrightness(), 500);
++        QCOMPARE(internal->brightness(), 250);
++
++        QCOMPARE(external->id(), u"backlight:dcp-DP-3-bl"_s);
++        QCOMPARE(external->isInternal(), false);
++        QCOMPARE(external->usesDdcCi(), false);
++        QVERIFY(external->edidData().has_value());
++        QCOMPARE(*external->edidData(), studioEdid);
++        QVERIFY2(external->label().contains(u"StudioDisplay"_s), qPrintable(external->label()));
++        QCOMPARE(external->knownSafeMinBrightness(), 0);
++        QCOMPARE(external->maxBrightness(), 1000);
++        QCOMPARE(external->brightness(), 999);
++
++        // Independent brightness writes
++        internal->setBrightness(150);
++        QCOMPARE(readFile(panelPath + u"/brightness"_s).trimmed(), QByteArray("150"));
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("999"));
++
++        external->setBrightness(350);
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("350"));
++        QCOMPARE(readFile(panelPath + u"/brightness"_s).trimmed(), QByteArray("150"));
++
++        external->setBrightness(0);
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("0"));
++
++        // Self-initiated write settles without emitting externalBrightnessChangeObserved
++        auto *extBacklight = static_cast<BacklightBrightness *>(external);
++        QSignalSpy extChangeSpy(external, &DisplayBrightness::externalBrightnessChangeObserved);
++        extBacklight->handleObservedBrightness(0, 1000);
++        QCOMPARE(extChangeSpy.count(), 0);
++
++        // External brightness change observed (e.g. brightnessctl)
++        extBacklight->handleObservedBrightness(650, 1000);
++        QCOMPARE(extChangeSpy.count(), 1);
++        QCOMPARE(extChangeSpy.at(0).at(1).toInt(), 650);
++        QCOMPARE(external->brightness(), 650);
++        QCOMPARE(internal->brightness(), 150);
++    }
++
++    void testDesktopMacWithStudioDisplayOnly()
++    {
++        MockSysfs sysfs;
++        QVERIFY(sysfs.isValid());
++
++        const QByteArray studioEdid = makeValidEdid("StudioDisplay", 0xabcdef01, true);
++        const QString extPath = sysfs.addConnectorBacklight(u"card1-DP-3"_s, u"dcp-DP-3-bl"_s, 800, 1000, studioEdid);
++
++        BacklightHelper helper(sysfs.root());
++        // Must NOT misclassify dcp-DP-3-bl as internal backlight
++        QVERIFY(helper.brightness({}).failed());
++        QVERIFY(helper.brightnessmax({}).failed());
++        QVERIFY(helper.syspath({}).failed());
++        QVERIFY(helper.setbrightness({{u"brightness"_s, 200}}).failed());
++
++        // Explicit external control must still succeed even with no internal backlight
++        QVERIFY(!helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, 420}}).failed());
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("420"));
++
++        BacklightDetector detector;
++        wireDetectorToHelper(detector, helper, sysfs.root());
++
++        QSignalSpy finishedSpy(&detector, &DisplayBrightnessDetector::detectionFinished);
++        detector.detect();
++
++        QCOMPARE(finishedSpy.count(), 1);
++        QCOMPARE(finishedSpy.at(0).at(0).toBool(), true);
++
++        const QList<DisplayBrightness *> displays = detector.displays();
++        QCOMPARE(displays.size(), 1);
++        QCOMPARE(displays[0]->id(), u"backlight:dcp-DP-3-bl"_s);
++        QCOMPARE(displays[0]->isInternal(), false);
++        QVERIFY(displays[0]->edidData().has_value());
++        QCOMPARE(*displays[0]->edidData(), studioEdid);
++        QCOMPARE(displays[0]->brightness(), 420);
++        QCOMPARE(displays[0]->maxBrightness(), 1000);
++
++        displays[0]->setBrightness(555);
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("555"));
++    }
++
++    void testInternalOnlyAndStandardLaptop()
++    {
++        // Case 1: Apple laptop with built-in panel only
++        {
++            MockSysfs sysfs;
++            QVERIFY(sysfs.isValid());
++            sysfs.addPlatformBacklight(u"apple-panel-bl"_s, u"platform"_s, 300, 500);
++
++            BacklightHelper helper(sysfs.root());
++            BacklightDetector detector;
++            wireDetectorToHelper(detector, helper, sysfs.root());
++            detector.detect();
++
++            const QList<DisplayBrightness *> displays = detector.displays();
++            QCOMPARE(displays.size(), 1);
++            QCOMPARE(displays[0]->id(), u"display"_s);
++            QCOMPARE(displays[0]->isInternal(), true);
++            QVERIFY(!displays[0]->edidData().has_value());
++            QCOMPARE(displays[0]->knownSafeMinBrightness(), 1);
++        }
++
++        // Case 2: Standard PC laptop with raw intel_backlight parented under card0-eDP-1
++        {
++            MockSysfs sysfs;
++            QVERIFY(sysfs.isValid());
++            const QByteArray panelEdid = makeValidEdid("Internal Panel", 0x11111111, false);
++            const QString edpBl = sysfs.addConnectorBacklight(u"card0-eDP-1"_s, u"intel_backlight"_s, 500, 1000, panelEdid);
++
++            QVERIFY(!BacklightSysfs::isExternalConnectorBacklight(edpBl));
++            QVERIFY(BacklightSysfs::enumerateExternalConnectorBacklights(sysfs.root()).isEmpty());
++
++            BacklightHelper helper(sysfs.root());
++            QVERIFY(!helper.brightness({}).failed());
++            QVERIFY(helper.syspath({}).data().value(u"syspath"_s).toString().endsWith(u"intel_backlight"_s));
++
++            BacklightDetector detector;
++            wireDetectorToHelper(detector, helper, sysfs.root());
++            detector.detect();
++
++            const QList<DisplayBrightness *> displays = detector.displays();
++            QCOMPARE(displays.size(), 1);
++            QCOMPARE(displays[0]->id(), u"display"_s);
++            QCOMPARE(displays[0]->isInternal(), true);
++            QVERIFY(!displays[0]->edidData().has_value());
++        }
++
++        // Case 3: Connector name classification (internal/virtual vs external)
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"eDP-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"LVDS-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"DSI-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"DPI-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"SPI-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"Virtual-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"Writeback-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"Unknown-1"));
++        QVERIFY(!BacklightSysfs::isExternalDrmConnectorName(u"DP-"));
++
++        QVERIFY(BacklightSysfs::isExternalDrmConnectorName(u"DP-3"));
++        QVERIFY(BacklightSysfs::isExternalDrmConnectorName(u"HDMI-A-1"));
++        QVERIFY(BacklightSysfs::isExternalDrmConnectorName(u"DVI-D-1"));
++        QVERIFY(BacklightSysfs::isExternalDrmConnectorName(u"VGA-1"));
++        QVERIFY(BacklightSysfs::isExternalDrmConnectorName(u"USB-1"));
++    }
++
++    void testKAuthHelperSecurity()
++    {
++        MockSysfs sysfs;
++        QVERIFY(sysfs.isValid());
++
++        const QByteArray studioEdid = makeValidEdid("StudioDisplay", 0x22222222, true);
++        sysfs.addPlatformBacklight(u"apple-panel-bl"_s, u"platform"_s, 250, 500);
++        const QString extPath = sysfs.addConnectorBacklight(u"card1-DP-3"_s, u"dcp-DP-3-bl"_s, 700, 1000, studioEdid);
++        // Unselected raw non-connector backlight (must not be writable via device param while platform is active)
++        const QString rawUnusedPath = sysfs.addPlatformBacklight(u"raw-unused-bl"_s, u"raw"_s, 50, 100);
++
++        // Symlink outside sysfs attempting escape
++        const QString outsideTargetDir = sysfs.outsideDir() + u"/victim"_s;
++        writeFile(outsideTargetDir + u"/type"_s, "raw\n");
++        writeFile(outsideTargetDir + u"/brightness"_s, "SAFE\n");
++        writeFile(outsideTargetDir + u"/max_brightness"_s, "1000\n");
++        QFile::link(outsideTargetDir, sysfs.root() + u"/class/backlight/escape-bl"_s);
++
++        BacklightHelper helper(sysfs.root());
++
++        const QList<QVariant> badDevices = {
++            QVariant(u""_s),
++            QVariant(u"."_s),
++            QVariant(u".."_s),
++            QVariant(u"../apple-panel-bl"_s),
++            QVariant(u"../../etc/passwd"_s),
++            QVariant(u"/etc/passwd"_s),
++            QVariant(u"/sys/class/backlight/dcp-DP-3-bl"_s),
++            QVariant(u"dcp-DP-3-bl/../../evil"_s),
++            QVariant(u"dcp-DP-3-bl\\evil"_s),
++            QVariant(QString::fromLatin1("dcp-DP-3-bl\0evil", 16)),
++            QVariant(u"nonexistent-bl"_s),
++            QVariant(u"escape-bl"_s),
++            QVariant(u"raw-unused-bl"_s),
++            QVariant(42),
++        };
++
++        for (const QVariant &bad : badDevices) {
++            QVERIFY2(helper.brightness({{u"device"_s, bad}}).failed(), qPrintable(u"brightness accepted: "_s + bad.toString()));
++            QVERIFY2(helper.brightnessmax({{u"device"_s, bad}}).failed(), qPrintable(u"brightnessmax accepted: "_s + bad.toString()));
++            QVERIFY2(helper.syspath({{u"device"_s, bad}}).failed(), qPrintable(u"syspath accepted: "_s + bad.toString()));
++            QVERIFY2(helper.setbrightness({{u"device"_s, bad}, {u"brightness"_s, 10}}).failed(),
++                     qPrintable(u"setbrightness accepted: "_s + bad.toString()));
++        }
++
++        // Victim file and unused backlight must remain completely untouched
++        QCOMPARE(readFile(outsideTargetDir + u"/brightness"_s), QByteArray("SAFE\n"));
++        QCOMPARE(readFile(rawUnusedPath + u"/brightness"_s).trimmed(), QByteArray("50"));
++
++        // Out-of-bounds and non-integer brightness values must be rejected
++        QVERIFY(helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, -1}}).failed());
++        QVERIFY(helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, 1001}}).failed());
++        QVERIFY(helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, u"notanint"_s}}).failed());
++        QCOMPARE(readFile(extPath + u"/brightness"_s).trimmed(), QByteArray("700"));
++
++        // Replace brightness attribute with a symlink pointing outside sysfs: O_NOFOLLOW must reject it
++        const QString symlinkVictim = sysfs.outsideDir() + u"/symlink_victim"_s;
++        writeFile(symlinkVictim, "UNTOUCHED\n");
++        QFile::remove(extPath + u"/brightness"_s);
++        QVERIFY(QFile::link(symlinkVictim, extPath + u"/brightness"_s));
++
++        QVERIFY(helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, 250}}).failed());
++        QCOMPARE(readFile(symlinkVictim), QByteArray("UNTOUCHED\n"));
++    }
++
++    void testHotplugAddRemoveAndLateEdid()
++    {
++        MockSysfs sysfs;
++        QVERIFY(sysfs.isValid());
++
++        sysfs.addPlatformBacklight(u"apple-panel-bl"_s, u"platform"_s, 300, 500);
++
++        BacklightHelper helper(sysfs.root());
++        BacklightDetector detector;
++        wireDetectorToHelper(detector, helper, sysfs.root());
++        detector.detect();
++
++        QCOMPARE(detector.displays().size(), 1);
++
++        QSignalSpy changedSpy(&detector, &DisplayBrightnessDetector::displaysChanged);
++
++        // Step 1: Hotplug Studio Display BEFORE connector EDID is populated
++        sysfs.addConnectorBacklight(u"card1-DP-3"_s, u"dcp-DP-3-bl"_s, 900, 1000, QByteArray());
++        detector.refreshExternalDisplays(true);
++        QCOMPARE(detector.displays().size(), 1);
++        QCOMPARE(changedSpy.count(), 0);
++        QVERIFY(detector.m_edidRetryTimer.isActive());
++
++        // Step 2: EDID becomes available (KWin get_modes / retry)
++        const QByteArray edidA = makeValidEdid("StudioDisplay", 0xaaaa0001, true);
++        sysfs.updateConnectorEdid(u"card1-DP-3"_s, edidA);
++        detector.onEdidRetryTimeout();
++
++        QCOMPARE(changedSpy.count(), 1);
++        QVERIFY(!detector.m_edidRetryTimer.isActive());
++        QCOMPARE(detector.displays().size(), 2);
++        DisplayBrightness *firstExternal = detector.displays()[1];
++        QCOMPARE(*firstExternal->edidData(), edidA);
++
++        // Resident helper created BEFORE hotplug must allow writing the newly hotplugged device
++        firstExternal->setBrightness(450);
++        QCOMPARE(helper.brightness({{u"device"_s, u"dcp-DP-3-bl"_s}}).data().value(u"brightness"_s).toInt(), 450);
++
++        // Step 3: Monitor swapped on same DP-3 connector -> EDID changes -> object replaced cleanly
++        const QByteArray edidB = makeValidEdid("ProDisplayXDR", 0xbbbb0002, true);
++        sysfs.updateConnectorEdid(u"card1-DP-3"_s, edidB);
++        detector.refreshExternalDisplays(true);
++
++        QCOMPARE(changedSpy.count(), 2);
++        QCOMPARE(detector.displays().size(), 2);
++        QCOMPARE(*detector.displays()[1]->edidData(), edidB);
++        QVERIFY2(detector.displays()[1]->label().contains(u"ProDisplayXDR"_s), qPrintable(detector.displays()[1]->label()));
++
++        // Step 4: Unplug Studio Display -> removed cleanly, object stays alive during displaysChanged()
++        DisplayBrightness *aboutToBeRemoved = detector.displays()[1];
++        bool aliveDuringSignal = false;
++        connect(&detector, &DisplayBrightnessDetector::displaysChanged, this, [&]() {
++            aliveDuringSignal = (aboutToBeRemoved->id() == u"backlight:dcp-DP-3-bl"_s);
++        });
++        QSignalSpy destroyedSpy(aboutToBeRemoved, &QObject::destroyed);
++
++        sysfs.removeBacklight(u"dcp-DP-3-bl"_s);
++        detector.refreshExternalDisplays(true);
++
++        QCOMPARE(changedSpy.count(), 3);
++        QVERIFY(aliveDuringSignal);
++        QCOMPARE(destroyedSpy.count(), 1);
++        QCOMPARE(detector.displays().size(), 1);
++        QCOMPARE(detector.displays()[0]->id(), u"display"_s);
++
++        // Resident helper must reject the unplugged device immediately
++        QVERIFY(helper.setbrightness({{u"device"_s, u"dcp-DP-3-bl"_s}, {u"brightness"_s, 300}}).failed());
++
++        // Step 5: Disconnected connector status suppresses stale EDID
++        sysfs.addConnectorBacklight(u"card1-DP-5"_s, u"dcp-DP-5-bl"_s, 500, 1000, edidA, u"disconnected"_s, u"disabled"_s);
++        QVERIFY(!BacklightSysfs::readExternalConnectorEdid(sysfs.root() + u"/class/backlight/dcp-DP-5-bl"_s).has_value());
++        detector.refreshExternalDisplays(true);
++        QCOMPARE(detector.displays().size(), 1);
++    }
++
++    void testKWinAssignBrightnessDevicesContract()
++    {
++        // Mirrors KWin Workspace::assignBrightnessDevices() and ExternalBrightnessDeviceV1 wire encoding
++        struct MockKWinOutput {
++            QString name;
++            bool isInternal = false;
++            bool allowDdcCi = false;
++            QByteArray rawEdid;
++            DisplayBrightness *assigned = nullptr;
++        };
++
++        auto runKWinAssign = [](QList<MockKWinOutput> &outputs, const QList<DisplayBrightness *> &devices) {
++            QList<MockKWinOutput *> candidates;
++            for (MockKWinOutput &out : outputs) {
++                out.assigned = nullptr;
++                candidates.append(&out);
++            }
++            for (DisplayBrightness *dev : devices) {
++                // Wire round-trip matching ExternalBrightnessControl -> ExternalBrightnessDeviceV1
++                const QByteArray wireEdid = dev->edidData().has_value()
++                    ? QByteArray::fromBase64(dev->edidData()->toBase64())
++                    : QByteArray();
++
++                const auto it = std::ranges::find_if(candidates, [&](MockKWinOutput *output) {
++                    if (output->isInternal != dev->isInternal()) {
++                        return false;
++                    }
++                    if (!output->allowDdcCi && dev->usesDdcCi()) {
++                        return false;
++                    }
++                    if (output->isInternal) {
++                        return true;
++                    }
++                    return !output->rawEdid.isEmpty() && !wireEdid.isEmpty() && output->rawEdid.startsWith(wireEdid);
++                });
++                if (it != candidates.end()) {
++                    (*it)->assigned = dev;
++                    candidates.erase(it);
++                }
++            }
++        };
++
++        MockSysfs sysfs;
++        QVERIFY(sysfs.isValid());
++
++        const QByteArray studio1Edid = makeValidEdid("StudioDisplay", 0x10000001, true);
++        const QByteArray studio2Edid = makeValidEdid("StudioDisplay", 0x20000002, true);
++        sysfs.addPlatformBacklight(u"apple-panel-bl"_s, u"platform"_s, 200, 500);
++        sysfs.addConnectorBacklight(u"card1-DP-3"_s, u"dcp-DP-3-bl"_s, 600, 1000, studio1Edid);
++        sysfs.addConnectorBacklight(u"card1-DP-4"_s, u"dcp-DP-4-bl"_s, 750, 1000, studio2Edid);
++
++        BacklightHelper helper(sysfs.root());
++        BacklightDetector detector;
++        wireDetectorToHelper(detector, helper, sysfs.root());
++        detector.detect();
++
++        const QList<DisplayBrightness *> devices = detector.displays();
++        QCOMPARE(devices.size(), 3);
++
++        QList<MockKWinOutput> outputs = {
++            {.name = u"eDP-1"_s, .isInternal = true, .allowDdcCi = false, .rawEdid = {}},
++            {.name = u"DP-4"_s, .isInternal = false, .allowDdcCi = false, .rawEdid = studio2Edid},
++            {.name = u"DP-3"_s, .isInternal = false, .allowDdcCi = false, .rawEdid = studio1Edid},
++        };
++
++        runKWinAssign(outputs, devices);
++
++        QVERIFY(outputs[0].assigned != nullptr);
++        QCOMPARE(outputs[0].assigned->id(), u"display"_s);
++        QVERIFY(outputs[1].assigned != nullptr);
++        QCOMPARE(outputs[1].assigned->id(), u"backlight:dcp-DP-4-bl"_s);
++        QVERIFY(outputs[2].assigned != nullptr);
++        QCOMPARE(outputs[2].assigned->id(), u"backlight:dcp-DP-3-bl"_s);
++
++        // Verify label fallback to connector name when EDID has unknown vendor & empty name
++        QByteArray minimalEdid = makeValidEdid(QByteArray(), 0x30000003, false);
++        minimalEdid[8] = 0;
++        minimalEdid[9] = 0;
++        unsigned int sum = 0;
++        for (int i = 0; i < 127; ++i) {
++            sum += static_cast<unsigned char>(minimalEdid[i]);
++        }
++        minimalEdid[127] = static_cast<char>((256 - (sum & 0xff)) & 0xff);
++        sysfs.addConnectorBacklight(u"card1-DP-6"_s, u"dcp-DP-6-bl"_s, 400, 1000, minimalEdid);
++        detector.refreshExternalDisplays(true);
++        const QList<DisplayBrightness *> updatedDevices = detector.displays();
++        const auto dp6It = std::ranges::find_if(updatedDevices, [](DisplayBrightness *d) {
++            return d->id() == u"backlight:dcp-DP-6-bl"_s;
++        });
++        QVERIFY(dp6It != updatedDevices.end());
++        QCOMPARE((*dp6It)->label(), u"DP-6"_s);
++    }
++};
++
++QTEST_GUILESS_MAIN(BacklightExternalTest)
++#include "backlightexternaltest.moc"
+diff --git a/daemon/CMakeLists.txt b/daemon/CMakeLists.txt
+index 7fb0b81..5a7c064 100644
+--- a/daemon/CMakeLists.txt
++++ b/daemon/CMakeLists.txt
+@@ -37,6 +37,11 @@ set(powerdevilcore_SRCS
+     controllers/displaymatch.h
+ )
+ 
++if (NOT CMAKE_SYSTEM_NAME STREQUAL FreeBSD)
++    list(APPEND powerdevilcore_SRCS
++        controllers/backlightsysfs_linux.cpp controllers/backlightsysfs_linux.h)
++endif()
++
+ add_library(powerdevil_log_static STATIC)
+ set_property(TARGET powerdevil_log_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+ target_link_libraries(powerdevil_log_static Qt::Core)
+@@ -153,7 +158,9 @@ set(backlighthelpers_SRCS ${CMAKE_BINARY_DIR}/daemon/powerdevil_debug.cpp)
+ if (CMAKE_SYSTEM_NAME STREQUAL FreeBSD)
+     list(APPEND backlighthelpers_SRCS controllers/backlighthelper_freebsd.cpp controllers/backlighthelper_freebsd.h)
+ else()
+-    list(APPEND backlighthelpers_SRCS controllers/backlighthelper_linux.cpp controllers/backlighthelper_linux.h)
++    list(APPEND backlighthelpers_SRCS
++        controllers/backlighthelper_linux.cpp controllers/backlighthelper_linux.h
++        controllers/backlightsysfs_linux.cpp controllers/backlightsysfs_linux.h)
+ endif()
+ 
+ add_executable(backlighthelper ${backlighthelpers_SRCS})
+diff --git a/daemon/controllers/backlightbrightness.cpp b/daemon/controllers/backlightbrightness.cpp
+index b2a544b..be8be8c 100644
+--- a/daemon/controllers/backlightbrightness.cpp
++++ b/daemon/controllers/backlightbrightness.cpp
+@@ -15,7 +15,6 @@
+ 
+ #include <QDebug>
+ #include <QFileInfo>
+-#include <QTimer>
+ 
+ #include <KAuth/Action>
+ #include <KAuth/ActionReply>
+@@ -23,17 +22,67 @@
+ #include <KAuth/HelperSupport>
+ #include <KLocalizedString>
+ 
++#ifndef Q_OS_FREEBSD
++#include <KScreen/EDID>
++
++#include "backlightsysfs_linux.h"
++#include "udevqt.h"
++#endif
++
++#include <algorithm>
++#include <array>
++#include <chrono>
+ #include <memory> // std::shared_ptr
+ 
+-#include "udevqt.h"
+-
+ using namespace Qt::StringLiterals;
++using namespace std::chrono_literals;
+ 
+ inline constexpr QLatin1StringView HELPER_ID("org.kde.powerdevil.backlighthelper");
+ 
++#ifndef Q_OS_FREEBSD
++namespace
++{
++
++constexpr std::array<std::chrono::milliseconds, 4> s_edidRetryIntervals = {250ms, 500ms, 1000ms, 2000ms};
++
++QString externalDisplayLabel(const QByteArray &edidData, const QString &connectorName, const QString &deviceName)
++{
++    KScreen::Edid edid(edidData);
++    if (edid.isValid() && (!edid.vendor().isEmpty() || !edid.name().isEmpty())) {
++        return i18nc("Display label: vendor + product name", "%1 %2", edid.vendor(), edid.name()).simplified();
++    }
++    if (!connectorName.isEmpty()) {
++        return connectorName;
++    }
++    return deviceName;
++}
++
++} // namespace
++#endif
++
+ BacklightDetector::BacklightDetector(QObject *parent)
+     : DisplayBrightnessDetector(parent)
+ {
++#ifndef Q_OS_FREEBSD
++    m_edidRetryTimer.setSingleShot(true);
++    connect(&m_edidRetryTimer, &QTimer::timeout, this, &BacklightDetector::onEdidRetryTimeout);
++#endif
++}
++
++void BacklightDetector::finishDetection(std::unique_ptr<BacklightBrightness> internalDisplay, std::shared_ptr<BacklightBrightness> deleteOld)
++{
++    Q_UNUSED(deleteOld);
++    m_display = std::move(internalDisplay);
++#ifndef Q_OS_FREEBSD
++    if (m_display) {
++        m_display->m_testSetBrightnessHandler = m_testSetBrightnessHandler;
++    }
++    std::vector<std::unique_ptr<BacklightBrightness>> deletedExternal;
++    updateExternalDisplays(deletedExternal);
++    ensureUdevMonitor();
++    m_initialDetectionDone = true;
++#endif
++    Q_EMIT detectionFinished(!displays().isEmpty());
+ }
+ 
+ void BacklightDetector::detect()
+@@ -43,14 +92,35 @@ void BacklightDetector::detect()
+     }
+     std::shared_ptr<BacklightBrightness> deleteOld(m_display.release());
+ 
++#ifndef Q_OS_FREEBSD
++    m_initialDetectionDone = false;
++    m_edidRetryTimer.stop();
++    m_edidRetryAttempt = 0;
++
++    if (m_testInternalDetectHandler) {
++        std::unique_ptr<BacklightBrightness> internalDisplay;
++        if (const auto info = m_testInternalDetectHandler(); info.has_value() && info->maxBrightness > 0) {
++            QString syspath = QFileInfo(info->syspath).canonicalFilePath();
++            if (syspath.isEmpty()) {
++                syspath = QFileInfo(info->syspath).symLinkTarget();
++            }
++            if (syspath.isEmpty()) {
++                syspath = info->syspath;
++            }
++            internalDisplay.reset(new BacklightBrightness(info->brightness, info->maxBrightness, syspath));
++        }
++        finishDetection(std::move(internalDisplay), std::move(deleteOld));
++        return;
++    }
++#endif
++
+     KAuth::Action brightnessAction(u"org.kde.powerdevil.backlighthelper.brightness"_s);
+     brightnessAction.setHelperId(HELPER_ID);
+     KAuth::ExecuteJob *brightnessJob = brightnessAction.execute();
+     connect(brightnessJob, &KJob::result, this, [this, brightnessJob, deleteOld = std::move(deleteOld)] {
+         if (brightnessJob->error()) {
+-            qCWarning(POWERDEVIL) << "org.kde.powerdevil.backlighthelper.brightness failed" << brightnessJob->error();
+-            qCDebug(POWERDEVIL) << brightnessJob->errorText();
+-            Q_EMIT detectionFinished(false);
++            qCDebug(POWERDEVIL) << "org.kde.powerdevil.backlighthelper.brightness failed" << brightnessJob->error() << brightnessJob->errorText();
++            finishDetection(nullptr, std::move(deleteOld));
+             return;
+         }
+         int cachedBrightness = brightnessJob->data()[u"brightness"_s].toInt();
+@@ -62,7 +132,7 @@ void BacklightDetector::detect()
+             if (brightnessMaxJob->error()) {
+                 qCWarning(POWERDEVIL) << "org.kde.powerdevil.backlighthelper.brightnessmax failed" << brightnessMaxJob->error();
+                 qCDebug(POWERDEVIL) << brightnessMaxJob->errorText();
+-                Q_EMIT detectionFinished(false);
++                finishDetection(nullptr, std::move(deleteOld));
+                 return;
+             }
+             int maxBrightness = brightnessMaxJob->data()[u"brightnessmax"_s].toInt();
+@@ -71,27 +141,32 @@ void BacklightDetector::detect()
+             // FreeBSD doesn't have the sysfs interface that the bits below expect;
+             // the sysfs calls always fail, leading to detectionFinished(false) emission.
+             // Skip that command and carry on with the information that we do have.
++            std::unique_ptr<BacklightBrightness> internalDisplay;
+             if (maxBrightness > 0) {
+-                m_display.reset(new BacklightBrightness(cachedBrightness, maxBrightness, QString()));
++                internalDisplay.reset(new BacklightBrightness(cachedBrightness, maxBrightness, QString()));
+             }
+-            Q_EMIT detectionFinished(m_display != nullptr);
++            finishDetection(std::move(internalDisplay), std::move(deleteOld));
+ #else
+             KAuth::Action syspathAction(u"org.kde.powerdevil.backlighthelper.syspath"_s);
+             syspathAction.setHelperId(HELPER_ID);
+-            KAuth::ExecuteJob* syspathJob = syspathAction.execute();
++            KAuth::ExecuteJob *syspathJob = syspathAction.execute();
+             connect(syspathJob, &KJob::result, this, [this, syspathJob, cachedBrightness, maxBrightness, deleteOld = std::move(deleteOld)] {
+                 if (syspathJob->error()) {
+                     qCWarning(POWERDEVIL) << "org.kde.powerdevil.backlighthelper.syspath failed" << syspathJob->error();
+                     qCDebug(POWERDEVIL) << syspathJob->errorText();
+-                    Q_EMIT detectionFinished(false);
++                    finishDetection(nullptr, std::move(deleteOld));
+                     return;
+                 }
++                std::unique_ptr<BacklightBrightness> internalDisplay;
+                 if (maxBrightness > 0) {
+-                    QString syspath = syspathJob->data()[u"syspath"_s].toString();
+-                    syspath = QFileInfo(syspath).symLinkTarget();
+-                    m_display.reset(new BacklightBrightness(cachedBrightness, maxBrightness, syspath));
++                    const QString rawSyspath = syspathJob->data()[u"syspath"_s].toString();
++                    QString syspath = QFileInfo(rawSyspath).canonicalFilePath();
++                    if (syspath.isEmpty()) {
++                        syspath = QFileInfo(rawSyspath).symLinkTarget();
++                    }
++                    internalDisplay.reset(new BacklightBrightness(cachedBrightness, maxBrightness, syspath));
+                 }
+-                Q_EMIT detectionFinished(m_display != nullptr);
++                finishDetection(std::move(internalDisplay), std::move(deleteOld));
+             });
+             syspathJob->start();
+ #endif
+@@ -103,26 +178,187 @@ void BacklightDetector::detect()
+ 
+ QList<DisplayBrightness *> BacklightDetector::displays() const
+ {
+-    return m_display ? QList<DisplayBrightness *>(1, m_display.get()) : QList<DisplayBrightness *>();
++    QList<DisplayBrightness *> result;
++    if (m_display) {
++        result.append(m_display.get());
++    }
++#ifndef Q_OS_FREEBSD
++    for (const auto &[deviceName, display] : m_externalDisplays) {
++        Q_UNUSED(deviceName);
++        result.append(display.get());
++    }
++#endif
++    return result;
+ }
+ 
++#ifndef Q_OS_FREEBSD
++void BacklightDetector::ensureUdevMonitor()
++{
++    if (!m_enableUdevMonitor || m_udevClient) {
++        return;
++    }
++
++    m_udevClient = new UdevQt::Client(QStringList{u"backlight"_s, u"drm"_s}, this);
++    connect(m_udevClient, &UdevQt::Client::deviceAdded, this, &BacklightDetector::onUdevDeviceAdded);
++    connect(m_udevClient, &UdevQt::Client::deviceRemoved, this, &BacklightDetector::onUdevDeviceRemoved);
++    connect(m_udevClient, &UdevQt::Client::deviceChanged, this, &BacklightDetector::onUdevDeviceChanged);
++}
++
++void BacklightDetector::scheduleEdidRetryIfNeeded(bool anyMissingEdid)
++{
++    if (!anyMissingEdid) {
++        m_edidRetryTimer.stop();
++        m_edidRetryAttempt = 0;
++        return;
++    }
++
++    if (!m_edidRetryTimer.isActive() && m_edidRetryAttempt < s_edidRetryIntervals.size()) {
++        m_edidRetryTimer.start(s_edidRetryIntervals[m_edidRetryAttempt]);
++        ++m_edidRetryAttempt;
++    }
++}
++
++bool BacklightDetector::updateExternalDisplays(std::vector<std::unique_ptr<BacklightBrightness>> &deletedAfterEmit)
++{
++    const QList<BacklightSysfs::ExternalBacklightInfo> detected = BacklightSysfs::enumerateExternalConnectorBacklights(m_sysfsRoot);
++
++    std::map<QString, std::unique_ptr<BacklightBrightness>> nextExternalDisplays;
++    bool changed = false;
++    bool anyMissingEdid = false;
++
++    for (const BacklightSysfs::ExternalBacklightInfo &info : detected) {
++        if (info.maxBrightness <= 0 || info.brightness < 0) {
++            continue;
++        }
++        if (!info.edid.has_value()) {
++            anyMissingEdid = true;
++            continue;
++        }
++
++        const auto existingIt = m_externalDisplays.find(info.deviceName);
++        if (existingIt != m_externalDisplays.end()) {
++            BacklightBrightness *existing = existingIt->second.get();
++            if (existing->m_syspath == info.syspath && existing->m_maxBrightness == info.maxBrightness && existing->m_edidData == info.edid) {
++                nextExternalDisplays.emplace(info.deviceName, std::move(existingIt->second));
++                m_externalDisplays.erase(existingIt);
++                continue;
++            }
++        }
++
++        const int clampedBrightness = std::clamp(info.brightness, 0, info.maxBrightness);
++        const QString label = externalDisplayLabel(*info.edid, info.connectorName, info.deviceName);
++        std::unique_ptr<BacklightBrightness> display(
++            new BacklightBrightness(clampedBrightness, info.maxBrightness, info.syspath, info.deviceName, label, *info.edid));
++        display->m_testSetBrightnessHandler = m_testSetBrightnessHandler;
++        nextExternalDisplays.emplace(info.deviceName, std::move(display));
++        changed = true;
++    }
++
++    for (auto &[deviceName, staleDisplay] : m_externalDisplays) {
++        Q_UNUSED(deviceName);
++        if (staleDisplay) {
++            deletedAfterEmit.push_back(std::move(staleDisplay));
++            changed = true;
++        }
++    }
++
++    m_externalDisplays = std::move(nextExternalDisplays);
++    scheduleEdidRetryIfNeeded(anyMissingEdid);
++    return changed;
++}
++
++void BacklightDetector::refreshExternalDisplays(bool emitChanged)
++{
++    std::vector<std::unique_ptr<BacklightBrightness>> deletedAfterEmit;
++    const bool changed = updateExternalDisplays(deletedAfterEmit);
++    if (changed && emitChanged && m_initialDetectionDone) {
++        Q_EMIT displaysChanged();
++    }
++}
++
++void BacklightDetector::onUdevDeviceAdded(const UdevQt::Device &device)
++{
++    if (device.subsystem() != u"backlight"_s) {
++        return;
++    }
++    m_edidRetryAttempt = 0;
++    refreshExternalDisplays(true);
++}
++
++void BacklightDetector::onUdevDeviceRemoved(const UdevQt::Device &device)
++{
++    if (device.subsystem() != u"backlight"_s) {
++        return;
++    }
++
++    std::vector<std::unique_ptr<BacklightBrightness>> deletedAfterEmit;
++    bool changed = false;
++
++    if (m_display && !m_display->m_syspath.isEmpty() && m_display->m_syspath == device.sysfsPath()) {
++        deletedAfterEmit.push_back(std::move(m_display));
++        changed = true;
++    }
++
++    changed |= updateExternalDisplays(deletedAfterEmit);
++
++    if (changed && m_initialDetectionDone) {
++        Q_EMIT displaysChanged();
++    }
++}
++
++void BacklightDetector::onUdevDeviceChanged(const UdevQt::Device &device)
++{
++    const QString subsystem = device.subsystem();
++    if (subsystem == u"backlight"_s) {
++        if (m_display && !m_display->m_syspath.contains(QLatin1String("/leds/"))) {
++            m_display->onDeviceChanged(device);
++        }
++        for (const auto &[deviceName, display] : m_externalDisplays) {
++            Q_UNUSED(deviceName);
++            display->onDeviceChanged(device);
++        }
++    } else if (subsystem == u"drm"_s) {
++        m_edidRetryAttempt = 0;
++        refreshExternalDisplays(true);
++    }
++}
++
++void BacklightDetector::onEdidRetryTimeout()
++{
++    refreshExternalDisplays(true);
++}
++#endif
++
+ BacklightBrightness::BacklightBrightness(int observedBrightness, int maxBrightness, QString syspath, QObject *parent)
+     : DisplayBrightness(parent)
+-    , m_syspath(syspath)
++    , m_syspath(std::move(syspath))
++    , m_label(i18nc("Display label", "Built-in Screen"))
++    , m_isInternal(true)
++    , m_observedBrightness(observedBrightness)
++    , m_requestedBrightness(observedBrightness)
++    , m_executedBrightness(observedBrightness)
++    , m_maxBrightness(maxBrightness)
++{
++}
++
++BacklightBrightness::BacklightBrightness(int observedBrightness,
++                                         int maxBrightness,
++                                         QString syspath,
++                                         QString deviceName,
++                                         QString label,
++                                         QByteArray edidData,
++                                         QObject *parent)
++    : DisplayBrightness(parent)
++    , m_syspath(std::move(syspath))
++    , m_deviceName(std::move(deviceName))
++    , m_label(std::move(label))
++    , m_edidData(std::move(edidData))
++    , m_isInternal(false)
+     , m_observedBrightness(observedBrightness)
+     , m_requestedBrightness(observedBrightness)
+     , m_executedBrightness(observedBrightness)
+     , m_maxBrightness(maxBrightness)
+ {
+-#ifndef Q_OS_FREEBSD
+-    // Kernel doesn't send uevent for leds-class devices, or at least that's what commit 26a48f9db
+-    // claimed (although the monitored subsystem was already hardcoded to "backlight" then).
+-    // Keep track of backlight devices for changes not initiated by this class.
+-    if (!m_syspath.contains(QLatin1String("/leds/"))) {
+-        UdevQt::Client *client = new UdevQt::Client(QStringList{u"backlight"_s}, this);
+-        connect(client, &UdevQt::Client::deviceChanged, this, &BacklightBrightness::onDeviceChanged);
+-    }
+-#endif
+ }
+ 
+ bool BacklightBrightness::isSupported() const
+@@ -132,15 +368,29 @@ bool BacklightBrightness::isSupported() const
+ 
+ void BacklightBrightness::onDeviceChanged(const UdevQt::Device &device)
+ {
++#ifndef Q_OS_FREEBSD
+     if (device.sysfsPath() != m_syspath) {
+         return;
+     }
+-    int maxBrightness = device.sysfsProperty(u"max_brightness"_s).toInt();
+-    if (maxBrightness <= 0) {
++    bool maxOk = false;
++    const int maxBrightness = device.sysfsProperty(u"max_brightness"_s).toInt(&maxOk);
++    if (!maxOk || maxBrightness <= 0) {
+         return;
+     }
+-    int newBrightness = device.sysfsProperty(u"brightness"_s).toInt();
+-    if (m_observedBrightness == newBrightness) {
++    bool brightnessOk = false;
++    const int newBrightness = device.sysfsProperty(u"brightness"_s).toInt(&brightnessOk);
++    if (!brightnessOk) {
++        return;
++    }
++    handleObservedBrightness(newBrightness, maxBrightness);
++#else
++    Q_UNUSED(device);
++#endif
++}
++
++void BacklightBrightness::handleObservedBrightness(int newBrightness, int maxBrightness)
++{
++    if (maxBrightness <= 0 || m_observedBrightness == newBrightness) {
+         return;
+     }
+     int lastObservedBrightness = m_observedBrightness;
+@@ -181,17 +431,23 @@ void BacklightBrightness::onDeviceChanged(const UdevQt::Device &device)
+ 
+ QString BacklightBrightness::id() const
+ {
+-    // BacklightDetector only ever owns one BacklightBrightness object, so this is necessarily unique
+-    return u"display"_s;
++    if (m_isInternal) {
++        return u"display"_s;
++    }
++    return u"backlight:"_s + m_deviceName;
+ }
+ 
+ QString BacklightBrightness::label() const
+ {
+-    return i18nc("Display label", "Built-in Screen");
++    return m_label;
+ }
+ 
+ int BacklightBrightness::knownSafeMinBrightness() const
+ {
++    if (!m_isInternal) {
++        // External monitors are not known to turn off completely when their brightness goes to 0.
++        return 0;
++    }
+     // Some laptop displays have been known to turn off completely when set to 0.
+     // We could keep lists of model names for displays where this is the case, but that's a lot of
+     // work and still can't guarantee that we won't be wrong with future displays. Use 1 as the
+@@ -242,9 +498,25 @@ void BacklightBrightness::setBrightness(int newBrightness)
+         m_expectedMaxBrightness = qMax(m_observedBrightness, oldExecutedBrightness);
+     }
+ 
++    if (m_testSetBrightnessHandler) {
++        const bool ok = m_testSetBrightnessHandler(m_deviceName, newBrightness);
++        m_isWaitingForKAuthJob = false;
++        if (!ok) {
++            Q_EMIT externalBrightnessChangeObserved(this, m_observedBrightness);
++            return;
++        }
++        if (m_requestedBrightness != m_executedBrightness) {
++            setBrightness(m_requestedBrightness);
++        }
++        return;
++    }
++
+     KAuth::Action action(u"org.kde.powerdevil.backlighthelper.setbrightness"_s);
+     action.setHelperId(HELPER_ID);
+     action.addArgument(u"brightness"_s, newBrightness);
++    if (!m_deviceName.isEmpty()) {
++        action.addArgument(u"device"_s, m_deviceName);
++    }
+     auto *job = action.execute();
+ 
+     connect(job, &KAuth::ExecuteJob::result, this, [this, job] {
+@@ -268,7 +540,12 @@ void BacklightBrightness::setBrightness(int newBrightness)
+ 
+ bool BacklightBrightness::isInternal() const
+ {
+-    return true;
++    return m_isInternal;
++}
++
++std::optional<QByteArray> BacklightBrightness::edidData() const
++{
++    return m_edidData;
+ }
+ 
+ #include "moc_backlightbrightness.cpp"
+diff --git a/daemon/controllers/backlightbrightness.h b/daemon/controllers/backlightbrightness.h
+index 852fd28..74f5581 100644
+--- a/daemon/controllers/backlightbrightness.h
++++ b/daemon/controllers/backlightbrightness.h
+@@ -7,15 +7,22 @@
+ 
+ #pragma once
+ 
++#include <QByteArray>
+ #include <QObject>
+ #include <QString>
++#include <QTimer>
+ 
++#include <functional>
++#include <map>
+ #include <memory> // std::unique_ptr
++#include <optional>
++#include <vector>
+ 
+ #include "displaybrightness.h"
+ 
+ namespace UdevQt
+ {
++class Client;
+ class Device;
+ }
+ 
+@@ -31,8 +38,47 @@ public:
+     void detect() override;
+     QList<DisplayBrightness *> displays() const override;
+ 
++#ifndef Q_OS_FREEBSD
++private Q_SLOTS:
++    void onUdevDeviceAdded(const UdevQt::Device &device);
++    void onUdevDeviceRemoved(const UdevQt::Device &device);
++    void onUdevDeviceChanged(const UdevQt::Device &device);
++    void onEdidRetryTimeout();
++#endif
++
+ private:
++    friend class BacklightExternalTest;
++
++    struct InternalBacklightInfo {
++        int brightness = -1;
++        int maxBrightness = -1;
++        QString syspath;
++    };
++    using InternalDetectHandler = std::function<std::optional<InternalBacklightInfo>()>;
++    using SetBrightnessHandler = std::function<bool(const QString &deviceName, int brightness)>;
++
++    friend class BacklightBrightness;
++
++    void finishDetection(std::unique_ptr<BacklightBrightness> internalDisplay, std::shared_ptr<BacklightBrightness> deleteOld);
++#ifndef Q_OS_FREEBSD
++    void ensureUdevMonitor();
++    bool updateExternalDisplays(std::vector<std::unique_ptr<BacklightBrightness>> &deletedAfterEmit);
++    void refreshExternalDisplays(bool emitChanged);
++    void scheduleEdidRetryIfNeeded(bool anyMissingEdid);
++#endif
++
+     std::unique_ptr<BacklightBrightness> m_display;
++#ifndef Q_OS_FREEBSD
++    std::map<QString, std::unique_ptr<BacklightBrightness>> m_externalDisplays;
++    QString m_sysfsRoot = QStringLiteral("/sys");
++    UdevQt::Client *m_udevClient = nullptr;
++    QTimer m_edidRetryTimer;
++    size_t m_edidRetryAttempt = 0;
++    bool m_initialDetectionDone = false;
++    bool m_enableUdevMonitor = true;
++    InternalDetectHandler m_testInternalDetectHandler;
++    SetBrightnessHandler m_testSetBrightnessHandler;
++#endif
+ };
+ 
+ class BacklightBrightness : public DisplayBrightness
+@@ -47,18 +93,33 @@ public:
+     int brightness() const override;
+     void setBrightness(int brightness) override;
+     bool isInternal() const override;
++    std::optional<QByteArray> edidData() const override;
+ 
+ private Q_SLOTS:
+     void onDeviceChanged(const UdevQt::Device &device);
+ 
+ private:
+     friend class BacklightDetector;
++    friend class BacklightExternalTest;
++
+     explicit BacklightBrightness(int cachedBrightness, int maxBrightness, QString syspath, QObject *parent = nullptr);
++    explicit BacklightBrightness(int cachedBrightness,
++                                 int maxBrightness,
++                                 QString syspath,
++                                 QString deviceName,
++                                 QString label,
++                                 QByteArray edidData,
++                                 QObject *parent = nullptr);
+ 
+     bool isSupported() const;
++    void handleObservedBrightness(int newBrightness, int maxBrightness);
+ 
+ private:
+     QString m_syspath; // device path within sysfs
++    QString m_deviceName; // empty for internal backlight, sysfs basename for external backlight
++    QString m_label;
++    std::optional<QByteArray> m_edidData;
++    bool m_isInternal = true;
+ 
+     int m_observedBrightness;
+     int m_requestedBrightness;
+@@ -71,4 +132,5 @@ private:
+     int m_expectedMaxBrightness = -1;
+ 
+     bool m_isWaitingForKAuthJob = false;
++    BacklightDetector::SetBrightnessHandler m_testSetBrightnessHandler;
+ };
+diff --git a/daemon/controllers/backlighthelper_linux.cpp b/daemon/controllers/backlighthelper_linux.cpp
+index 5bead86..3150e60 100644
+--- a/daemon/controllers/backlighthelper_linux.cpp
++++ b/daemon/controllers/backlighthelper_linux.cpp
+@@ -7,34 +7,59 @@
+ 
+ #include "backlighthelper_linux.h"
+ 
++#include "backlightsysfs_linux.h"
++
+ #include <powerdevil_debug.h>
+ 
+ #include <QDebug>
+ #include <QDir>
++#include <QFile>
++#include <QFileInfo>
+ 
+ #include <KLocalizedString>
+ 
+ #include <algorithm>
++#include <cerrno>
+ #include <climits>
++#include <fcntl.h>
++#include <sys/stat.h>
+ #include <sys/utsname.h>
++#include <unistd.h>
+ 
+ using namespace Qt::StringLiterals;
+ 
+-inline constexpr QLatin1StringView BACKLIGHT_SYSFS_PATH("/sys/class/backlight/");
+-inline constexpr QLatin1StringView LED_SYSFS_PATH("/sys/class/leds/");
++inline constexpr QLatin1StringView DEFAULT_SYSFS_ROOT("/sys");
+ 
+ BacklightHelper::BacklightHelper(QObject *parent)
++    : BacklightHelper(QString(DEFAULT_SYSFS_ROOT), parent)
++{
++}
++
++BacklightHelper::BacklightHelper(QString sysfsRoot, QObject *parent)
+     : QObject(parent)
++    , m_sysfsRoot(std::move(sysfsRoot))
+ {
+     init();
+ }
+ 
++QString BacklightHelper::backlightSysfsPath() const
++{
++    return m_sysfsRoot + u"/class/backlight/"_s;
++}
++
++QString BacklightHelper::ledSysfsPath() const
++{
++    return m_sysfsRoot + u"/class/leds/"_s;
++}
++
+ void BacklightHelper::init()
+ {
+     initUsingBacklightType();
+ 
+     if (m_devices.isEmpty()) {
+-        qCWarning(POWERDEVIL) << "no kernel backlight interface found";
++        if (BacklightSysfs::enumerateExternalConnectorBacklights(m_sysfsRoot).isEmpty()) {
++            qCWarning(POWERDEVIL) << "no kernel backlight interface found";
++        }
+         return;
+     }
+ 
+@@ -43,41 +68,113 @@ void BacklightHelper::init()
+ 
+ int BacklightHelper::readFromDevice(const QString &device, const QString &property) const
+ {
+-    int value = -1;
+-
+     QFile file(QString(device + u'/' + property));
+-    if (!file.open(QIODevice::ReadOnly)) {
++    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+         qCWarning(POWERDEVIL) << "reading from device " << device << "/" << property << " failed with error code " << file.error() << file.errorString();
+-        return value;
++        return -1;
+     }
+ 
+-    QTextStream stream(&file);
+-    stream >> value;
++    bool ok = false;
++    const int value = file.read(64).trimmed().toInt(&ok);
+     file.close();
++    if (!ok) {
++        qCWarning(POWERDEVIL) << "parsing integer from device " << device << "/" << property << " failed";
++        return -1;
++    }
+ 
+     return value;
+ }
+ 
+ bool BacklightHelper::writeToDevice(const QString &device, int brightness) const
+ {
+-    QFile file(device + QLatin1String("/brightness"));
+-    if (!file.open(QIODevice::WriteOnly)) {
+-        qCWarning(POWERDEVIL) << "writing to device " << device << "/brightness failed with error code " << file.error() << file.errorString();
++    const QByteArray path = QFile::encodeName(device + QLatin1String("/brightness"));
++    const int fd = ::open(path.constData(), O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) {
++        qCWarning(POWERDEVIL) << "writing to device " << device << "/brightness failed with errno" << errno;
+         return false;
+     }
+ 
+-    const int bytesWritten = file.write(QByteArray::number(brightness));
+-    if (bytesWritten == -1) {
+-        qCWarning(POWERDEVIL) << "writing to device " << device << "/brightness failed with error code " << file.error() << file.errorString();
++    struct stat st;
++    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
++        qCWarning(POWERDEVIL) << "refusing to write non-regular brightness file for" << device;
++        ::close(fd);
++        return false;
++    }
++
++    const QByteArray payload = QByteArray::number(brightness);
++    const ssize_t bytesWritten = ::write(fd, payload.constData(), static_cast<size_t>(payload.size()));
++    const int savedErrno = errno;
++    ::close(fd);
++
++    if (bytesWritten != payload.size()) {
++        qCWarning(POWERDEVIL) << "writing to device " << device << "/brightness failed with errno" << savedErrno;
+         return false;
+     }
+ 
+     return true;
+ }
+ 
++std::optional<QPair<QString, int>> BacklightHelper::resolveAllowedDevice(const QVariant &deviceArg) const
++{
++    if (deviceArg.metaType().id() != QMetaType::QString) {
++        return std::nullopt;
++    }
++
++    const QString deviceName = deviceArg.toString();
++    if (!BacklightSysfs::isValidDeviceName(deviceName)) {
++        return std::nullopt;
++    }
++
++    const QString canonicalSysfsRoot = QFileInfo(m_sysfsRoot).canonicalFilePath();
++    if (canonicalSysfsRoot.isEmpty()) {
++        return std::nullopt;
++    }
++
++    const QString backlightDirPath = backlightSysfsPath();
++    QDir backlightDir(backlightDirPath);
++    backlightDir.setFilter(QDir::AllDirs | QDir::NoDot | QDir::NoDotDot | QDir::NoDotAndDotDot | QDir::Readable);
++    if (!backlightDir.entryList().contains(deviceName)) {
++        return std::nullopt;
++    }
++
++    const QString entryPath = backlightDirPath + deviceName;
++    const QString canonicalPath = QFileInfo(entryPath).canonicalFilePath();
++    if (canonicalPath.isEmpty() || !canonicalPath.startsWith(canonicalSysfsRoot + u"/devices/"_s)) {
++        return std::nullopt;
++    }
++
++    const QFileInfo typeInfo(canonicalPath + u"/type"_s);
++    if (!typeInfo.isFile() || typeInfo.isSymLink()) {
++        return std::nullopt;
++    }
++
++    const bool isExternal = BacklightSysfs::isExternalConnectorBacklight(canonicalPath);
++    bool isInternalAllowed = false;
++    if (!isExternal) {
++        const QStringList internalDevices = getBacklightTypeDevices();
++        for (const QString &internalPath : internalDevices) {
++            if (QFileInfo(internalPath).canonicalFilePath() == canonicalPath) {
++                isInternalAllowed = true;
++                break;
++            }
++        }
++    }
++    if (!isExternal && !isInternalAllowed) {
++        return std::nullopt;
++    }
++
++    const int maxBrightness = readFromDevice(canonicalPath, u"max_brightness"_s);
++    if (maxBrightness <= 0) {
++        return std::nullopt;
++    }
++
++    return qMakePair(canonicalPath, maxBrightness);
++}
++
+ QStringList BacklightHelper::getBacklightTypeDevices() const
+ {
+-    QDir ledsDir(LED_SYSFS_PATH);
++    const QString ledPath = ledSysfsPath();
++    QDir ledsDir(ledPath);
+     ledsDir.setFilter(QDir::Dirs | QDir::NoDot | QDir::NoDotDot | QDir::NoDotAndDotDot | QDir::Readable);
+     ledsDir.setNameFilters({QStringLiteral("*lcd*"), QStringLiteral("*wled*")});
+ 
+@@ -86,12 +183,13 @@ QStringList BacklightHelper::getBacklightTypeDevices() const
+     if (!ledInterfaces.isEmpty()) {
+         QStringList output;
+         for (const QString &interface : ledInterfaces) {
+-            output.append(LED_SYSFS_PATH + interface);
++            output.append(ledPath + interface);
+         }
+         return output;
+     }
+ 
+-    QDir backlightDir(BACKLIGHT_SYSFS_PATH);
++    const QString backlightPath = backlightSysfsPath();
++    QDir backlightDir(backlightPath);
+     backlightDir.setFilter(QDir::AllDirs | QDir::NoDot | QDir::NoDotDot | QDir::NoDotAndDotDot | QDir::Readable);
+     backlightDir.setSorting(QDir::Name | QDir::Reversed); // Reverse is needed to prioritize acpi_video1 over 0
+ 
+@@ -102,23 +200,28 @@ QStringList BacklightHelper::getBacklightTypeDevices() const
+     QStringList firmware, platform, rawEnabled, rawAll;
+ 
+     for (const QString &interface : interfaces) {
+-        file.setFileName(BACKLIGHT_SYSFS_PATH + interface + u"/type");
++        const QString devicePath = backlightPath + interface;
++        file.setFileName(devicePath + u"/type");
+         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+             continue;
+         }
+ 
+         buffer = file.readLine().trimmed();
+         if (buffer == "firmware") {
+-            firmware.append(BACKLIGHT_SYSFS_PATH + interface);
++            firmware.append(devicePath);
+         } else if (buffer == "platform") {
+-            platform.append(BACKLIGHT_SYSFS_PATH + interface);
++            platform.append(devicePath);
+         } else if (buffer == "raw") {
+-            QFile enabled(BACKLIGHT_SYSFS_PATH + interface + u"/device/enabled");
+-            rawAll.append(BACKLIGHT_SYSFS_PATH + interface);
++            if (BacklightSysfs::isExternalConnectorBacklight(devicePath)) {
++                file.close();
++                continue;
++            }
++            QFile enabled(devicePath + u"/device/enabled");
++            rawAll.append(devicePath);
+             if (enabled.open(QIODevice::ReadOnly | QIODevice::Text) && enabled.readLine().trimmed() == "enabled") {
+                 // this backlight device is connected to a display, so append
+                 // it to rawEnabled list
+-                rawEnabled.append(BACKLIGHT_SYSFS_PATH + interface);
++                rawEnabled.append(devicePath);
+             }
+         } else {
+             qCWarning(POWERDEVIL) << "Interface type not handled" << buffer;
+@@ -157,7 +260,20 @@ void BacklightHelper::initUsingBacklightType()
+ 
+ ActionReply BacklightHelper::brightness(const QVariantMap &args)
+ {
+-    Q_UNUSED(args);
++    if (args.contains(u"device"_s)) {
++        const auto resolved = resolveAllowedDevice(args.value(u"device"_s));
++        if (!resolved.has_value()) {
++            return ActionReply::HelperErrorReply();
++        }
++        const int value = readFromDevice(resolved->first, u"brightness"_s);
++        if (value < 0) {
++            return ActionReply::HelperErrorReply();
++        }
++        ActionReply reply;
++        reply.addData(QStringLiteral("brightness"), value);
++        return reply;
++    }
++
+     const int brightness = readBrightness();
+ 
+     if (brightness == -1) {
+@@ -180,12 +296,34 @@ int BacklightHelper::readBrightness() const
+ 
+ ActionReply BacklightHelper::setbrightness(const QVariantMap &args)
+ {
++    if (args.contains(u"device"_s)) {
++        const auto resolved = resolveAllowedDevice(args.value(u"device"_s));
++        if (!resolved.has_value()) {
++            return ActionReply::HelperErrorReply();
++        }
++        bool ok = false;
++        const int brightness = args.value(u"brightness"_s).toInt(&ok);
++        if (!ok || brightness < 0 || brightness > resolved->second) {
++            return ActionReply::HelperErrorReply();
++        }
++        if (!writeToDevice(resolved->first, brightness)) {
++            return ActionReply::HelperErrorReply();
++        }
++        return ActionReply::SuccessReply();
++    }
++
+     if (!m_isSupported) {
+         return ActionReply::HelperErrorReply();
+     }
+ 
+-    const int brightness = args.value(QStringLiteral("brightness")).toInt();
+-    writeBrightness(brightness);
++    bool ok = false;
++    const int brightness = args.value(QStringLiteral("brightness")).toInt(&ok);
++    if (!ok || brightness < 0) {
++        return ActionReply::HelperErrorReply();
++    }
++    if (!writeBrightness(brightness)) {
++        return ActionReply::HelperErrorReply();
++    }
+ 
+     return ActionReply::SuccessReply();
+ }
+@@ -208,10 +346,17 @@ bool BacklightHelper::writeBrightness(int brightness) const
+ 
+ ActionReply BacklightHelper::syspath(const QVariantMap &args)
+ {
+-    Q_UNUSED(args);
+-
+     ActionReply reply;
+ 
++    if (args.contains(u"device"_s)) {
++        const auto resolved = resolveAllowedDevice(args.value(u"device"_s));
++        if (!resolved.has_value()) {
++            return ActionReply::HelperErrorReply();
++        }
++        reply.addData(QStringLiteral("syspath"), QString(backlightSysfsPath() + args.value(u"device"_s).toString()));
++        return reply;
++    }
++
+     if (!m_isSupported || m_devices.isEmpty()) {
+         reply = ActionReply::HelperErrorReply();
+         return reply;
+@@ -224,13 +369,20 @@ ActionReply BacklightHelper::syspath(const QVariantMap &args)
+ 
+ ActionReply BacklightHelper::brightnessmax(const QVariantMap &args)
+ {
+-    Q_UNUSED(args);
+-
+     ActionReply reply;
+ 
++    if (args.contains(u"device"_s)) {
++        const auto resolved = resolveAllowedDevice(args.value(u"device"_s));
++        if (!resolved.has_value()) {
++            return ActionReply::HelperErrorReply();
++        }
++        reply.addData(QStringLiteral("brightnessmax"), resolved->second);
++        return reply;
++    }
++
+     if (!m_isSupported) {
+         reply = ActionReply::HelperErrorReply();
+-        return -1;
++        return reply;
+     }
+ 
+     // maximum brightness
+@@ -247,6 +399,8 @@ ActionReply BacklightHelper::brightnessmax(const QVariantMap &args)
+     return reply;
+ }
+ 
++#ifndef POWERDEVIL_BACKLIGHTHELPER_TESTING
+ KAUTH_HELPER_MAIN("org.kde.powerdevil.backlighthelper", BacklightHelper)
++#endif
+ 
+ #include "moc_backlighthelper_linux.cpp"
+diff --git a/daemon/controllers/backlighthelper_linux.h b/daemon/controllers/backlighthelper_linux.h
+index 56a271a..03d928b 100644
+--- a/daemon/controllers/backlighthelper_linux.h
++++ b/daemon/controllers/backlighthelper_linux.h
+@@ -8,12 +8,16 @@
+ #pragma once
+ 
+ #include <QObject>
++#include <QPair>
++#include <QString>
+ #include <QVariantAnimation>
+ 
+ #include <KAuth/ActionReply>
+ #include <KAuth/HelperSupport>
+ #include <kauth_version.h>
+ 
++#include <optional>
++
+ using namespace KAuth;
+ 
+ class BacklightHelper : public QObject
+@@ -21,6 +25,7 @@ class BacklightHelper : public QObject
+     Q_OBJECT
+ public:
+     explicit BacklightHelper(QObject *parent = nullptr);
++    explicit BacklightHelper(QString sysfsRoot, QObject *parent = nullptr);
+ 
+ public Q_SLOTS:
+     ActionReply brightness(const QVariantMap &args);
+@@ -31,6 +36,10 @@ public Q_SLOTS:
+ private:
+     void init();
+ 
++    QString backlightSysfsPath() const;
++    QString ledSysfsPath() const;
++    std::optional<QPair<QString /*canonical device path*/, int /*max brightness*/>> resolveAllowedDevice(const QVariant &deviceArg) const;
++
+     int readBrightness() const;
+     bool writeBrightness(int brightness) const;
+ 
+@@ -45,6 +54,7 @@ private:
+     void initUsingBacklightType();
+     QStringList getBacklightTypeDevices() const;
+ 
++    QString m_sysfsRoot;
+     bool m_isSupported = false;
+     QString m_sysctlDevice;
+     QList<int> m_sysctlBrightnessLevels;
+diff --git a/daemon/controllers/backlightsysfs_linux.cpp b/daemon/controllers/backlightsysfs_linux.cpp
+new file mode 100644
+index 0000000..882b6b4
+--- /dev/null
++++ b/daemon/controllers/backlightsysfs_linux.cpp
+@@ -0,0 +1,245 @@
++/*  This file is part of the KDE project
++ *  SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ *  SPDX-License-Identifier: LGPL-2.0-only
++ */
++
++#include "backlightsysfs_linux.h"
++
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++
++#include <array>
++#include <cstring>
++
++using namespace Qt::StringLiterals;
++
++namespace BacklightSysfs
++{
++
++namespace
++{
++
++constexpr int MaxDeviceNameLength = 255;
++constexpr qint64 MinEdidSize = 128;
++constexpr qint64 MaxWaylandEdidSize = 2048;
++constexpr qint64 MaxEdidReadBytes = 4096;
++
++bool isAllowedDeviceNameChar(QChar ch)
++{
++    const ushort code = ch.unicode();
++    return (code >= u'a' && code <= u'z') || (code >= u'A' && code <= u'Z') || (code >= u'0' && code <= u'9') || code == u'.' || code == u'_' || code == u'-'
++        || code == u':' || code == u'@' || code == u'+';
++}
++
++QString drmConnectorPathForBacklight(const QString &backlightPath, QString *connectorNameOut = nullptr)
++{
++    QFile typeFile(backlightPath + u"/type"_s);
++    if (!typeFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
++        return {};
++    }
++    if (typeFile.readLine().trimmed() != "raw") {
++        return {};
++    }
++
++    const QString parentPath = QFileInfo(backlightPath + u"/device"_s).canonicalFilePath();
++    if (parentPath.isEmpty()) {
++        return {};
++    }
++
++    const QString subsystemPath = QFileInfo(parentPath + u"/subsystem"_s).canonicalFilePath();
++    if (QFileInfo(subsystemPath).fileName() != u"drm"_s) {
++        return {};
++    }
++
++    QFile ueventFile(parentPath + u"/uevent"_s);
++    if (!ueventFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
++        return {};
++    }
++
++    bool isDrmConnector = false;
++    while (!ueventFile.atEnd()) {
++        if (ueventFile.readLine().trimmed() == "DEVTYPE=drm_connector") {
++            isDrmConnector = true;
++            break;
++        }
++    }
++    if (!isDrmConnector) {
++        return {};
++    }
++
++    const QString parentName = QFileInfo(parentPath).fileName();
++    if (!parentName.startsWith(u"card"_s)) {
++        return {};
++    }
++
++    qsizetype pos = 4; // length of "card"
++    while (pos < parentName.size() && parentName.at(pos) >= u'0' && parentName.at(pos) <= u'9') {
++        ++pos;
++    }
++    if (pos == 4 || pos >= parentName.size() || parentName.at(pos) != u'-') {
++        return {};
++    }
++
++    const QString connectorName = parentName.mid(pos + 1);
++    if (connectorName.isEmpty()) {
++        return {};
++    }
++
++    if (connectorNameOut) {
++        *connectorNameOut = connectorName;
++    }
++    return parentPath;
++}
++
++} // namespace
++
++bool isValidDeviceName(const QString &name)
++{
++    if (name.isEmpty() || name.size() > MaxDeviceNameLength || name.startsWith(u'.') || name.contains(u"..")) {
++        return false;
++    }
++    for (const QChar ch : name) {
++        if (!isAllowedDeviceNameChar(ch)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++QString drmConnectorNameForBacklight(const QString &backlightPath)
++{
++    QString connectorName;
++    if (drmConnectorPathForBacklight(backlightPath, &connectorName).isEmpty()) {
++        return {};
++    }
++    return connectorName;
++}
++
++bool isExternalDrmConnectorName(QStringView connectorName)
++{
++    // External connector names from Linux drivers/gpu/drm/drm_connector.c.
++    // Excludes internal panels (eDP, LVDS, DSI, DPI, SPI) and non-physical connectors
++    // (Virtual, Writeback, Unknown).
++    static constexpr std::array<QLatin1StringView, 13> externalPrefixes = {
++        QLatin1StringView("DP-"),
++        QLatin1StringView("HDMI-A-"),
++        QLatin1StringView("HDMI-B-"),
++        QLatin1StringView("DVI-I-"),
++        QLatin1StringView("DVI-D-"),
++        QLatin1StringView("DVI-A-"),
++        QLatin1StringView("VGA-"),
++        QLatin1StringView("USB-"),
++        QLatin1StringView("TV-"),
++        QLatin1StringView("Composite-"),
++        QLatin1StringView("SVIDEO-"),
++        QLatin1StringView("Component-"),
++        QLatin1StringView("DIN-"),
++    };
++
++    for (const QLatin1StringView prefix : externalPrefixes) {
++        if (connectorName.startsWith(prefix) && connectorName.size() > prefix.size()) {
++            return true;
++        }
++    }
++    return false;
++}
++
++bool isExternalConnectorBacklight(const QString &backlightPath)
++{
++    return isExternalDrmConnectorName(drmConnectorNameForBacklight(backlightPath));
++}
++
++std::optional<QByteArray> readExternalConnectorEdid(const QString &backlightPath)
++{
++    QString connectorName;
++    const QString parentPath = drmConnectorPathForBacklight(backlightPath, &connectorName);
++    if (parentPath.isEmpty() || !isExternalDrmConnectorName(connectorName)) {
++        return std::nullopt;
++    }
++
++    QFile statusFile(parentPath + u"/status"_s);
++    if (statusFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
++        if (statusFile.readLine().trimmed() == "disconnected") {
++            return std::nullopt;
++        }
++    }
++
++    QFile edidFile(parentPath + u"/edid"_s);
++    if (!edidFile.open(QIODevice::ReadOnly)) {
++        return std::nullopt;
++    }
++
++    const QByteArray raw = edidFile.read(MaxEdidReadBytes + 1);
++    if (raw.size() < MinEdidSize) {
++        return std::nullopt;
++    }
++
++    static constexpr std::array<unsigned char, 8> edidHeader = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
++    if (std::memcmp(raw.constData(), edidHeader.data(), edidHeader.size()) != 0) {
++        return std::nullopt;
++    }
++
++    // Keep full raw EDID when within safe Wayland string wire limits, otherwise use the base 128-byte block.
++    if (raw.size() > MaxWaylandEdidSize) {
++        return raw.left(MinEdidSize);
++    }
++    return raw;
++}
++
++int readIntAttribute(const QString &devicePath, const QString &attribute)
++{
++    QFile file(devicePath + u'/' + attribute);
++    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
++        return -1;
++    }
++
++    bool ok = false;
++    const int value = file.read(64).trimmed().toInt(&ok);
++    return ok ? value : -1;
++}
++
++QList<ExternalBacklightInfo> enumerateExternalConnectorBacklights(const QString &sysfsRoot)
++{
++    const QString canonicalSysfsRoot = QFileInfo(sysfsRoot).canonicalFilePath();
++    if (canonicalSysfsRoot.isEmpty()) {
++        return {};
++    }
++
++    const QString devicesPrefix = canonicalSysfsRoot + u"/devices/"_s;
++    QDir backlightDir(sysfsRoot + u"/class/backlight"_s);
++    backlightDir.setFilter(QDir::AllDirs | QDir::NoDotAndDotDot | QDir::Readable);
++    backlightDir.setSorting(QDir::Name);
++
++    QList<ExternalBacklightInfo> result;
++    const QStringList entries = backlightDir.entryList();
++    for (const QString &entryName : entries) {
++        if (!isValidDeviceName(entryName)) {
++            continue;
++        }
++
++        const QString canonicalPath = QFileInfo(backlightDir.filePath(entryName)).canonicalFilePath();
++        if (canonicalPath.isEmpty() || !canonicalPath.startsWith(devicesPrefix)) {
++            continue;
++        }
++
++        QString connectorName;
++        if (drmConnectorPathForBacklight(canonicalPath, &connectorName).isEmpty() || !isExternalDrmConnectorName(connectorName)) {
++            continue;
++        }
++
++        ExternalBacklightInfo info;
++        info.deviceName = entryName;
++        info.syspath = canonicalPath;
++        info.connectorName = connectorName;
++        info.maxBrightness = readIntAttribute(canonicalPath, u"max_brightness"_s);
++        info.brightness = readIntAttribute(canonicalPath, u"brightness"_s);
++        info.edid = readExternalConnectorEdid(canonicalPath);
++        result.append(std::move(info));
++    }
++
++    return result;
++}
++
++} // namespace BacklightSysfs
+diff --git a/daemon/controllers/backlightsysfs_linux.h b/daemon/controllers/backlightsysfs_linux.h
+new file mode 100644
+index 0000000..831f937
+--- /dev/null
++++ b/daemon/controllers/backlightsysfs_linux.h
+@@ -0,0 +1,36 @@
++/*  This file is part of the KDE project
++ *  SPDX-FileCopyrightText: 2026 Aurora Silicon
++ *
++ *  SPDX-License-Identifier: LGPL-2.0-only
++ */
++
++#pragma once
++
++#include <QByteArray>
++#include <QList>
++#include <QString>
++#include <QStringView>
++
++#include <optional>
++
++namespace BacklightSysfs
++{
++
++struct ExternalBacklightInfo {
++    QString deviceName;
++    QString syspath;
++    QString connectorName;
++    int brightness = -1;
++    int maxBrightness = -1;
++    std::optional<QByteArray> edid;
++};
++
++bool isValidDeviceName(const QString &name);
++QString drmConnectorNameForBacklight(const QString &backlightPath);
++bool isExternalDrmConnectorName(QStringView connectorName);
++bool isExternalConnectorBacklight(const QString &backlightPath);
++std::optional<QByteArray> readExternalConnectorEdid(const QString &backlightPath);
++int readIntAttribute(const QString &devicePath, const QString &attribute);
++QList<ExternalBacklightInfo> enumerateExternalConnectorBacklights(const QString &sysfsRoot = QStringLiteral("/sys"));
++
++} // namespace BacklightSysfs
+-- 
+2.56.1
+
