@@ -69,6 +69,10 @@ let
       "nixosModules.hardware must keep speakersafetyd masked";
     assert lib.assertMsg ((baseHost.config.environment.etc."pulse/client.conf".text or null) == "autospawn = no\n")
       "nixosModules.hardware must stop libpulse launching a PulseAudio daemon";
+    assert lib.assertMsg (lib.hasInfix "[aurora-sdr]" (baseHost.config.environment.etc."mpv/mpv.conf".text or "")
+      && lib.hasInfix "vulkan-async-compute=no" (baseHost.config.environment.etc."mpv/mpv.conf".text or "")
+      && lib.hasInfix "vulkan-async-transfer=no" (baseHost.config.environment.etc."mpv/mpv.conf".text or ""))
+      "nixosModules.hardware must ship Aurora's SDR-safe mpv defaults";
     assert lib.assertMsg (lib.elem "https://pkgs.aurorasilicon.org/nixos-aurora/cache" baseHost.config.nix.settings.extra-substituters)
       "nixosModules.hardware must register Aurora's binary cache substituter";
     assert lib.assertMsg (lib.all (host:
