@@ -10,6 +10,12 @@ import tempfile
 
 GL = '/usr/lib/aarch64-linux-gnu/GL'
 PRIORITY = GL + '/aurora/lib/mesa:/app/lib'
+FEDORA_PATHS = {
+    'VK_DRIVER_FILES': {'/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json',
+                        '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'},
+    '__EGL_VENDOR_LIBRARY_FILENAMES': {'/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json'},
+    'LIBGL_DRIVERS_PATH': {'/usr/lib64/GL/lib/dri'},
+}
 KEYS = ('LD_LIBRARY_PATH', 'LIBGL_DRIVERS_PATH', '__EGL_VENDOR_LIBRARY_FILENAMES', 'VK_DRIVER_FILES')
 
 
@@ -60,7 +66,7 @@ def sync(target, state, system):
     remove_owned(target, state)
     if system is None or not system.is_file():
         return
-    # Mirror only the four driver settings, never app permissions or unrelated
+    # Mirror only the driver settings, never app permissions or unrelated
     # environment variables. Leave explicit user choices (including unsets) alone.
     defaults = environment(system.read_text())
     if defaults.get('LD_LIBRARY_PATH') != PRIORITY:
@@ -68,8 +74,8 @@ def sync(target, state, system):
     current = environment(target.read_text()) if target.exists() else {}
     lines = [f'{key}={defaults[key]}' for key in KEYS
              if key not in current and defaults.get(key) and
-             all(path == '/app/lib' or path.startswith(('/usr/lib/aarch64-linux-gnu/GL/',
-                                                        '/usr/lib/x86_64-linux-gnu/GL/'))
+             all(path == '/app/lib' or path in FEDORA_PATHS.get(key, ()) or
+                 path.startswith(('/usr/lib/aarch64-linux-gnu/GL/', '/usr/lib/x86_64-linux-gnu/GL/'))
                  for path in defaults[key].split(':'))]
     if not lines:
         return

@@ -17,7 +17,7 @@ AURORA_ICD = repository.AURORA_ICD
 LEGACY_ICD = repository.LEGACY_ICD
 
 
-def environment(icd, *, masked=True):
+def freedesktop_environment(icd, *, masked=True):
     """Overrides selecting the Vulkan ICD manifest the installed payload ships.
 
     When GL.aurora ships aurora_icd.aarch64.json it also shadows
@@ -43,16 +43,40 @@ def environment(icd, *, masked=True):
     }
 
 
-# Overrides written by any Aurora/Asahi naming variant are ours to remove.
-OWNED = {f'LIBGL_DRIVERS_PATH={GL}/lib/dri'} | {
-    f'{key}={value}'
-    for env in (
-        environment(LEGACY_ICD),
-        environment(AURORA_ICD, masked=True),
-        environment(AURORA_ICD, masked=False),
-    )
-    for key, value in env.items()
+# Fedora Platform mounts GL.default under lib64 and accepts only branch 1.4
+# of freedesktop GL. Use its merged Mesa vendor and native lavapipe manifest
+# without pulling in unrelated hardware ICDs.
+FEDORA_PATHS = {
+    'VK_DRIVER_FILES': ('/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json',
+                        '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'),
+    '__EGL_VENDOR_LIBRARY_FILENAMES': ('/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json',),
+    'LIBGL_DRIVERS_PATH': ('/usr/lib64/GL/lib/dri',),
 }
+
+
+def environment(icd, *, masked=True):
+    env = freedesktop_environment(icd, masked=masked)
+    for key, paths in FEDORA_PATHS.items():
+        env[key] += ':' + ':'.join(paths)
+    return env
+
+
+def owned_overrides():
+    # Recognize exact defaults on upgrade and removal, including freedesktop-only
+    # values and the intermediate AArch64-only Fedora fallback.
+    yield f'LIBGL_DRIVERS_PATH={GL}/lib/dri'
+    for env in (freedesktop_environment(LEGACY_ICD),
+                freedesktop_environment(AURORA_ICD),
+                freedesktop_environment(AURORA_ICD, masked=False)):
+        for key, value in env.items():
+            line = f'{key}={value}'
+            yield line
+            for path in FEDORA_PATHS.get(key, ()):
+                line += ':' + path
+                yield line
+
+
+OWNED = set(owned_overrides())
 
 
 def flatpak(*args):
