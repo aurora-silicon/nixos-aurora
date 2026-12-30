@@ -227,18 +227,27 @@ in {
       ];
     });
   });
-  # The pinned Blender disables Embree on aarch64-linux even though nixpkgs
-  # builds Embree 4 there. Keep upstream's settings once it enables the library.
+  # Both CPU libraries build on aarch64-linux. Stop overriding each option
+  # independently once the pinned Blender starts enabling it upstream.
   blender = prev.blender.overrideAttrs (old: let
     inherit (final) lib;
-    disabled = lib.cmakeBool "WITH_EMBREE" false;
-  in lib.optionalAttrs (builtins.elem disabled old.cmakeFlags) {
-    buildInputs = old.buildInputs ++ [ final.embree ];
-    cmakeFlags = lib.remove disabled old.cmakeFlags ++ [ (lib.cmakeBool "WITH_EMBREE" true) ];
+    disabled = option: builtins.elem (lib.cmakeBool option false) old.cmakeFlags;
+    embree = disabled "WITH_EMBREE";
+    oidn = disabled "WITH_OPENIMAGEDENOISE";
+  in lib.optionalAttrs (embree || oidn) {
+    buildInputs = old.buildInputs
+      ++ lib.optional embree final.embree
+      ++ lib.optional oidn final.openimagedenoise;
+    cmakeFlags = lib.subtractLists [
+      (lib.cmakeBool "WITH_EMBREE" false)
+      (lib.cmakeBool "WITH_OPENIMAGEDENOISE" false)
+    ] old.cmakeFlags
+      ++ lib.optional embree (lib.cmakeBool "WITH_EMBREE" true)
+      ++ lib.optional oidn (lib.cmakeBool "WITH_OPENIMAGEDENOISE" true);
     postInstall = old.postInstall + lib.optionalString
       (final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform) ''
         "$blenderExecutable" --background --factory-startup -noaudio --python-exit-code 1 \
-          --python-expr 'import _cycles; assert _cycles.with_embree'
+          --python-expr 'import _cycles; assert _cycles.with_embree and _cycles.with_openimagedenoise'
       '';
   });
 
