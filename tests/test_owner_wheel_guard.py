@@ -128,6 +128,7 @@ class OwnerWheelGuardTests(unittest.TestCase):
             follow_channel.follow(d, rev, "testing")
             readme = (d / "README").read_text(encoding="utf-8")
             self.assertIn('extraGroups = [ "wheel" ]', readme)
+            self.assertIn('programs.steam.enable = true;', readme)
 
 
 if __name__ == "__main__":

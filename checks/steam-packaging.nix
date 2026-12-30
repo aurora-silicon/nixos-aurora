@@ -133,6 +133,8 @@ assert lib.assertMsg (failures == [ ]) "Aurora Steam module: ${lib.concatStrings
 assert !cfg.hardware.graphics.enable32Bit;
 assert !cfg.services.pipewire.alsa.support32Bit;
 assert !cfg.services.pulseaudio.support32Bit;
+assert cfg.hardware.steam-hardware.enable;
+assert builtins.elem "uinput" cfg.boot.kernelModules;
 pkgs.testers.runNixOSTest {
   name = "aurora-steam-packaging";
   # Test actual unprivileged bubblewrap on a NixOS kernel, independently of

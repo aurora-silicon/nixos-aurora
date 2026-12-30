@@ -233,5 +233,13 @@ class SteamWrapperTests(unittest.TestCase):
         ):
             self.assertIn(snippet, check)
 
+    def test_steam_module_enables_controllers_and_uinput(self):
+        module = (ROOT / 'modules/steam.nix').read_text()
+        check = (ROOT / 'checks/steam-packaging.nix').read_text()
+        self.assertIn('hardware.steam-hardware.enable = lib.mkDefault true;', module)
+        self.assertIn('boot.kernelModules = [ "uinput" ];', module)
+        self.assertIn('assert cfg.hardware.steam-hardware.enable;', check)
+        self.assertIn('assert builtins.elem "uinput" cfg.boot.kernelModules;', check)
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,10 @@
     hardware.graphics.enable32Bit = lib.mkForce false;
     services.pipewire.alsa.support32Bit = lib.mkForce false;
     services.pulseaudio.support32Bit = lib.mkForce false;
+    # Ensure Steam controller udev rules and /dev/uinput are active without
+    # manual setup so USB/Bluetooth gamepads and Steam Input work out of the box.
+    hardware.steam-hardware.enable = lib.mkDefault true;
+    boot.kernelModules = [ "uinput" ];
     assertions = [ {
       assertion = !config.programs.steam.extest.enable;
       message = "Steam's extest injection library is x86-only; disable programs.steam.extest on ARM64.";
