@@ -169,6 +169,8 @@ machine.succeed(
     "/tmp/dt-asahi272 /tmp/dt-s2-stale /tmp/dt-s2-missing /tmp/dt-uptodate "
     "/tmp/dt-sysfw-canon /tmp/offer-state"
 )
+# Shell fallback must never advertise upgrade-stub on pre-27.2 stubs (only
+# `aurora-stub offer` checks the firmware qualification table).
 machine.succeed(
     "printf '13.5\\0' > /tmp/dt-asahi/asahi,os-fw-version && "
     "printf '27.2\\0' > /tmp/dt-asahi/asahi,system-fw-version && "
@@ -178,12 +180,8 @@ asahi_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-stub --version beta" in asahi_out, asahi_out
-assert "keeps your configured channel unchanged" in asahi_out, asahi_out
-assert "Stage 2 may arm independently" in asahi_out, asahi_out
-assert "v1.0.0b23" in asahi_out, asahi_out
-assert "Nothing runs automatically" in asahi_out, asahi_out
-assert "convert" not in asahi_out.lower(), asahi_out
+assert "Aurora Linux" not in asahi_out, f"pre-27.2 fallback should be silent: {asahi_out}"
+assert "upgrade-stub" not in asahi_out, asahi_out
 
 machine.succeed(
     "printf '26.6.2\\0' > /tmp/dt-gravity/asahi,os-fw-version && "
@@ -193,32 +191,8 @@ grav_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-gravity AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "sudo aurora-stub upgrade-stub --version beta" in grav_out, grav_out
-assert "convert" not in grav_out.lower(), grav_out
-
-# Permanent and timed deferrals: future timestamp suppresses, expired timestamp re-shows.
-machine.succeed("touch /tmp/offer-state/user-defer")
-deferred_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
-    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
-)
-assert "Aurora Linux" not in deferred_out, f"deferred offer should be silent: {deferred_out}"
-machine.succeed("rm -f /tmp/offer-state/user-defer")
-
-machine.succeed("echo $(( $(date +%s) + 3600 )) > /tmp/offer-state/offer-deferred")
-future_defer_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
-    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
-)
-assert "Aurora Linux" not in future_defer_out, f"future timed deferral should be silent: {future_defer_out}"
-
-machine.succeed("echo $(( $(date +%s) - 60 )) > /tmp/offer-state/offer-deferred")
-expired_defer_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-asahi AURORA_OFFER_STATE_DIR=/tmp/offer-state "
-    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
-)
-assert "sudo aurora-stub upgrade-stub --version beta" in expired_defer_out, f"expired deferral should show offer: {expired_defer_out}"
-machine.succeed("rm -f /tmp/offer-state/offer-deferred")
+assert "Aurora Linux" not in grav_out, f"pre-27.2 fallback should be silent: {grav_out}"
+assert "upgrade-stub" not in grav_out, grav_out
 
 # Canonical-only aurora,* keys on 27.2 + b17 offer upgrade-aura.
 machine.succeed(
@@ -234,6 +208,30 @@ assert "sudo aurora-stub upgrade-aura --version beta" in b17_out, b17_out
 assert "keeps your configured channel unchanged" in b17_out, b17_out
 assert "Stage 2 may arm independently" in b17_out, b17_out
 assert "1.0.0b17" in b17_out, b17_out
+
+# Permanent and timed deferrals: future timestamp suppresses, expired timestamp re-shows.
+machine.succeed("touch /tmp/offer-state/user-defer")
+deferred_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-canon-b17 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "Aurora Linux" not in deferred_out, f"deferred offer should be silent: {deferred_out}"
+machine.succeed("rm -f /tmp/offer-state/user-defer")
+
+machine.succeed("echo $(( $(date +%s) + 3600 )) > /tmp/offer-state/offer-deferred")
+future_defer_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-canon-b17 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "Aurora Linux" not in future_defer_out, f"future timed deferral should be silent: {future_defer_out}"
+
+machine.succeed("echo $(( $(date +%s) - 60 )) > /tmp/offer-state/offer-deferred")
+expired_defer_out = machine.succeed(
+    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-canon-b17 AURORA_OFFER_STATE_DIR=/tmp/offer-state "
+    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
+)
+assert "sudo aurora-stub upgrade-aura --version beta" in expired_defer_out, f"expired deferral should show offer: {expired_defer_out}"
+machine.succeed("rm -f /tmp/offer-state/offer-deferred")
 
 # Point release 1.0.0b21.2 (and git suffix) must still offer upgrade-aura.
 machine.succeed(
@@ -311,7 +309,7 @@ up_out = machine.succeed(
 )
 assert "Aurora Linux" not in up_out, f"up-to-date b23/b23 host should be silent: {up_out}"
 
-# Canonical firmware floor check: sysfw < 27.2 advises macOS update and respects deferral.
+# Pre-27.2 stub with sysfw < 27.2 also stays silent in the shell fallback.
 machine.succeed(
     "printf '26.6.2\\0' > /tmp/dt-sysfw-canon/aurora,os-fw-version && "
     "printf '26.6.2\\0' > /tmp/dt-sysfw-canon/aurora,system-fw-version"
@@ -320,16 +318,5 @@ sysfw_out = machine.succeed(
     "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-sysfw-canon AURORA_OFFER_STATE_DIR=/tmp/offer-state "
     "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
 )
-assert "Update macOS first" in sysfw_out, sysfw_out
-assert "sudo aurora-stub upgrade-stub --version beta" in sysfw_out, sysfw_out
-assert "keeps your configured channel unchanged" in sysfw_out, sysfw_out
-assert "Stage 2 may arm independently" in sysfw_out, sysfw_out
-assert "26.6.2" in sysfw_out, sysfw_out
-
-machine.succeed("touch /tmp/offer-state/user-defer")
-sysfw_deferred_out = machine.succeed(
-    "AURORA_OFFER_CHOSEN_DIR=/tmp/dt-sysfw-canon AURORA_OFFER_STATE_DIR=/tmp/offer-state "
-    "AURORA_OFFER_USER_DEFER=/tmp/offer-state/user-defer bash -ilc 'true'"
-)
-assert "Aurora Linux" not in sysfw_deferred_out, f"deferred sysfw notice should be silent: {sysfw_deferred_out}"
-machine.succeed("rm -f /tmp/offer-state/user-defer")
+assert "Aurora Linux" not in sysfw_out, f"pre-27.2 sysfw fallback should be silent: {sysfw_out}"
+assert "upgrade-stub" not in sysfw_out, sysfw_out
