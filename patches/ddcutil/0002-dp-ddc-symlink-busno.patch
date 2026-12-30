@@ -1,0 +1,29 @@
+From: DjDeveloperr <hey@djdev.me>
+Subject: [PATCH] sysfs: resolve DP connector i2c_busno from ddc symlink when no drm_dp_aux exists
+
+On Apple Silicon (appledrm), external DisplayPort connectors register DDC
+adapters with adapter.dev.parent = drm->dev and link them via
+drm_connector_init_with_ddc(). Sysfs exposes card0-DP-N/ddc -> .../i2c-M
+(with ddc/i2c-dev/i2c-M), without a drm_dp_aux* directory or a direct
+card0-DP-N/i2c-M child.
+
+In get_connector_bus_numbers(), the DP branch recorded ddc/i2c-dev/i2c-M
+only in cbn->base_busno and left cbn->i2c_busno = -1, preventing
+find_sys_drm_connector_by_busno_or_edid() from matching the connector and
+bypassing the disconnected-connector check. Fall back to cbn->base_busno
+for DP connectors when no direct i2c-* child and no drm_dp_aux* directory
+are present, preserving existing i915/amdgpu DP AUX and MST behavior.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+--- a/src/sysfs/sysfs_simple.c
++++ b/src/sysfs/sysfs_simple.c
+@@ -161,6 +161,8 @@ void get_connector_bus_numbers(
+                                          dirname, fn, "ddc", "i2c-dev");
+             if (has_i2c_subdir) {
+                cbn->base_busno = i2c_name_to_busno(i2cN_buf2);
++               if (cbn->i2c_busno < 0 && !has_drm_dp_aux_dir)
++                  cbn->i2c_busno = cbn->base_busno;
+ 
+                // RPT_ATTR_TEXT(d0, &cbn->base_dev, dirname, fn, "ddc", "i2c-dev", i2cN_buf2, "dev");
+ 

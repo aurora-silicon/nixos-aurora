@@ -22,6 +22,11 @@ assert pkgs.lib.assertMsg
     [ pkgs.fex fexWithoutQt ])
   "FEX API tests need VIXL disassembly with and without Qt";
 assert pkgs.lib.assertMsg
+  (hasPatch "-0001-ignore-pasemi-smbus.patch" pkgs.ddcutil
+    && hasPatch "-0002-dp-ddc-symlink-busno.patch" pkgs.ddcutil
+    && builtins.elem (pkgs.lib.getDev pkgs.ddcutil) pkgs.kdePackages.powerdevil.buildInputs)
+  "PowerDevil must use ddcutil with the internal SMBus and DP connector fixes";
+assert pkgs.lib.assertMsg
   (pkgs.nqptp.version == "1.2.9"
     && builtins.any (patch: pkgs.lib.hasSuffix "-nqptp-1.2.9-idle-wakeups.patch" (toString patch)) pkgs.nqptp.patches)
   "nqptp must carry Fedora's idle-wakeup patch, which is made for 1.2.9";

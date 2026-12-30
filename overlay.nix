@@ -169,6 +169,17 @@ in {
   docker = final.docker_29;
   aurora-logos = final.callPackage ./logos/package.nix { };
   plymouth-theme-aurora = final.callPackage ./plymouth-theme-aurora/package.nix { };
+  # PowerDevil uses libddcutil for external brightness. Skip internal
+  # i2c-apple buses and match apple-drm DP connectors by their ddc link
+  # so disconnected displays can be skipped before opening the bus.
+  ddcutil = prev.ddcutil.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ map stableFile [
+      ./patches/ddcutil/0001-ignore-pasemi-smbus.patch
+      ./patches/ddcutil/0002-dp-ddc-symlink-busno.patch
+    ];
+    doCheck = true;
+    checkFlags = (old.checkFlags or [ ]) ++ [ "-C" "src/unit_tests/sysfs" ];
+  });
   kdePackages = prev.kdePackages.overrideScope (_: kdePrev: {
     # Ambient white point in Night Light (AmbientWhitePoint in kwinrc, on by
     # default where a light sensor with a colour channel is present), fed by
