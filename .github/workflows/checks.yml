@@ -240,7 +240,7 @@ jobs:
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
           'namespace-profile-linux-amd64-build' || 'ubuntu-24.04' }}
     # Firefox takes hours on the 4-core runner.
-    timeout-minutes: ${{ matrix.package == 'firefox' && 355 || 180 }}
+    timeout-minutes: ${{ matrix.package == 'firefox' && 355 || matrix.package == 'blender' && 355 || 180 }}
     permissions: &package-permissions
       contents: read
       id-token: write
@@ -268,6 +268,12 @@ jobs:
       - name: Check isolated Flatpak build namespaces before fetching SDKs
         if: matrix.package == 'flatpak-gl'
         run: nix build --no-link --print-build-logs .#checks.aarch64-linux.flatpak-sandbox
+      - name: Check arm64 Blender build capacity
+        if: matrix.package == 'blender'
+        run: |
+          test "$(uname -m)" = aarch64
+          df -h /nix
+          free -h
       - name: Prepare build capacity for Firefox
         if: matrix.package == 'firefox'
         run: |
@@ -325,6 +331,22 @@ jobs:
           fi
           echo "Build parallelism: $cores cores (nproc=$(nproc))"
           nix build --max-jobs 1 --cores "$cores" --print-build-logs --json ".#packages.aarch64-linux.${PACKAGE}^*" > build.json
+      - name: Render with the installed Cycles CPU backend
+        if: matrix.package == 'blender'
+        run: |
+          blender=$(jq -er '.[0].outputs.out' build.json)/bin/blender
+          timeout 120 "$blender" --background --factory-startup -noaudio --python-exit-code 1 \
+            --python-expr 'import _cycles, bpy
+          assert _cycles.with_embree
+          s = bpy.context.scene
+          s.render.engine = "CYCLES"
+          s.cycles.device = "CPU"
+          s.cycles.use_denoising = False
+          s.cycles.samples = 1
+          s.render.resolution_x = s.render.resolution_y = 32
+          s.render.resolution_percentage = 100
+          assert bpy.ops.render.render() == {"FINISHED"}
+          print("Cycles CPU render passed with Embree available")'
       - name: Report kernel ccache usage and restore host ownership
         if: (success() || failure()) && matrix.package == 'kernel-edge'
         run: |

@@ -53,6 +53,7 @@ NEEDS = {
     'alsa-utils': ['alsa-utils'],
     'pipewire': [],  # nixpkgs' pinned release, with the local patches
     'gst-plugins-good': [],  # nixpkgs' pinned release, with the V4L2 patches
+    'blender': ['mesa-aurora'],  # OpenUSD uses the pinned graphics stack
     'firefox': [],  # nixpkgs' pinned release, with the RDD V4L2 Request patch
     'audio': ['aurora-audio'],
     'ucm': ['alsa-ucm-conf-aurora'],
