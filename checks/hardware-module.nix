@@ -61,8 +61,8 @@ let
       "nixosModules.hardware must default /etc/aurora/channel to beta";
     assert lib.assertMsg (lib.elem "multi-user.target" baseHost.config.systemd.services.aurora-stub-finish.wantedBy)
       "nixosModules.hardware must enable aurora-stub-finish.service";
-    assert lib.assertMsg (lib.hasInfix "AURORA_OFFER_CHOSEN_DIR" baseHost.config.environment.loginShellInit && lib.hasInfix "aurora-stub upgrade-stub" baseHost.config.environment.loginShellInit)
-      "nixosModules.hardware must wire the deferrable upgrade offer into loginShellInit";
+    assert lib.assertMsg (lib.hasInfix "AURORA_OFFER_CHOSEN_DIR" baseHost.config.environment.loginShellInit && lib.hasInfix "aurora-stub offer --quiet" baseHost.config.environment.loginShellInit && !(lib.hasInfix "sudo aurora-stub upgrade-stub" baseHost.config.environment.loginShellInit))
+      "nixosModules.hardware must wire the deferrable upgrade offer into loginShellInit without an unqualified upgrade-stub fallback";
     assert lib.assertMsg (baseHost.config.services.pipewire.package.drvPath == pkgs.aurora-pipewire.drvPath)
       "nixosModules.hardware must select Aurora's cached aurora-pipewire";
     assert lib.assertMsg (!(baseHost.config.systemd.services.speakersafetyd.enable or true))
