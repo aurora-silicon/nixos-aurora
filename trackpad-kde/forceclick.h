@@ -3,6 +3,7 @@
 
 #include <QJsonDocument>
 #include <QProcess>
+#include <QString>
 #include <QVariantMap>
 
 // Keep slow sysfs probes, session bus calls and authorization off the GUI thread.
@@ -65,7 +66,10 @@ private:
     void start(const QStringList &args)
     {
         m_busy = true;
-        m_process.start(QStringLiteral("@desktop@"), args);
+        // Keep the substituted Nix store path in UTF-8 (.rodata) so Nix's
+        // reference scanner retains aurora-trackpad-desktop in the closure
+        // (QStringLiteral encodes UTF-16, hiding the store path from Nix).
+        m_process.start(QString::fromUtf8("@desktop@"), args);
         Q_EMIT changed();
     }
 
