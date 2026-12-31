@@ -233,5 +233,13 @@ class SteamWrapperTests(unittest.TestCase):
         ):
             self.assertIn(snippet, check)
 
+    def test_steam_package_disables_ten_core_topology_until_gamemode_ships(self):
+        pkg = (ROOT / 'steam/package.nix').read_text()
+        self.assertIn('./disable-ten-core-topology.patch', pkg)
+        self.assertIn('tests/test-cpu-topology.py', pkg)
+        patch = (ROOT / 'steam/disable-ten-core-topology.patch').read_text()
+        self.assertIn('-SHARED_CPUS = 10', patch)
+        self.assertIn('self.check("6:0,1,2,3,4,5", M5_MAX)', patch)
+
 if __name__ == "__main__":
     unittest.main()
