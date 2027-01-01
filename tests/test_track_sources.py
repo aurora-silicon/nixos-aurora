@@ -18,6 +18,8 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 NEW = 'c' * 40
 TODAY = datetime.date(2026, 10, 23)
+ARCHIVE = {'source_url': 'https://example.invalid/new.tar.gz', 'archive_root': 'new',
+           'sha256': 'e' * 64, 'nix_hash': 'sha256-' + 'A' * 43 + '=', 'tree_verified': True}
 
 
 class PairedSourceTests(unittest.TestCase):
@@ -57,16 +59,65 @@ class NixPinTests(unittest.TestCase):
         return {'key': key, 'old': self.pins[key]['commit'], 'new': NEW,
                 'previous_version': self.pins[key].get('version'), **extra}
 
-    def test_kernel_follows_the_shared_build_and_its_configuration(self):
-        recipes = {name: (self.root / name).read_text() for name in ('overlay.nix', 'mesa.nix')}
-        build = Path(self.archive({'config': b'CONFIG_MODULES=y\n'}))
+    def kernel_files(self):
+        return [(self.root / name).read_bytes() for name in ('sources.json', 'kernel/provenance.json', 'kernel/config')]
+
+    def kernel_update(self, apfs, error=None):
+        build = Path(self.archive({'config': b'CONFIG_MODULES=y\n'})).rename(self.root / 'build')
         payload = {'payload_release': '7.9.0-aurora2', 'payload_url': 'https://example.org/kernel.tar.xz',
                    'payload_sha256': hashlib.sha256(build.read_bytes()).hexdigest()}
-        item = self.item('kernel-aurora', version='7.9.0', version_changed=True, payload=payload,
-                         archive_path=str(self.root / 'work/source'))
-        (self.root / 'work').mkdir()
-        with patch.object(module.lib, 'download', side_effect=lambda urls, path, **_: shutil.copyfile(build, path)):
-            notes = module.update_recipe(self.root, item, TODAY)
+        source = self.archive({} if apfs is None else {'.github/kernel-dist/apfs.json': json.dumps(apfs).encode()})
+        item = self.kernel_item = self.item('kernel-aurora', version='7.9.0', version_changed=True, payload=payload,
+                                            archive_path=source)
+        with patch.object(module.lib, 'download', side_effect=error or (lambda urls, path, **_: shutil.copyfile(build, path))):
+            return item, module.update_recipe(self.root, item, TODAY)
+
+    def test_apfs_moves_to_the_commit_the_shared_kernel_was_built_with(self):
+        with patch.object(module.tl, 'prepare_source', return_value=ARCHIVE):
+            item, notes = self.kernel_update({'commit': 'd' * 40, 'sha256': ARCHIVE['sha256']})
+            pin = module.tl.load_pins(self.root)['apfs']
+            self.assertEqual((pin['commit'], pin['sha256'], pin['nix_hash']),
+                             ('d' * 40, ARCHIVE['sha256'], ARCHIVE['nix_hash']))
+            self.assertTrue(any('apfs' in note for note in notes))
+            self.assertFalse(item.get('needs_review'))
+
+    def assert_record_is_refused(self, record):
+        before = self.kernel_files()
+        with patch.object(module.tl, 'prepare_source', return_value=ARCHIVE | {'tree_verified': False}) as prepare:
+            with self.assertRaisesRegex(ValueError, 'apfs'):
+                self.kernel_update(record)
+        self.assertEqual(self.kernel_files(), before)
+        self.assertNotIn('needs_review', self.kernel_item)
+        return prepare
+
+    def test_a_kernel_record_with_another_apfs_checksum_changes_nothing(self):
+        for commit in ('f' * 40, self.pins['apfs']['commit']):
+            with self.subTest(commit):
+                self.assert_record_is_refused({'commit': commit, 'sha256': '0' * 64})
+
+    def test_a_malformed_kernel_record_stops_before_the_apfs_download(self):
+        good = {'commit': 'f' * 40, 'sha256': ARCHIVE['sha256']}
+        for record in (None, [], {'commit': good['commit']}, good | {'commit': 'main'}, good | {'commit': 7},
+                       good | {'sha256': 'e' * 63}, good | {'sha256': None}):
+            with self.subTest(record=record):
+                self.assert_record_is_refused(record).assert_not_called()
+
+    def test_a_failed_kernel_configuration_keeps_the_apfs_pin(self):
+        before = self.kernel_files()
+        with patch.object(module.tl, 'prepare_source', return_value=ARCHIVE), self.assertRaises(OSError):
+            self.kernel_update({'commit': 'd' * 40, 'sha256': ARCHIVE['sha256']}, error=OSError('no network'))
+        self.assertEqual(self.kernel_files(), before)
+
+    def test_apfs_archive_without_a_verified_tree_needs_review(self):
+        with patch.object(module.tl, 'prepare_source', return_value=ARCHIVE | {'tree_verified': False}):
+            item, _ = self.kernel_update({'commit': 'd' * 40, 'sha256': ARCHIVE['sha256']})
+        self.assertEqual(item['needs_review'], ['apfs: archive tree mismatch'])
+
+    def test_kernel_follows_the_shared_build_and_its_configuration(self):
+        recipes = {name: (self.root / name).read_text() for name in ('overlay.nix', 'mesa.nix')}
+        with patch.object(module.tl, 'write_pins') as write:
+            item, notes = self.kernel_update(self.pins['apfs'])
+        write.assert_not_called()
         self.assertEqual((self.root / 'kernel/config').read_text(), 'CONFIG_MODULES=y\n')
         provenance = json.loads((self.root / 'kernel/provenance.json').read_text())
         self.assertEqual(provenance['kernel_commit'], NEW)
@@ -143,15 +194,13 @@ class NixPinTests(unittest.TestCase):
         item, tree = self.fex_update()
         old = self.pins['fex-emu']['extra_sources']['cpp-optparse']
         next(entry for entry in tree['tree'] if entry['path'] == old['path'])['sha'] = 'd' * 40
-        info = {'source_url': 'https://example.invalid/new.tar.gz', 'archive_root': 'new',
-                'sha256': 'e' * 64, 'nix_hash': 'sha256-' + 'A' * 43 + '=', 'tree_verified': True}
         with patch.object(module.lib, 'gh_api', return_value=tree), \
-             patch.object(module.tl, 'prepare_source', return_value=info) as prepare:
+             patch.object(module.tl, 'prepare_source', return_value=ARCHIVE) as prepare:
             notes = module.update_recipe(self.root, item, TODAY)
         updated = json.loads((self.root / 'sources.json').read_text())['fex-emu']
         self.assertEqual(updated['submodules_commit'], NEW)
         self.assertEqual(updated['extra_sources']['cpp-optparse']['commit'], 'd' * 40)
-        self.assertEqual(updated['extra_sources']['cpp-optparse']['sha256'], info['sha256'])
+        self.assertEqual(updated['extra_sources']['cpp-optparse']['sha256'], ARCHIVE['sha256'])
         self.assertEqual(updated['extra_sources']['cpp-optparse']['path'], old['path'])
         self.assertEqual(prepare.call_count, 1)
         self.assertTrue(notes)
@@ -165,6 +214,13 @@ class NixPinTests(unittest.TestCase):
         updated = json.loads((self.root / 'sources.json').read_text())['fex-emu']
         self.assertNotEqual(updated['submodules_commit'], updated['commit'])
         self.assertIn('truncated', item['needs_review'][0])
+
+    def test_a_fex_gitlink_without_a_commit_requires_review(self):
+        item, tree = self.fex_update()
+        tree['tree'][0]['sha'] = None
+        with patch.object(module.lib, 'gh_api', return_value=tree):
+            module.update_recipe(self.root, item, TODAY)
+        self.assertIn('expected a full commit SHA', item['needs_review'][0])
 
     def test_speakerguardd_v2_and_speaker_upgrade_track_lock_and_ci(self):
         current = (ROOT / 'locks/speakerguardd-v2.Cargo.lock').read_text()
