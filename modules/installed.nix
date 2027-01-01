@@ -282,7 +282,8 @@ in {
       wantedBy = [ "timers.target" ];
       unitConfig.ConditionPathExists = "/proc/device-tree/chosen/aurora,trial";
       timerConfig = {
-        OnBootSec = "12min";
+        # From here, not from power-on: waiting for the disk password is no failed trial.
+        OnActiveSec = "12min";
         AccuracySec = "10s";
       };
     };

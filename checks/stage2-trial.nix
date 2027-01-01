@@ -19,7 +19,8 @@ let
       && commit.serviceConfig.Type == "oneshot" && commit.serviceConfig.RemainAfterExit
       && lib.hasSuffix "/bin/aurora-stage2-commit commit" (text commit.serviceConfig.ExecStart);
     "a twelve-minute guard reboots only an uncommitted trial boot" =
-      lib.elem "timers.target" timer.wantedBy && timer.timerConfig.OnBootSec == "12min"
+      lib.elem "timers.target" timer.wantedBy && timer.timerConfig.OnActiveSec or null == "12min"
+      && !(timer.timerConfig ? OnBootSec)
       && timer.unitConfig.ConditionPathExists == trial && guard.unitConfig.ConditionPathExists == trial
       && guard.wantedBy == [ ] && lib.hasSuffix "/bin/aurora-stage2-commit guard" (text guard.serviceConfig.ExecStart);
     "bootloader installs hand the trial the configuration being installed" =
