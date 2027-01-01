@@ -44,6 +44,11 @@ class MpvDefaultsTests(unittest.TestCase):
             self.assertIn(f'get("video-params/gamma") ~= "{trc}"', cond)
         self.assertIn('get("video-params/colormatrix") ~= "dolbyvision"', cond)
         self.assertIn('get("video-params/sig-peak", 1) <= 1', cond)
+        for prim in ('bt.709', 'bt.601-525', 'bt.601-625'):
+            self.assertIn(f'get("video-params/primaries") == "{prim}"', cond)
+        non_comment = [l.strip() for l in (MODULES / 'mpv.conf').read_text().splitlines()
+                       if l.strip() and not l.strip().startswith('#')]
+        self.assertEqual(non_comment[-1], '[default]')
         self.assertNotIn('target-colorspace-hint', cond)
 
     def test_default_and_hardware_modules_wire_etc_mpv_conf(self):

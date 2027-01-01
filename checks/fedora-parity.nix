@@ -216,7 +216,9 @@ let
           && lib.hasInfix "vulkan-async-transfer=no" mpvConf
           && lib.hasInfix "[aurora-sdr]" mpvConf
           && lib.hasInfix "profile-restore=copy" mpvConf
-          && lib.hasInfix "target-colorspace-hint=no" mpvConf;
+          && lib.hasInfix "target-colorspace-hint=no" mpvConf
+          && lib.hasInfix "video-params/primaries" mpvConf
+          && lib.hasInfix "[default]" mpvConf;
       })) profiles;
 in pkgs.runCommand "aurora-fedora-parity-evaluation" {
   failures = lib.concatStringsSep "\n" failures;
