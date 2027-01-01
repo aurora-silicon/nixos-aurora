@@ -13,6 +13,7 @@ in stdenvNoCC.mkDerivation {
     ./patches/aurora-firstboot/0001-initrd-root-order-before-dracut-initqueue.patch
     ./patches/aurora-firstboot/0002-firstboot-disk-prompt-keyboard.patch
     ./patches/aurora-firstboot/0003-boot-keymap.patch
+    ./patches/aurora-firstboot/0004-keep-boot-keymap.patch
   ];
   nativeBuildInputs = [ makeWrapper ];
   dontBuild = true;

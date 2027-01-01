@@ -1,0 +1,48 @@
+Subject: [PATCH] firstboot, initrd-root: keep the keyboard on Boot for older systems
+
+A layout declared in the configuration removed the keymap the first setup left
+on Boot. The initrds already built don't have that layout: the disk prompt of
+every older system in the boot menu, and of the default one after
+"nixos-rebuild test", fell back to the US keyboard and refused the password.
+
+Keep the keymap. An initrd built with a declared layout says so and ignores it.
+---
+diff --git a/libexec/aurora-firstboot b/libexec/aurora-firstboot
+index 3e78dbc..1c43a63 100755
+--- a/libexec/aurora-firstboot
++++ b/libexec/aurora-firstboot
+@@ -1021,11 +1021,13 @@ rebuild_initrds() {
+ # in the first setup. Its prompt takes keys from the console, so leave a console
+ # keymap of the desktop's layout on Boot; aurora-initrd-root loads it before it
+ # asks. ckbcomp computes it from XKB: the console's own keymaps differ, "de" has
+-# a backslash for sharp s. A layout from the configuration (/etc/aurora/keyboard)
+-# is in the initrd already.
++# a backslash for sharp s. With a layout from the configuration
++# (/etc/aurora/keyboard), new initrds carry it and don't read the note. Leave the
++# note as it is: the older systems in the boot menu still need it.
+ note_boot_keymap() {
+   local note=$boot_dir/omarchy/keymap options
+-  if [[ -f $declared_keyboard ]] || ! desktop_keyboard || [[ $kb_layout == us && -z $kb_variant ]]; then
++  [[ ! -f $declared_keyboard ]] || return 0
++  if ! desktop_keyboard || [[ $kb_layout == us && -z $kb_variant ]]; then
+     [[ -e $note ]] || return 0
+     rm -f -- "$note" && sync "$boot_dir/omarchy"
+     return
+diff --git a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
+index 1fab843..b6c3573 100755
+--- a/libexec/aurora-initrd-root
++++ b/libexec/aurora-initrd-root
+@@ -374,10 +374,12 @@ aurora_sep_open() {
+ # (NixOS, note_boot_keymap in aurora-firstboot). The prompt takes keys from the
+ # console there. systemd-vconsole-setup leaves a console with a splash alone, so
+ # load the keymap directly. One that doesn't load leaves the initrd's own. A
+-# keymap the initrd was built with, from the owner's configuration, wins.
++# keymap the initrd was built with, from the owner's configuration, wins. So does
++# any layout the configuration names (/etc/aurora/keyboard), a US one included.
+ aurora_load_boot_keymap() {
+   local note=$BOOT_MNT/omarchy/keymap size own
+   [[ -f $note && ! -L $note ]] || return 0
++  [[ ! -f ${AURORA_DECLARED_KEYBOARD:-/etc/aurora/keyboard} ]] || return 0
+   own=$(sed -n 's/^[[:space:]]*KEYMAP=//p' "${AURORA_VCONSOLE_CONF:-/etc/vconsole.conf}" 2>/dev/null | tail -n 1 | tr -d "\"'") || own=''
+   if [[ -n $own && $own != us ]]; then
+     omarchy_mac_encrypt_say "the keymap from the configuration ($own) wins over the one from the first setup"
