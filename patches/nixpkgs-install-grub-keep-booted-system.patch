@@ -1,0 +1,46 @@
+nixpkgs install-grub.pl: keep the running system in the menu
+
+configurationLimit counts rebuilds, not starts. After that many rebuilds
+without a restart, the system that is running had no entry left. If the new
+kernel then doesn't start, no entry did. Carried by modules/nixpkgs-grub.nix.
+stage2/nixos_stage2.py lists the same entries: change both together.
+
+--- a/nixos/modules/system/boot/loader/grub/install-grub.pl
++++ b/nixos/modules/system/boot/loader/grub/install-grub.pl
+@@ -572,6 +572,16 @@
+ # extraEntries could refer to @bootRoot@, which we have to substitute
+ $conf =~ s/\@bootRoot\@/$grubBootPath/g;
+ 
++# The system this computer started with, or "" where there is none (an
++# installation). A specialisation is a system of its own inside its generation.
++my $bootedSystem = -e "/run/booted-system" ? Cwd::abs_path("/run/booted-system") : "";
++
++sub isBooted {
++    my ($link) = @_;
++    return 0 if $bootedSystem eq "";
++    return scalar(grep { -e $_ && Cwd::abs_path($_) eq $bootedSystem } ($link, glob "$link/specialisation/*"));
++}
++
+ # Emit submenus for all system profiles.
+ sub addProfile {
+     my ($profile, $description) = @_;
+@@ -586,12 +596,18 @@
+         (glob "$profile-*-link");
+ 
+     my $curEntry = 0;
++    my $bootedListed = 0;
+     foreach my $link (@links) {
+-        last if $curEntry++ >= $configurationLimit;
++        my $booted = isBooted($link);
++        # Keep the running system beyond the limit: it is the only one known to
++        # start. A limit of 0 lists no generations at all.
++        next if $curEntry++ >= $configurationLimit
++            && ($configurationLimit <= 0 || $bootedListed || !$booted);
+         if (! -e "$link/nixos-version") {
+             warn "skipping corrupt system profile entry ‘$link’\n";
+             next;
+         }
++        $bootedListed = 1 if $booted;
+         my $date = strftime("%F", localtime(lstat($link)->mtime));
+         my $version =
+             -e "$link/nixos-version"
