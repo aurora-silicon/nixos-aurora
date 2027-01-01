@@ -13,15 +13,15 @@ passphrase prompt. The external outputs of Apple's M4 Pro and M4 Max are
 like that: they take ARGB8888 but not XRGB8888.
 
 When the mode set is refused with EINVAL, add a second frame buffer for
-the same memory as ARGB8888 and try again. Pixels nothing was drawn on
-have no alpha, so copy them as opaque to such a buffer; the picture is
-the same as before. Controllers that take XRGB8888 keep using it.
+the same memory as ARGB8888 and try again. Every pixel is copied to it
+as opaque, so the picture is the same. Controllers that take the
+XRGB8888 frame buffer keep using it.
 ---
  src/plugins/renderers/drm/plugin.c | 117 ++++++++++++++++++++++++++---
  1 file changed, 105 insertions(+), 12 deletions(-)
 
 diff --git a/src/plugins/renderers/drm/plugin.c b/src/plugins/renderers/drm/plugin.c
-index 6460c4d..58bed70 100644
+index 6460c4d..f525d2a 100644
 --- a/src/plugins/renderers/drm/plugin.c
 +++ b/src/plugins/renderers/drm/plugin.c
 @@ -43,6 +43,7 @@
@@ -155,7 +155,7 @@ index 6460c4d..58bed70 100644
          }
  }
  
-+/* Pixels nothing was drawn on have no alpha. */
++/* For a frame buffer whose alpha counts: no pixel may be see-through. */
  static void
 -ply_renderer_head_flush_area (ply_renderer_head_t *head,
 -                              ply_rectangle_t     *area_to_flush,

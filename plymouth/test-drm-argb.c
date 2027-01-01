@@ -34,13 +34,16 @@ int mock_set_crtc (int, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t *, int,
 
 #define W 64
 #define H 40
+/* Rows in the frame buffer are longer than the picture is wide. */
+#define STRIDE (W + 16)
 #define MAX_FB 64
 
 enum { FREE, XRGB, ARGB };
 
 static int format[MAX_FB];
-static uint32_t pixels[W * H];
+static uint32_t pixels[STRIDE * H];
 static uint32_t shown, dirty_id;
+static bool dirty_all;
 static int mode_sets, live_handles;
 static bool refuse_xrgb, refuse_all;
 static int error = -EINVAL;
@@ -51,7 +54,7 @@ static int add_fb (int fmt, uint32_t width, uint32_t height, uint32_t pitch,
 {
         static uint32_t next = 1;
 
-        assert (width == W && height == H && pitch == W * 4 && handle == 5);
+        assert (width == W && height == H && pitch == STRIDE * 4 && handle == 5);
         assert (next < MAX_FB);
         format[next] = fmt;
         *id = next++;
@@ -74,7 +77,7 @@ int mock_ioctl (int fd, unsigned long request, void *arg)
                 struct drm_mode_create_dumb *create = arg;
 
                 create->handle = 5;
-                create->pitch = W * 4;
+                create->pitch = STRIDE * 4;
                 create->size = sizeof (pixels);
                 live_handles++;
         } else {
@@ -113,9 +116,10 @@ int mock_rm_fb (int fd, uint32_t id)
 
 int mock_dirty_fb (int fd, uint32_t id, drmModeClipPtr clips, uint32_t num_clips)
 {
-        (void) clips;
         assert (fd == 7 && num_clips >= 1 && format[id] != FREE);
         dirty_id = id;
+        dirty_all = num_clips == 1 && clips->x1 == 0 && clips->y1 == 0 &&
+                    clips->x2 == W && clips->y2 == H;
         return 0;
 }
 
@@ -144,14 +148,14 @@ int mock_set_crtc (int fd, uint32_t id, uint32_t buffer, uint32_t x, uint32_t y,
         int i;
 
         assert (fd == 7 && id == 20 && !x && !y && mode);
-        assert (count == 1 && connectors[0] == 10);
+        assert (count == 2 && connectors[0] == 10 && connectors[1] == 11);
         assert (buffer < MAX_FB && format[buffer] != FREE);
         mode_sets++;
         if (refuse_all || (refuse_xrgb && format[buffer] == XRGB))
                 return error;
         /* Never a frame with see-through pixels, not even the first one. */
         for (i = 0; format[buffer] == ARGB && i < W * H; i++)
-                assert (pixels[i] >> 24 == 0xff);
+                assert (pixels[i / W * STRIDE + i % W] >> 24 == 0xff);
         shown = buffer;
         return 0;
 }
@@ -175,6 +179,7 @@ static void head_setup (void)
         head.area.height = H;
         head.connector_ids = ply_array_new (PLY_ARRAY_ELEMENT_TYPE_UINT32);
         ply_array_add_uint32_element (head.connector_ids, 10);
+        ply_array_add_uint32_element (head.connector_ids, 11);
         head.pixel_buffer = ply_pixel_buffer_new (W, H);
         ply_region_clear (ply_pixel_buffer_get_updated_areas (head.pixel_buffer));
 
@@ -208,6 +213,8 @@ static void draw (long x, uint32_t color)
 
 int main (void)
 {
+        uint32_t xrgb_id;
+
         backend.output_buffers = ply_hashtable_new (ply_hashtable_direct_hash,
                                                     ply_hashtable_direct_compare);
 
@@ -215,31 +222,33 @@ int main (void)
         head_setup ();
         flush_head (&backend, &head);
         assert (shown != 0 && format[shown] == XRGB && mode_sets == 1);
-        assert (pixels[0] == 0 && pixels[10 * W + 10] == 0xff123456);
+        assert (pixels[0] == 0 && pixels[10 * STRIDE + 10] == 0xff123456);
         head_teardown ();
 
         /* XRGB8888 refused: shown as ARGB8888, one frame buffer left. */
         refuse_xrgb = true;
         head_setup ();
+        xrgb_id = head.scan_out_buffer_id;
         flush_head (&backend, &head);
         if (shown == 0) {
                 puts ("FAIL: the controller refused XRGB8888 and shows nothing");
                 return 1;
         }
         assert (format[shown] == ARGB && mode_sets == 2 && live_fbs () == 1);
-        assert (shown == head.scan_out_buffer_id && dirty_id == shown);
-        assert (pixels[0] == 0xff000000 && pixels[10 * W + 10] == 0xff123456);
+        assert (shown == head.scan_out_buffer_id && dirty_id == shown && dirty_all);
+        assert (get_buffer_from_id (&backend, xrgb_id) == NULL);
+        assert (pixels[0] == 0xff000000 && pixels[10 * STRIDE + 10] == 0xff123456);
 
         /* Later frames go to the same buffer, without another mode set. */
         draw (30, 0xabcdef);
-        assert (mode_sets == 2 && dirty_id == shown && pixels[21 * W + 31] == 0xffabcdef);
+        assert (mode_sets == 2 && dirty_id == shown && !dirty_all && pixels[21 * STRIDE + 31] == 0xffabcdef);
 
         /* See-through pixels in the picture still arrive opaque. */
         ply_pixel_buffer_get_argb32_data (head.pixel_buffer)[20 * W + 41] = 0x40102030;
         ply_region_add_rectangle (ply_pixel_buffer_get_updated_areas (head.pixel_buffer),
                                   &(ply_rectangle_t) { .x = 40, .y = 20, .width = 4, .height = 1 });
         flush_head (&backend, &head);
-        assert (pixels[20 * W + 41] == 0xff102030 && pixels[20 * W + 42] == 0xff000000);
+        assert (pixels[20 * STRIDE + 41] == 0xff102030 && pixels[20 * STRIDE + 42] == 0xff000000);
 
         /* Somebody else's buffer on screen: ours comes back in one mode set. */
         shown = 0;
