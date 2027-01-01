@@ -931,7 +931,8 @@ in {
       # chain is a second pipewire process: name it by store path, since the
       # user pipewire.service PATH need not hold a pipewire binary.
       substituteInPlace $lx/speakerguardd-session \
-        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"'
+        --replace-fail 'default="pipewire"' 'default="${final.aurora-pipewire}/bin/pipewire"' \
+        --replace-fail 'or "busctl"' 'or "${final.systemd}/bin/busctl"'
       patchShebangs --host $lx
       # The fleet gate's data (qualified boards per protection unit), unchanged
       # from upstream. Every per-board value is derived from the Mac's device
