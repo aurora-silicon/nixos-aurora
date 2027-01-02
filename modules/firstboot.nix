@@ -1,20 +1,37 @@
 { config, lib, pkgs, utils, ... }:
 let
   layout = config.aurora.imageLayout;
+  isApfsRoot = layout != null && layout.rootFstype == "apfs";
+  apfsPartUUID = if isApfsRoot && layout.rootPartUUID != null then layout.rootPartUUID else "";
+  apfsVolumeUUID = if isApfsRoot && layout.rootVolumeUUID != null then layout.rootVolumeUUID else "";
   inherit (layout) perInstallDevices;
   device = name: uuid: if perInstallDevices then "/dev/disk/aurora/${name}" else "/dev/disk/by-uuid/${uuid}";
-  rootDevice = device "root" layout.rootUUID;
+  rootDevice =
+    if isApfsRoot then "/dev/disk/by-partuuid/${apfsPartUUID}"
+    else device "root" layout.rootUUID;
   # Protect the root device named by this generation during conversion.
-  rootDeviceUnits = [
-    "${utils.escapeSystemdPath rootDevice}.device"
-    "${utils.escapeSystemdPath "/dev/disk/by-label/AURORA_ROOT"}.device"
-  ];
-  layoutFile = pkgs.writeText "aurora-image-layout" ''
-    format=1
-    root_uuid=${layout.rootUUID}
-    boot_uuid=${layout.bootUUID}
-    root_subvolume=root
-  '';
+  rootDeviceUnits =
+    if isApfsRoot then [
+      "${utils.escapeSystemdPath "/dev/disk/by-partuuid/${apfsPartUUID}"}.device"
+    ] else [
+      "${utils.escapeSystemdPath rootDevice}.device"
+      "${utils.escapeSystemdPath "/dev/disk/by-label/AURORA_ROOT"}.device"
+    ];
+  layoutFile = pkgs.writeText "aurora-image-layout" (
+    if isApfsRoot then ''
+      format=2
+      root_fstype=apfs
+      boot_uuid=${layout.bootUUID}
+      root_partuuid=${apfsPartUUID}
+      root_volume_uuid=${apfsVolumeUUID}
+      root_encrypted=${if layout.rootEncrypted then "1" else "0"}
+    '' else ''
+      format=1
+      root_uuid=${layout.rootUUID}
+      boot_uuid=${layout.bootUUID}
+      root_subvolume=root
+    ''
+  );
   xkb = config.services.xserver.xkb;
   # A desktop image whose configuration names no layout keeps the one chosen in
   # the first setup.
@@ -143,18 +160,29 @@ in {
       };
     });
   };
-  config = lib.mkIf (layout != null) (let
-    isApfsRoot = layout.rootFstype == "apfs";
-  in {
+  config = lib.mkIf (layout != null) {
+    assertions = [
+      {
+        assertion = !isApfsRoot || layout.rootPartUUID != null;
+        message = "aurora.imageLayout.rootPartUUID must be set when aurora.imageLayout.rootFstype = \"apfs\".";
+      }
+      {
+        assertion = !isApfsRoot || layout.rootVolumeUUID != null;
+        message = "aurora.imageLayout.rootVolumeUUID must be set when aurora.imageLayout.rootFstype = \"apfs\".";
+      }
+    ];
     environment.systemPackages = [ pkgs.aurora-firstboot ];
     environment.etc."aurora/image-layout".source = layoutFile;
     # These identities persist in machine.nix across nixos-rebuild generations.
     fileSystems."/" = lib.mkMerge [
       (lib.mkIf (!isApfsRoot) { device = lib.mkForce rootDevice; })
       (lib.mkIf isApfsRoot {
-        device = lib.mkForce "/dev/disk/by-partuuid/${layout.rootPartUUID}";
+        device = lib.mkForce "/dev/disk/by-partuuid/${apfsPartUUID}";
         fsType = lib.mkForce "apfs";
-        options = lib.mkForce [ "rw" "volume_uuid=${layout.rootVolumeUUID}" ];
+        options = lib.mkForce (
+          [ "rw" "volume_uuid=${apfsVolumeUUID}" ]
+          ++ lib.optional layout.rootEncrypted "experiment"
+        );
       })
     ];
     fileSystems."/home".device = lib.mkIf (!isApfsRoot) (lib.mkForce rootDevice);
@@ -504,5 +532,5 @@ in {
           ;;
       esac
     '';
-  });
+  };
 }
