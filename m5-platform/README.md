@@ -6,8 +6,10 @@ deep mode once the platform sleep driver admits it. The policy requires
 `[deep]`, so kernels that select s2idle keep their normal lid settings
 even if they also advertise a testable deep mode.
 
-Logind handles lid-close events from a registered lid switch. On battery,
-AC or a dock, a lid close then asks logind to suspend. GNOME and Plasma can
+Logind handles lid-close events from a registered lid switch. On battery
+or AC, a lid close then asks logind to suspend; docked lid close
+(`HandleLidSwitchDocked`) is left at systemd's default (`ignore`) so
+clamshell use with an external display stays awake. GNOME and Plasma can
 handle the lid through their own policies.
 
 The package leaves the Linux sleep mode and RTC wake alarms to their
@@ -15,8 +17,13 @@ owners. Current T6050 sleep kernels accept lid and keyboard wake without
 an armed alarm (Linux commit `26bf5f527f1e`). Older development kernels that
 require an alarm may need an explicit timed wake for testing.
 
-An override at `/etc/systemd/logind.conf.d/90-aurora-m5-lid.conf` takes
-precedence. Masking `aurora-m5-sleep-policy.service` keeps the normal lid
+The policy is a default. It is installed as `01-aurora-m5-lid.conf`, which
+sorts before every other logind drop-in, so a lid setting in any other drop-in
+(from the administrator or another package) takes precedence.
+A lid setting in `/etc/systemd/logind.conf` itself does not: logind applies
+every drop-in after the main file, so an override has to be a drop-in, for
+example `/etc/systemd/logind.conf.d/50-lid.conf`.
+Masking `aurora-m5-sleep-policy.service` keeps the normal lid
 policy at the next boot.
 
 ## Earlier J714s test observations (2026-11-20)

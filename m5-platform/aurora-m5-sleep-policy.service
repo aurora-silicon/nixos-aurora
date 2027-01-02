@@ -1,5 +1,6 @@
 # Install the logind lid policy when the kernel selected deep sleep.
-# logind uses the policy on machines that report a lid switch.
+# logind uses the policy on machines that report a lid switch. It is a default:
+# any other logind drop-in that sets the lid keys sorts after it and wins.
 [Unit]
 Description=Lid policy for kernel-selected deep sleep
 Documentation=file:///usr/share/doc/aurora-m5-platform-config/README.md
@@ -12,4 +13,6 @@ Type=oneshot
 RemainAfterExit=yes
 # Complete the start even when no policy is needed, so repeated dependency
 # starts during sysinit cannot exhaust the unit's start rate limit.
-ExecStart=/usr/bin/sh -ec 'if /usr/bin/grep -Fq "[deep]" /sys/power/mem_sleep 2>/dev/null; then exec /usr/bin/install -D -m 0644 /usr/share/aurora-m5-platform-config/90-aurora-m5-lid.conf /run/systemd/logind.conf.d/90-aurora-m5-lid.conf; fi'
+# Before 1-4 the policy was 90-aurora-m5-lid.conf, which sorted after other lid
+# settings; remove it so an upgraded, still running system does not keep it.
+ExecStart=/usr/bin/sh -ec '/usr/bin/rm -f /run/systemd/logind.conf.d/90-aurora-m5-lid.conf; if /usr/bin/grep -Fq "[deep]" /sys/power/mem_sleep 2>/dev/null; then exec /usr/bin/install -D -m 0644 /usr/share/aurora-m5-platform-config/01-aurora-m5-lid.conf /run/systemd/logind.conf.d/01-aurora-m5-lid.conf; fi'
