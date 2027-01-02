@@ -916,12 +916,13 @@ Open Secure Enclave volumes in the initrd too, the root volume included.
 Needs a kernel whose apple_sep has the
 key-store-only attach phase (the keystore_only parameter); with an
 older kernel the initrd leaves the driver alone and those volumes ask
-for their passphrase. For volumes sealed by aurora-sep-cryptenroll the
-SEP key store files from /var/lib go into the initrd through
-boot.initrd.secrets (never the Nix store), so they must exist when the
-boot loader is installed: enable Touch ID or run the SEP once first.
-Rebuild after the key store changes. Every volume keeps its passphrase
-or recovery key.
+for their passphrase. Explicitly select initrd.passwordUnlock for
+password-sealed volumes, initrd.keyStore for machine-sealed volumes,
+or both for mixed unlock. With initrd.keyStore enabled, the SEP key
+store files from /var/lib go into the initrd through boot.initrd.secrets
+(never the Nix store), so they must exist when the boot loader is
+installed. Rebuild after the key store changes. Every volume keeps
+its passphrase or recovery key.
 
 **Type:** boolean
 
@@ -933,13 +934,17 @@ or recovery key.
 
 Copy the SEP key store (/var/lib/aurora-sep-keybag.bin and
 /var/lib/aurora-sep-refkey.bin) into the initrd as boot.initrd.secrets,
-for volumes sealed by aurora-sep-cryptenroll. Turn it off on a system
-whose initrd volumes are all sealed to passwords
-(initrd.passwordUnlock) and that has no key store yet.
+for volumes sealed by aurora-sep-cryptenroll. The default never
+copies the machine key store, even if these files exist.
+Set this explicitly to true for machine or mixed machine/password
+unlock only if machine auto-unlock is needed. Keep a working recovery passphrase
+before rebuilding; this setting does not remove copies in old images.
+Machine key-store material on unencrypted boot storage is not protected
+from offline reads by Unix permissions.
 
 **Type:** boolean
 
-**Default:** `true`
+**Default:** `false`
 
 **Declared in:** [sep-luks.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/sep-luks.nix)
 

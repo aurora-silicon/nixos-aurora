@@ -16,8 +16,10 @@ let
   initrdConf = c: c.boot.initrd.systemd.contents."/usr/lib/aurora-sep/initrd.conf".text;
   off = (makeSystem "minimal").config;
   on = withSettings { };
-  machine = withSettings { initrd.enable = true; };
-  passwordRoot = withSettings { initrd = { enable = true; passwordUnlock = true; keyStore = false; }; };
+  unknown = withSettings { initrd.enable = true; };
+  machine = withSettings { initrd = { enable = true; keyStore = true; }; };
+  passwordRoot = withSettings { initrd = { enable = true; passwordUnlock = true; }; };
+  mixedRoot = withSettings { initrd = { enable = true; passwordUnlock = true; keyStore = true; }; };
   noSync = withSettings { passwordSync.enable = false; };
 in assert lib.assertMsg (shape (password on "passwd") == [
     "password [success=ok default=2] pam_unix.so nullok"
@@ -28,6 +30,9 @@ in assert lib.assertMsg (shape (password on "passwd") == [
    assert lib.assertMsg (password off "passwd" == password noSync "passwd"
      && !(lib.any (lib.hasInfix "pam_aurora_sep_fde") (password on "login")))
      "passwordSync touches only its services, and only when on";
+   assert lib.assertMsg (unknown.boot.initrd.secrets == { }
+     && lib.any (a: !a.assertion && lib.hasInfix "explicitly choose" a.message) unknown.assertions)
+     "unknown unlock intent: no machine key store and image configuration must be explicit";
    assert lib.assertMsg (initrdConf machine == "AURORA_SEP_KEYSTORE_ONLY=1\n"
      && builtins.attrNames machine.boot.initrd.secrets == [ "/var/lib/aurora-sep-keybag.bin" "/var/lib/aurora-sep-refkey.bin" ]
      && builtins.elem "/var/lib/aurora-sep-keybag.bin" (initrdUnit machine).unitConfig.ConditionPathExists)
@@ -36,7 +41,11 @@ in assert lib.assertMsg (shape (password on "passwd") == [
      && passwordRoot.boot.initrd.secrets == { }
      && (initrdUnit passwordRoot).unitConfig.ConditionPathExists == [ "/usr/lib/aurora-sep/initrd.conf" ]
      && lib.all (a: a.assertion) passwordRoot.assertions)
-     "password-sealed root: keystore_only=2, no key store needed";
+     "password-sealed root: keystore_only=2, no key store by default";
+   assert lib.assertMsg (initrdConf mixedRoot == "AURORA_SEP_KEYSTORE_ONLY=2\n"
+     && builtins.attrNames mixedRoot.boot.initrd.secrets == [ "/var/lib/aurora-sep-keybag.bin" "/var/lib/aurora-sep-refkey.bin" ]
+     && lib.all (a: a.assertion) mixedRoot.assertions)
+     "mixed root: explicit keyStore preserves machine and password unlock";
    assert lib.assertMsg (builtins.elem "sysinit.target" (initrdUnit machine).wantedBy
      && lib.any (p: lib.hasSuffix "/lib/cryptsetup" (toString (p.source or p))) machine.boot.initrd.systemd.storePaths)
      "the initrd loader starts from sysinit.target and the token plugin is in the initrd";
