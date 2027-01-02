@@ -32,6 +32,7 @@ let
     modules = [ ({ lib, ... }: {
       programs.steam.package = lib.mkForce (pkgs.steam.override {
         proton = null;
+        fexSteam = null;
         extraEnv.AURORA_STEAM_CONFIGURED = "module-selected";
       });
     }) ];
@@ -80,6 +81,11 @@ let
   AURORA_CORE_PIN=0 ${steam}/bin/aurora-core-pin --check > /dev/null
   test ! -e "$XDG_DATA_HOME/aurora-proton"
   test -x ${pkgs.aurora-proton}/proton
+  fex_tool="${steam.fhsenv}/usr/share/steam/compatibilitytools.d/fex-aurora"
+  for f in FEXCompatTool fex-compat-tool usr/bin/FEX usr/bin/FEXServerManager toolmanifest.vdf emulator.json compatibilitytool.vdf VERSIONS.txt; do
+    test -e "$fex_tool/$f"
+  done
+  test ! -e "${disabledSystem.config.programs.steam.package.fhsenv}/usr/share/steam/compatibilitytools.d/fex-aurora"
   test -f ${pkgs.aurora-proton}/files/bin/wine
   cmp ${pkgs.aurora-proton.patchedNtdll}/lib/ntdll.so \
     ${pkgs.aurora-proton}/files/lib/wine/aarch64-unix/ntdll.so

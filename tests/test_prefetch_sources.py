@@ -67,6 +67,14 @@ class PrefetchSourcesTests(unittest.TestCase):
             self.assertEqual(urls[-1], record['source_url'])
             self.assertEqual(digest, record['sha256'])
 
+    def test_fex_emu_steam_prefetches_fex_and_bundled_fmt_xxhash(self):
+        keys = module.select_sources(['fex-emu-steam'], self.archives)
+        expected = (
+            ['fex-emu', 'proton/fex-fmt', 'proton/fex-xxhash']
+            + ['fex-emu/' + name for name in self.pins['fex-emu']['extra_sources']]
+        )
+        self.assertEqual(keys, sorted(expected))
+
     def test_companion_sources_expand_without_prefetching_unrelated_archives(self):
         self.assertEqual(module.select_sources(['mil-hwx-compiler'], self.archives),
                          ['mil-hwx-compiler', 'mil-hwx-compiler/gnustep-base'])
