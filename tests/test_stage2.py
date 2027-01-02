@@ -724,10 +724,11 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
             text)[1]
         extra = re.search(r'(?ms)^    \$\{lib\.optionalString .*?\}\n', recipe)[0]
         # The module's own filter and command, with the values Nix fills in.
-        self.assertIn('extraOptions = lib.filter (line: line != "") '
-                      '(lib.splitString "\\n" config.boot.m1n1ExtraOptions);', text)
+        self.assertIn('extraOptions = lib.filter (line: builtins.match "[[:space:]]*(#.*)?" line == null)\n'
+                      '    (lib.splitString "\\n" config.boot.m1n1ExtraOptions);', text)
         self.assertIn("\"printf '%s\\\\n' ${lib.escapeShellArgs extraOptions} >> $out\"", extra)
-        lines = shlex.join(line for line in options.split('\n') if line)
+        lines = shlex.join(line for line in options.split('\n')
+                           if not re.fullmatch(r'\s*(#.*)?', line))
         recipe = recipe.replace(extra, f"printf '%s\\n' {lines} >> $out\n" if lines else '')
         root = Path(self.recipe_dir.name)
         (root / 'aura/lib/m1n1').mkdir(parents=True, exist_ok=True)
@@ -778,6 +779,7 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
         self.assertEqual(self.run_combined(macs, 'chosen.a=1\n\nchosen.b=2\n'), image + b'chosen.a=1\nchosen.b=2\n')
         self.assertEqual(self.run_combined(macs, '\n'), image)
+        self.assertEqual(self.run_combined(macs, '# a note\nchosen.a=#1\n  \n  # more\n'), image + b'chosen.a=#1\n')
 
     def test_the_combined_stage2_strips_dtb_symbols_and_keeps_trees_valid(self):
         # Nixpkgs compiles DTBs with DTC_FLAGS=-@, adding a populated /__symbols__
