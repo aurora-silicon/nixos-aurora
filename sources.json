@@ -555,12 +555,12 @@
   },
   "aurora-stub-tools": {
     "repository": "https://github.com/aurora-silicon/apfs",
-    "commit": "16766a1fcda88c2c4d97c142f5379a317069de98",
+    "commit": "5a423939aebc3550a5f826ea5d8813fb02fd4fae",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/16766a1fcda88c2c4d97c142f5379a317069de98",
-    "archive_root": "apfs-16766a1fcda88c2c4d97c142f5379a317069de98",
-    "sha256": "83a343b697877991762423410709d659ebbe42429315fd42cb7466f12dc85630",
-    "nix_hash": "sha256-g6NDtpeHeZF2JCNBBwnWWeu+QkKTFf1Cy3Rm8S3IVjA=",
+    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/5a423939aebc3550a5f826ea5d8813fb02fd4fae",
+    "archive_root": "apfs-5a423939aebc3550a5f826ea5d8813fb02fd4fae",
+    "sha256": "921990d2d36d54f83930ea64c81c3046320aaf4ea522db522334a49e052e2828",
+    "nix_hash": "sha256-khmQ0tNtVPg5MOpkyBwwRjIKr06lIttSIzSkngUuKCg=",
     "extra_sources": {
       "aurora-installer": {
         "repository": "https://github.com/aurora-silicon/aurora-installer",

@@ -1470,7 +1470,9 @@ in {
         want=$1; banner=$2; shift 2
         [ -x "$1" ] || fail "$1 is missing or not executable"
         rc=0
-        output=$(env -i PATH=/nonexistent "$@" 2>&1) || rc=$?
+        # The installed Python helpers import aurora_owner while the store
+        # output is writable. Its bytecode would record the build time.
+        output=$(env -i PATH=/nonexistent PYTHONDONTWRITEBYTECODE=1 "$@" 2>&1) || rc=$?
         [ "$rc" -eq "$want" ] || fail "$* exited $rc, expected $want: $output"
         case "$output" in
           *"$banner"*) ;;
@@ -1481,6 +1483,9 @@ in {
       probe 0 "usage:" "$out/bin/aurora-esp-check" --help
       probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
       probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
+      if [ -e "$out/bin/__pycache__" ]; then
+        fail "the installed command checks wrote Python bytecode into $out/bin"
+      fi
       # The trust files: the eleven public files, each a regular file with
       # mode 0444 (fixupPhase adds u+w to 0644 before postFixup; verify no
       # execute or group/other write bits were set and restore 0444 so Nix
