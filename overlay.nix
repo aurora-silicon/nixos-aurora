@@ -226,6 +226,15 @@ in {
         ./patches/plasma-setup-unique-pages.patch
       ];
     });
+    # Expose connector-bound external raw backlights (e.g. Apple DCP
+    # dcp-DP-*-bl for Apple Studio Display) with their connector EDID so KWin
+    # matches hardware brightness control instead of software dimming. The same
+    # patch is in fedora-aurora's and alarm-aurora's powerdevil packages.
+    powerdevil = kdePrev.powerdevil.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ map stableFile [
+        ./patches/powerdevil-external-drm-connector-backlight.patch
+      ];
+    });
   });
   # The ambient light's colour temperature as SensorProxy's ColorTemperature,
   # from the IIO in_colortemp_input channel. The same patch is in
