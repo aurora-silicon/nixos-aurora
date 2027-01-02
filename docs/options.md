@@ -649,6 +649,24 @@ Lux below which the backlight turns on; above fullLux and at most offLux. The de
 
 **Declared in:** [kbd-light.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/kbd-light.nix)
 
+## `aurora.lockdown`
+
+Kernel lockdown level added to `boot.kernelParams`. `integrity` refuses
+unsigned kernel modules, unsigned kexec images, and raw memory or I/O
+access; `confidentiality` additionally blocks reading kernel memory;
+`none` disables kernel lockdown and is required for unsigned
+`boot.extraModulePackages` on the default shared kernel or writable
+debugfs interfaces. Linux cannot lower `lockdown=` via an extra
+`boot.kernelParams` entry, so set this option instead. When
+`aurora.secureBoot.enable` is on, signed UKIs use
+`aurora.secureBoot.lockdown`.
+
+**Type:** one of "integrity", "confidentiality", "none"
+
+**Default:** `"integrity"`
+
+**Declared in:** [lockdown.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/lockdown.nix)
+
 ## `aurora.openssh.startAtBoot`
 
 Start the OpenSSH server and generate its host keys at boot, and open

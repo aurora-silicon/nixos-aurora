@@ -83,6 +83,9 @@ let
   systemdBootSecboot = systemdBoot.extendModules {
     modules = [ { aurora.secureBoot.enable = true; } ];
   };
+  fromSourceKernel = { lib, pkgs, ... }: {
+    boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);
+  };
   externalModule = { config, ... }: {
     boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
   };
@@ -90,11 +93,15 @@ let
     modules = [ externalModule { aurora.secureBoot.enable = true; } ];
   };
   signedExternalModuleFromSource = signedExternalModule.extendModules {
-    modules = [ ({ lib, pkgs, ... }: {
-      boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor pkgs.linux-asahi.kernel.fromSource);
-    }) ];
+    modules = [ fromSourceKernel ];
   };
-  unsignedExternalModule = installed.extendModules { modules = [ externalModule ]; };
+  lockedExternalModule = installed.extendModules { modules = [ externalModule ]; };
+  lockedExternalModuleFromSource = lockedExternalModule.extendModules {
+    modules = [ fromSourceKernel ];
+  };
+  unsignedExternalModule = installed.extendModules {
+    modules = [ externalModule { aurora.lockdown = "none"; } ];
+  };
   refusesSystemdBootSecboot = system: lib.any
     (entry: !entry.assertion && lib.hasInfix "aurora.secureBoot" entry.message)
     system.config.assertions;
@@ -134,10 +141,17 @@ assert lib.assertMsg
     && hasFailedAssertion "aurora.secureBoot.keyDir" adoptKeyInStore)
   "greeterFingerprint without GDM and store-backed secureBoot.keyDir during key adoption must fail assertions";
 assert lib.assertMsg
-  (hasFailedAssertion "boot.extraModulePackages" signedExternalModule
-    && !(hasFailedAssertion "boot.extraModulePackages" signedExternalModuleFromSource)
+  (hasFailedAssertion "aurora.secureBoot" signedExternalModule
+    && hasFailedAssertion "boot.extraModulePackages" signedExternalModule
+    && !(hasFailedAssertion "aurora.lockdown" signedExternalModule)
+    && !(hasFailedAssertion "boot.extraModulePackages" signedExternalModuleFromSource))
+  "Signed images of the shared kernel must refuse external modules without duplicating lockdown assertions";
+assert lib.assertMsg
+  (hasFailedAssertion "aurora.lockdown" lockedExternalModule
+    && hasFailedAssertion "boot.extraModulePackages" lockedExternalModule
+    && !(hasFailedAssertion "boot.extraModulePackages" lockedExternalModuleFromSource)
     && !(hasFailedAssertion "boot.extraModulePackages" unsignedExternalModule))
-  "Signed images of the shared kernel must refuse external modules, and only those";
+  "Locked-down shared kernels must refuse external modules unless built from source or aurora.lockdown = \"none\"";
 assert lib.assertMsg
   (installed.config.aurora.speakerguardd.upgrade.enable
     && lib.elem upgradePackage installed.config.environment.systemPackages

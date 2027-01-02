@@ -74,7 +74,22 @@ in
       default = true;
       description = ''
         Use Aurora's Apple Silicon kernel, initrd module list, `user4k=on`
-        default, and `aurora-dtb-abi` generation marker.
+        default, `aurora.hardware.lockdown` kernel parameter, and
+        `aurora-dtb-abi` generation marker.
+      '';
+    };
+    lockdown = lib.mkOption {
+      type = lib.types.enum [ "integrity" "confidentiality" "none" ];
+      default = "integrity";
+      description = ''
+        Kernel lockdown level added to `boot.kernelParams` when
+        `aurora.hardware.kernel.enable` is true. `integrity` refuses unsigned
+        kernel modules, unsigned kexec images, and raw memory or I/O access;
+        `confidentiality` additionally blocks reading kernel memory; `none`
+        disables kernel lockdown and is required for unsigned
+        `boot.extraModulePackages` on the default shared kernel or writable
+        debugfs interfaces. Linux cannot lower `lockdown=` via an extra
+        `boot.kernelParams` entry, so set this option instead.
       '';
     };
     graphics.enable = lib.mkOption {
@@ -229,6 +244,20 @@ in
       system.systemBuilderCommands = ''
         echo ${toString (config.boot.kernelPackages.kernel.auroraDtbAbi or 0)} > $out/aurora-dtb-abi
       '';
+    })
+
+    (lib.mkIf (cfg.kernel.enable && cfg.lockdown != "none") {
+      boot.kernelParams = [ "lockdown=${cfg.lockdown}" ];
+      assertions = [
+        {
+          assertion = config.boot.extraModulePackages == [ ]
+            || (config.boot.kernelPackages.kernel.auroraModuleCertificates or true);
+          message = "aurora.hardware.lockdown = \"${cfg.lockdown}\": the shared Aurora kernel refuses unsigned modules in "
+            + "boot.extraModulePackages (-EKEYREJECTED). Build the kernel from source instead "
+            + "(boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor config.aurora.hardware.packages.kernel.fromSource);) "
+            + "or disable lockdown (aurora.hardware.lockdown = \"none\";).";
+        }
+      ];
     })
 
     (lib.mkIf cfg.graphics.enable {
