@@ -179,7 +179,7 @@ new file mode 100644
 index 0000000..930ed25
 --- /dev/null
 +++ b/plugins/gpu/LinuxAppleAgxGpu.cpp
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,451 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 Aurora Silicon
 + *
@@ -272,14 +272,16 @@ index 0000000..930ed25
 +        {"apple,agx-t8122", "Apple M3 GPU"},
 +        {"apple,agx-t6030", "Apple M3 Pro GPU"},
 +        {"apple,agx-t6031", "Apple M3 Max GPU"},
++        {"apple,agx-t6032", "Apple M3 Ultra GPU"},
 +        {"apple,agx-t6034", "Apple M3 Max GPU"},
 +        {"apple,agx-t8132", "Apple M4 GPU"},
 +        {"apple,agx-t6040", "Apple M4 Pro GPU"},
 +        {"apple,agx-t6041", "Apple M4 Max GPU"},
 +        {"apple,agx-t8140", "Apple A18 Pro GPU"},
-+        {"apple,agx-t8150", "Apple M5 GPU"},
++        {"apple,agx-t8142", "Apple M5 GPU"},
 +        {"apple,agx-t6050", "Apple M5 Pro GPU"},
 +        {"apple,agx-t6051", "Apple M5 Max GPU"},
++        {"apple,agx-t8152", "Apple M6 GPU"},
 +    };
 +
 +    const QByteArray trimmed = compatible.trimmed();
@@ -791,7 +793,7 @@ new file mode 100644
 index 0000000..0d62260
 --- /dev/null
 +++ b/plugins/gpu/autotests/appleagx.cpp
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,102 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 Aurora Silicon
 + *
@@ -881,6 +883,9 @@ index 0000000..0d62260
 +    {
 +        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8140", 0), QStringLiteral("Apple A18 Pro GPU"));
 +        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t6050", 0), QStringLiteral("Apple M5 Pro GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8142", 0), QStringLiteral("Apple M5 GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8152", 0), QStringLiteral("Apple M6 GPU"));
++        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t6032", 0), QStringLiteral("Apple M3 Ultra GPU"));
 +        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8132", 0), QStringLiteral("Apple M4 GPU"));
 +        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t6030", 0), QStringLiteral("Apple M3 Pro GPU"));
 +        QCOMPARE(LinuxAppleAgxGpu::gpuNameFromCompatible("apple,agx-t8103", 0), QStringLiteral("Apple M1 GPU"));
