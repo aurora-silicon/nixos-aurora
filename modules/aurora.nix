@@ -73,6 +73,10 @@ in
     boot.loader.grub.efiSupport = lib.mkDefault true;
     boot.loader.grub.efiInstallAsRemovable = lib.mkDefault true;
     boot.loader.grub.device = lib.mkDefault "nodev";
+    # /boot is 1 GB and holds a kernel and an initrd for every system GRUB
+    # lists. NixOS lists up to 100, so /boot fills up after a few updates and
+    # the next one fails. Older systems stay in the profile for a rollback.
+    boot.loader.grub.configurationLimit = lib.mkDefault 4;
     # MTE stays off on the M5 (T8142) until it is qualified there. The M5 Pro
     # and Max (T6050) run with MTE: aura reserves the tag storage, and without
     # that reservation the kernel keeps MTE off by itself.
