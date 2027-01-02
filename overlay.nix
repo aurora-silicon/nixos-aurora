@@ -878,6 +878,8 @@ in {
               "speakerguardd-switchtest.service" "speakerguardd-seat.service" "speakerguardd-seat.path" "speakerguardd-sleep.service" ];
     userUnits = [ "speakerguardd-session.service" "speakerguardd-graph.service" "speakerguardd-ready.service" ];
   in rustPackage "speakerguardd-v2" ./locks/speakerguardd-v2.Cargo.lock {
+    # Carry only the merged J414s (AID14) protected playback row from speakerguardd#518.
+    patches = [ ./patches/speakerguardd-v2-aid14-gate.patch ];
     cargoBuildFlags = crates;
     cargoTestFlags = crates;
     # RC8.2+ knows the dual-interface kernel (linux#1279: "Speaker Volume
