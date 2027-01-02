@@ -134,6 +134,7 @@ let
       && c.boot.plymouth.package.scriptKeyboardLifetime >= 1
       && patchedWith "0002-drm-Reset-inherited-HDR-connector-state-before-SDR.patch" c.boot.plymouth.package
       && patchedWith "0003-drm-Flush-only-the-damaged-areas.patch" c.boot.plymouth.package
+      && patchedWith "0013-drm-Fall-back-to-ARGB8888-where-XRGB8888-can-t-be-sc.patch" c.boot.plymouth.package
       && c.boot.plymouth.package.doCheck) [ kde gnome minimal ];
     "minimal images boot without a splash" = !minimal.boot.plymouth.enable
       && !(minimal.boot.initrd.systemd.services ? plymouth-start)

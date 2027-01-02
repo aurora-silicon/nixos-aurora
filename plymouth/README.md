@@ -103,3 +103,11 @@ rectangles Plymouth copied to `drmModeDirtyFB()` instead of the whole
 buffer, so simpledrm stops copying the whole boot framebuffer for every
 spinner frame (J616s: 18 ms -> 0.55 ms of plymouthd CPU per frame).
 `test-drm-damage.c` runs in `postCheck` against a mocked DRM device.
+
+## Displays that refuse XRGB8888
+
+`0013-drm-Fall-back-to-ARGB8888-where-XRGB8888-can-t-be-sc.patch` (Fedora carry)
+shows the splash and the passphrase prompt on external monitors of M4 Pro and
+M4 Max. Those outputs take ARGB8888 but not XRGB8888, Plymouth's only format,
+and refused every frame. `test-drm-argb.c` runs in `postCheck` against a mocked
+DRM device.

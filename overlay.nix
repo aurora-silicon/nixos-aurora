@@ -110,7 +110,7 @@ in {
     version = pins.libva-v4l2-request-avd.version;
   };
   plymouth = prev.plymouth.overrideAttrs (old: {
-    version = "${old.version}-aurora3";
+    version = "${old.version}-aurora4";
     # Keep the upstream archive tag when only changing the carry release.
     src = prev.plymouth.src;
     passthru = (old.passthru or { }) // { scriptKeyboardLifetime = 1; };
@@ -129,6 +129,9 @@ in {
       # Dirty only the copied areas: a full-buffer flush makes simpledrm copy the
       # whole boot framebuffer for every animation frame.
       (stableFile ./plymouth/0003-drm-Flush-only-the-damaged-areas.patch)
+      # External monitors on M4 Pro and M4 Max refuse XRGB8888, so the splash and
+      # the passphrase prompt never showed there.
+      (stableFile ./plymouth/0013-drm-Fall-back-to-ARGB8888-where-XRGB8888-can-t-be-sc.patch)
     ];
     doCheck = true;
     postCheck = (old.postCheck or "") + ''
@@ -163,6 +166,15 @@ in {
         -Wl,-rpath,"$PWD/src/libply" \
         -lply-splash-core -lply $($PKG_CONFIG --libs libdrm libevdev) -lm
       timeout 15s ./test-drm-damage
+      $CC -D_GNU_SOURCE -Wall \
+        -I. -I.. -I../src/libply -I../src/libply-splash-core \
+        $($PKG_CONFIG --cflags libdrm libevdev) \
+        ${stableFile ./plymouth/test-drm-argb.c} -o test-drm-argb \
+        -Lsrc/libply-splash-core -Lsrc/libply \
+        -Wl,-rpath,"$PWD/src/libply-splash-core" \
+        -Wl,-rpath,"$PWD/src/libply" \
+        -lply-splash-core -lply $($PKG_CONFIG --libs libdrm libevdev) -lm
+      timeout 15s ./test-drm-argb
     '';
   });
   docker_29 = prev.docker_29.override { buildGoModule = dockerPolicyBuilder; };

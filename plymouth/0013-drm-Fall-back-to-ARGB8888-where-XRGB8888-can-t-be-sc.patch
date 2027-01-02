@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Fri, 1 Jan 2027 13:54:56 +1100
+Subject: [PATCH] drm: Fall back to ARGB8888 where XRGB8888 can't be scanned
+ out
+
+The renderer creates its frame buffers with drmModeAddFB() at depth 24,
+which is XRGB8888. The device accepts a frame buffer when any of its
+planes takes the format, so this succeeds even if the primary plane of
+one controller doesn't. The mode set on that controller then fails with
+EINVAL, on every redraw, and the output never shows the splash or the
+passphrase prompt. The external outputs of Apple's M4 Pro and M4 Max are
+like that: they take ARGB8888 but not XRGB8888.
+
+When the mode set is refused with EINVAL, add a second frame buffer for
+the same memory as ARGB8888 and try again. Every pixel is copied to it
+as opaque, so the picture is the same. Controllers that take the
+XRGB8888 frame buffer keep using it.
+---
+ src/plugins/renderers/drm/plugin.c | 117 ++++++++++++++++++++++++++---
+ 1 file changed, 105 insertions(+), 12 deletions(-)
+
+diff --git a/src/plugins/renderers/drm/plugin.c b/src/plugins/renderers/drm/plugin.c
+index 6460c4d..f525d2a 100644
+--- a/src/plugins/renderers/drm/plugin.c
++++ b/src/plugins/renderers/drm/plugin.c
+@@ -43,6 +43,7 @@
+ #include <unistd.h>
+ 
+ #include <drm.h>
++#include <drm_fourcc.h>
+ #include <drm_mode.h>
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
+@@ -116,6 +117,7 @@ typedef struct
+         int      map_count;
+ 
+         uint32_t added_fb : 1;
++        uint32_t has_alpha : 1;
+ } ply_renderer_buffer_t;
+ 
+ typedef struct
+@@ -352,7 +354,7 @@ unmap_buffer (ply_renderer_backend_t *backend,
+         ply_renderer_buffer_unmap (backend, buffer);
+ }
+ 
+-static char *
++static ply_renderer_buffer_t *
+ begin_flush (ply_renderer_backend_t *backend,
+              uint32_t                buffer_id)
+ {
+@@ -362,7 +364,7 @@ begin_flush (ply_renderer_backend_t *backend,
+ 
+         assert (buffer != NULL);
+ 
+-        return buffer->map_address;
++        return buffer;
+ }
+ 
+ /* Clip rectangles passed to one dirty-framebuffer call; more areas are
+@@ -783,6 +785,68 @@ out:
+         return success;
+ }
+ 
++static void
++ply_renderer_head_flush_area (ply_renderer_head_t   *head,
++                              ply_rectangle_t       *area_to_flush,
++                              ply_renderer_buffer_t *buffer);
++
++/* Some controllers can't scan out XRGB8888 and refuse the mode set, although the
++ * device accepted the frame buffer. Present the same memory as ARGB8888, with
++ * every pixel opaque so the picture is the same.
++ */
++static bool
++ply_renderer_head_set_argb_scan_out_buffer (ply_renderer_backend_t *backend,
++                                            ply_renderer_head_t    *head,
++                                            uint32_t               *connector_ids,
++                                            int                     number_of_connectors)
++{
++        ply_renderer_buffer_t *buffer;
++        uint32_t handles[4] = { 0 }, pitches[4] = { 0 }, offsets[4] = { 0 };
++        uint32_t argb_id;
++
++        buffer = get_buffer_from_id (backend, head->scan_out_buffer_id);
++
++        if (buffer == NULL || buffer->has_alpha)
++                return false;
++
++        handles[0] = buffer->handle;
++        pitches[0] = buffer->row_stride;
++        if (drmModeAddFB2 (backend->device_fd, buffer->width, buffer->height,
++                           DRM_FORMAT_ARGB8888, handles, pitches, offsets,
++                           &argb_id, 0) != 0) {
++                ply_trace ("Could not set up GEM object as ARGB8888 frame buffer: %m");
++                return false;
++        }
++
++        buffer->has_alpha = true;
++        ply_renderer_head_flush_area (head, &head->area, buffer);
++
++        if (drmModeSetCrtc (backend->device_fd, head->controller_id, argb_id,
++                            0, 0, connector_ids, number_of_connectors,
++                            &head->connector0_mode) < 0) {
++                drmModeRmFB (backend->device_fd, argb_id);
++                buffer->has_alpha = false;
++                return false;
++        }
++
++        ply_trace ("Controller %u doesn't take XRGB8888, using ARGB8888",
++                   head->controller_id);
++
++        ply_hashtable_remove (backend->output_buffers,
++                              (void *) (uintptr_t) buffer->id);
++        if (buffer->added_fb)
++                drmModeRmFB (backend->device_fd, buffer->id);
++
++        buffer->id = argb_id;
++        buffer->added_fb = true;
++        ply_hashtable_insert (backend->output_buffers,
++                              (void *) (uintptr_t) buffer->id,
++                              buffer);
++        head->scan_out_buffer_id = buffer->id;
++
++        return true;
++}
++
+ static bool
+ ply_renderer_head_set_scan_out_buffer (ply_renderer_backend_t *backend,
+                                        ply_renderer_head_t    *head,
+@@ -791,6 +855,7 @@ ply_renderer_head_set_scan_out_buffer (ply_renderer_backend_t *backend,
+         drmModeModeInfo *mode = &head->connector0_mode;
+         uint32_t *connector_ids;
+         int number_of_connectors;
++        int ret;
+ 
+         connector_ids = (uint32_t *) ply_array_get_uint32_elements (head->connector_ids);
+         number_of_connectors = ply_array_get_size (head->connector_ids);
+@@ -815,8 +880,13 @@ ply_renderer_head_set_scan_out_buffer (ply_renderer_backend_t *backend,
+ 
+         /* Tell the controller to use the allocated scan out buffer on each connectors
+          */
+-        if (drmModeSetCrtc (backend->device_fd, head->controller_id, buffer_id,
+-                            0, 0, connector_ids, number_of_connectors, mode) < 0) {
++        ret = drmModeSetCrtc (backend->device_fd, head->controller_id, buffer_id,
++                              0, 0, connector_ids, number_of_connectors, mode);
++
++        if (ret < 0 &&
++            (ret != -EINVAL ||
++             !ply_renderer_head_set_argb_scan_out_buffer (backend, head, connector_ids,
++                                                          number_of_connectors))) {
+                 ply_trace ("Couldn't set scan out buffer for head with controller id %d",
+                            head->controller_id);
+                 return false;
+@@ -932,20 +1002,43 @@ flush_area (const char      *src,
+         }
+ }
+ 
++/* For a frame buffer whose alpha counts: no pixel may be see-through. */
+ static void
+-ply_renderer_head_flush_area (ply_renderer_head_t *head,
+-                              ply_rectangle_t     *area_to_flush,
+-                              char                *map_address)
++flush_area_opaque (const char      *src,
++                   unsigned long    src_row_stride,
++                   char            *dst,
++                   unsigned long    dst_row_stride,
++                   ply_rectangle_t *area_to_flush)
++{
++        unsigned long x, y;
++
++        for (y = 0; y < area_to_flush->height; y++) {
++                const uint32_t *src_row = (const uint32_t *) (src + y * src_row_stride);
++                uint32_t *dst_row = (uint32_t *) (dst + y * dst_row_stride);
++
++                for (x = 0; x < area_to_flush->width; x++) {
++                        dst_row[x] = src_row[x] | 0xff000000;
++                }
++        }
++}
++
++static void
++ply_renderer_head_flush_area (ply_renderer_head_t   *head,
++                              ply_rectangle_t       *area_to_flush,
++                              ply_renderer_buffer_t *buffer)
+ {
+         uint32_t *shadow_buffer;
+         char *dst, *src;
+ 
+         shadow_buffer = ply_pixel_buffer_get_argb32_data (head->pixel_buffer);
+ 
+-        dst = &map_address[area_to_flush->y * head->row_stride + area_to_flush->x * BYTES_PER_PIXEL];
++        dst = &((char *) buffer->map_address)[area_to_flush->y * head->row_stride + area_to_flush->x * BYTES_PER_PIXEL];
+         src = (char *) &shadow_buffer[area_to_flush->y * head->area.width + area_to_flush->x];
+ 
+-        flush_area (src, head->area.width * 4, dst, head->row_stride, area_to_flush);
++        if (buffer->has_alpha)
++                flush_area_opaque (src, head->area.width * 4, dst, head->row_stride, area_to_flush);
++        else
++                flush_area (src, head->area.width * 4, dst, head->row_stride, area_to_flush);
+ }
+ 
+ static void
+@@ -1824,7 +1917,7 @@ flush_head (ply_renderer_backend_t *backend,
+         ply_list_t *areas_to_flush;
+         ply_list_node_t *node;
+         ply_pixel_buffer_t *pixel_buffer;
+-        char *map_address;
++        ply_renderer_buffer_t *buffer;
+         bool dirty = false;
+         struct drm_clip_rect clips[MAX_FLUSH_CLIPS];
+         unsigned int num_clips = 0;
+@@ -1865,13 +1958,13 @@ flush_head (ply_renderer_backend_t *backend,
+                         return;
+         }
+ 
+-        map_address = begin_flush (backend, head->scan_out_buffer_id);
++        buffer = begin_flush (backend, head->scan_out_buffer_id);
+ 
+         node = ply_list_get_first_node (areas_to_flush);
+         while (node != NULL) {
+                 area_to_flush = (ply_rectangle_t *) ply_list_node_get_data (node);
+ 
+-                ply_renderer_head_flush_area (head, area_to_flush, map_address);
++                ply_renderer_head_flush_area (head, area_to_flush, buffer);
+                 dirty = true;
+ 
+                 if (area_to_flush->width > 0 && area_to_flush->height > 0) {
+-- 
+2.98.0
+
