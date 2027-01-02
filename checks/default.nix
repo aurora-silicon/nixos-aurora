@@ -40,6 +40,7 @@ in (import ./nix-lint.nix { inherit pkgs; }) // {
   userpages = import ./userpages.nix { inherit pkgs nixpkgs self; };
   plymouth-initrd = import ./plymouth-initrd.nix { inherit pkgs makeSystem; };
   firstboot-image = import ./firstboot-image.nix { inherit pkgs nixpkgs self imageProbe; };
+  boot-keymap = import ./boot-keymap.nix { inherit pkgs; };
   firstboot-rekey = import ./firstboot-rekey.nix { inherit pkgs imageProbe self; };
   sep-lifecycle = import ./sep-lifecycle.nix { inherit pkgs; };
   aurora-stub-tools = import ./aurora-stub-tools.nix { inherit pkgs self; };

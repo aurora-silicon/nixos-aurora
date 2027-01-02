@@ -285,6 +285,9 @@ let
       && lib.all (c: c.systemd.paths.aurora-initrd-keymap.pathConfig.PathChanged == [ "/etc/aurora/vconsole.conf" "/etc/aurora/keyboard" ]
         && lib.all (unit: c.systemd.services.${unit}.environment.AURORA_VCONSOLE_CONF == "/etc/aurora/vconsole.conf")
           [ "aurora-disk-rekey" "aurora-initrd-keymap" ]) [ kde gnome ];
+    "only an initrd with a declared keyboard ignores the one saved on Boot" =
+      lib.all (c: !(c.boot.initrd.systemd.contents ? "/etc/aurora/keyboard")) [ kde gnome ]
+      && lib.all (c: c.boot.initrd.systemd.contents ? "/etc/aurora/keyboard") [ kdeGerman minimal ];
     "the language and the console stay declared" = lib.all (c: !c.i18n.imperativeLocale
         && c.environment.etc ? "locale.conf" && c.environment.etc ? "vconsole.conf"
         && c.systemd.services.systemd-localed.environment.SYSTEMD_ETC_LOCALE_CONF == "/etc/static/locale.conf") [ kde gnome minimal ];

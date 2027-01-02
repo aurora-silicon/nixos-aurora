@@ -301,8 +301,12 @@ in {
         variant=${xkb.variant}
       '';
     };
-    # Later changes of the system's keyboard reach the disk password prompt too;
-    # a layout from the configuration removes the one saved on Boot.
+    # This system's initrd has the declared layout, so its disk prompt ignores the
+    # one saved on Boot. Older systems in the boot menu still use that.
+    boot.initrd.systemd.contents."/etc/aurora/keyboard" = lib.mkIf (!keepChosenKeyboard) {
+      source = config.environment.etc."aurora/keyboard".source;
+    };
+    # Later changes of the system's keyboard reach the disk password prompt too.
     systemd.paths.aurora-initrd-keymap = {
       description = "Follow keyboard changes for the disk password prompt";
       wantedBy = [ "paths.target" ];
