@@ -1,13 +1,13 @@
 {
-  "kernel_commit": "9a13b0f009c125d7077fddde33f5e1a4610bc32a",
+  "kernel_commit": "de39f865401dccd8645ba3dc36ed1915e99321d0",
   "config_source": "kernel/config is the resolved configuration of the shared kernel build recorded in config_upstream. Source builds merge the pinned kernel's asahi.config over it, apply kernel/nixos.config, then resolve olddefconfig and validate both fragments.",
   "shared_fragment_source": "arch/arm64/configs/asahi.config at kernel_commit",
   "config_upstream": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "9a13b0f009c125d7077fddde33f5e1a4610bc32a",
+    "commit": "de39f865401dccd8645ba3dc36ed1915e99321d0",
     "config_path": "config",
-    "config_sha256": "aa09772bbcece0ed7bb61892666cc6728a1e2af4e2c4a3fb200f8a36d627d4e4",
-    "kernel_commit": "9a13b0f009c125d7077fddde33f5e1a4610bc32a",
-    "release": "dist-release-7.4.0-aurora29"
+    "config_sha256": "dff9994215c9fa586e8f6422a1d2f5998b0e05e357ffa126cbec66ace735cc4d",
+    "kernel_commit": "de39f865401dccd8645ba3dc36ed1915e99321d0",
+    "release": "dist-release-7.4.0-aurora30"
   }
 }
