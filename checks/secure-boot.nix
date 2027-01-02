@@ -69,7 +69,7 @@ let
     modules = [ { aurora.sepLuks = { enable = true; } // settings; } ];
   }).config;
   audit = sepLuks { };
-  require = sepLuks { bootChain = "require"; initrd.enable = true; };
+  require = sepLuks { bootChain = "require"; initrd = { enable = true; keyStore = true; }; };
 in
 assert lib.assertMsg (!off.aurora.secureBoot.enable && off.aurora.secureBoot.keyOwner == "aurora"
   && !off.aurora.secureBoot.securePath && off.aurora.secureBoot.lockdown == "integrity"
