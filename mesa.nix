@@ -70,8 +70,13 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
     rm -rf "$out/usr/include" "$out/usr/lib/pkgconfig" "$out/usr/lib64/pkgconfig"
     echo ${commit} > "$out/.aurora-mesa-commit"
     if find "$out" -type f -name '*.so*' -exec readelf -d {} + | \
-      grep -E '\(NEEDED\).*(libLLVM|libSPIRV-Tools|libsensors|libunwind|/nix/store)|\((RPATH|RUNPATH)\).*/nix/store'; then
+      grep -E '\(NEEDED\).*(libLLVM|libSPIRV-Tools|libdisplay-info|libsensors|libunwind|/nix/store)|\((RPATH|RUNPATH)\).*/nix/store'; then
       echo 'guest Mesa retains a host or release-specific dependency' >&2
+      exit 1
+    fi
+    if find "$out" -type f -name '*.so*' -exec readelf --dyn-syms -W {} + | \
+      grep -E '[[:space:]]UND[[:space:]]+XML_GetCurrent(LineNumber|ColumnNumber|ByteIndex)64($|@|[[:space:]])'; then
+      echo 'guest Mesa requires Expat >= 2.9 *64 symbols absent from stock guest rootfs' >&2
       exit 1
     fi
   '' else ''

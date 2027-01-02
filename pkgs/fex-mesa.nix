@@ -42,4 +42,14 @@ runCommand "aurora-fex-mesa-${pin.version}-${builtins.substring 0 12 pin.commit}
     readelf -h "$library" | grep -q 'Intel 80386'
     readelf -n "$library" | grep -Eq 'Build ID: [0-9a-f]{40}'
   done
+  if find $out/usr/lib64 $out/usr/lib -type f -name '*.so*' -exec readelf -d {} + | \
+    grep -E '\(NEEDED\).*(libLLVM|libSPIRV-Tools|libdisplay-info|libsensors|libunwind|/nix/store)|\((RPATH|RUNPATH)\).*/nix/store'; then
+    echo 'aurora-fex-mesa retains a host or release-specific dependency' >&2
+    exit 1
+  fi
+  if find $out/usr/lib64 $out/usr/lib -type f -name '*.so*' -exec readelf --dyn-syms -W {} + | \
+    grep -E '[[:space:]]UND[[:space:]]+XML_GetCurrent(LineNumber|ColumnNumber|ByteIndex)64($|@|[[:space:]])'; then
+    echo 'aurora-fex-mesa requires Expat >= 2.9 *64 symbols absent from stock guest rootfs' >&2
+    exit 1
+  fi
 ''
