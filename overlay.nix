@@ -191,6 +191,9 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Automatic brightness follows the light before the user has taught it,
+        # instead of staying at 100%.
+        ./patches/kwin-default-auto-brightness-curve.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {
