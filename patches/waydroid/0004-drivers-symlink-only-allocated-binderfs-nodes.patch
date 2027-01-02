@@ -1,0 +1,55 @@
+From ab1ece47a19f5682fd0f0279e9c1b18d28a3e50f Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Sun, 27 Dec 2026 07:17:28 -0500
+Subject: [PATCH 4/4] drivers: symlink only allocated binderfs nodes and avoid
+ duplicate mounts
+
+Skip remounting /dev/binderfs when /dev/binderfs/binder-control already
+exists (such as when mounted by systemd), and symlink only the allocated
+binder device nodes with 'ln -sfn' instead of globbing /dev/binderfs/*
+(which attempted to link binder-control and features/ and failed when
+stale symlinks existed in /dev).
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ tools/helpers/drivers.py | 19 ++++++++++---------
+ 1 file changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/tools/helpers/drivers.py b/tools/helpers/drivers.py
+index 3045ee5..bd420e0 100644
+--- a/tools/helpers/drivers.py
++++ b/tools/helpers/drivers.py
+@@ -3,7 +3,6 @@
+ 
+ import logging
+ import os
+-import glob
+ import fcntl
+ import struct
+ import tools.config
+@@ -96,15 +95,17 @@ def probeBinderDriver(args):
+                 logging.error(output.strip())
+ 
+         if isBinderfsLoaded(args):
+-            command = ["mkdir", "-p", "/dev/binderfs"]
+-            tools.helpers.run.user(args, command, check=False)
+-            command = ["mount", "-t", "binder", "binder", "/dev/binderfs"]
+-            tools.helpers.run.user(args, command, check=False)
++            if not os.path.exists("/dev/binderfs/binder-control"):
++                command = ["mkdir", "-p", "/dev/binderfs"]
++                tools.helpers.run.user(args, command, check=False)
++                command = ["mount", "-t", "binder", "binder", "/dev/binderfs"]
++                tools.helpers.run.user(args, command, check=False)
+             allocBinderNodes(args, binder_dev_nodes)
+-            command = ["ln", "-s"]
+-            command.extend(glob.glob("/dev/binderfs/*"))
+-            command.append("/dev/")
+-            tools.helpers.run.user(args, command, check=False)
++            for node in binder_dev_nodes:
++                src = os.path.join("/dev/binderfs", node)
++                if os.path.exists(src):
++                    command = ["ln", "-sfn", src, os.path.join("/dev", node)]
++                    tools.helpers.run.user(args, command, check=False)
+ 
+     return 0
+ 

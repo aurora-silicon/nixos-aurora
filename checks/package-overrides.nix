@@ -34,6 +34,13 @@ assert pkgs.lib.assertMsg
     && hasPatch "-0005-aurora-report-data-full-without-garbage-collection.patch" pkgs.fprintd
     && (pkgs.fprintd.auroraNoEnrollGc or 0) >= 1)
   "libfprint reports DATA_FULL only beside an fprintd that never deletes a SEP print to make room";
+assert pkgs.lib.assertMsg
+  (pkgs.waydroid.version == "1.6.3"
+    && hasPatch "-0001-gpu-map-apple-silicon-aurora-vulkan-drivers.patch" pkgs.waydroid
+    && hasPatch "-0002-lxc-run-4k-containers-under-userpages.patch" pkgs.waydroid
+    && hasPatch "-0003-images-support-system-vendor-overlays.patch" pkgs.waydroid
+    && hasPatch "-0004-drivers-symlink-only-allocated-binderfs-nodes.patch" pkgs.waydroid)
+  "waydroid must carry Aurora's Apple Silicon patches, which are made for 1.6.3";
 assert pkgs.lib.assertMsg compilerSelected
   "Aurora Mesa must honor the caller's llvmPackages override";
 assert pkgs.lib.assertMsg (!pkgs.aurora-camera-denoise.enableFraming

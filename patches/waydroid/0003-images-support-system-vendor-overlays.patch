@@ -1,0 +1,70 @@
+From ddd09c90e83c5a8bd3e1271ca1e354bc1267ba3d Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Sun, 27 Dec 2026 07:20:30 -0500
+Subject: [PATCH 3/4] images: support system vendor overlays for packaged
+ Android GPU drivers
+
+Layer existing non-empty system_vendor_overlays directories (defaulting
+to /usr/lib/waydroid/overlay/vendor) between user
+/var/lib/waydroid/overlay/vendor and the base vendor.img mount so
+distro-packaged Android hardware graphics drivers (Mesa EGL/GBM/Gallium
+and Vulkan HAL) override stock vendor libraries without colliding with
+user overlays or requiring manual copies.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ tools/config/__init__.py |  3 +++
+ tools/helpers/images.py  | 23 ++++++++++++++++++-----
+ 2 files changed, 21 insertions(+), 5 deletions(-)
+
+diff --git a/tools/config/__init__.py b/tools/config/__init__.py
+index 10c5d06..3990fc7 100644
+--- a/tools/config/__init__.py
++++ b/tools/config/__init__.py
+@@ -39,6 +39,9 @@ defaults = {
+         "/etc/waydroid-extra/images",
+         "/usr/share/waydroid-extra/images",
+     ],
++    "system_vendor_overlays": [
++        "/usr/lib/waydroid/overlay/vendor",
++    ],
+     "suspend_action": "freeze",
+     "mount_overlays": "True",
+     "auto_adb": "False",
+diff --git a/tools/helpers/images.py b/tools/helpers/images.py
+index 36bd09b..2464d86 100644
+--- a/tools/helpers/images.py
++++ b/tools/helpers/images.py
+@@ -175,14 +175,27 @@ def mount_rootfs(args, images_dir, session):
+             tools.config.save(args, cfg)
+             logging.warning("Mounting overlays failed. The feature has been disabled.")
+ 
+-    helpers.mount.mount(args, images_dir + "/vendor.img",
+-                           tools.config.defaults["rootfs"] + "/vendor")
++    vendor_rootfs = tools.config.defaults["rootfs"] + "/vendor"
++    helpers.mount.mount(args, images_dir + "/vendor.img", vendor_rootfs)
++    system_vendor_overlays = []
++    for path in tools.config.defaults.get("system_vendor_overlays", []):
++        if os.path.isdir(path):
++            with os.scandir(path) as entries:
++                if next(entries, None) is not None:
++                    system_vendor_overlays.append(path)
+     if cfg["waydroid"]["mount_overlays"] == "True":
+-        helpers.mount.mount_overlay(args, [tools.config.defaults["overlay"] + "/vendor",
+-                                           tools.config.defaults["rootfs"] + "/vendor"],
+-                                    tools.config.defaults["rootfs"] + "/vendor",
++        vendor_lower = [
++            tools.config.defaults["overlay"] + "/vendor",
++            *system_vendor_overlays,
++            vendor_rootfs,
++        ]
++        helpers.mount.mount_overlay(args, vendor_lower,
++                                    vendor_rootfs,
+                                     upper_dir=tools.config.defaults["overlay_rw"] + "/vendor",
+                                     work_dir=tools.config.defaults["overlay_work"] + "/vendor")
++    elif system_vendor_overlays:
++        helpers.mount.mount_overlay(args, [*system_vendor_overlays, vendor_rootfs],
++                                    vendor_rootfs)
+ 
+     for egl_path in ["/vendor/lib/egl", "/vendor/lib64/egl"]:
+         if os.path.isdir(egl_path):

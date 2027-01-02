@@ -1,0 +1,33 @@
+From a7d08de0152e2f374ea0a4b22045511be5c419cd Mon Sep 17 00:00:00 2001
+From: DjDeveloperr <hey@djdev.me>
+Date: Sun, 27 Dec 2026 07:16:34 -0500
+Subject: [PATCH 1/4] gpu: map Apple Silicon Aurora/Asahi DRM drivers to aurora
+ Vulkan HAL
+
+Map drm_aurora, aurora, aurora-agx, aurora-g15, aurora-g16, aurora-g18,
+and asahi kernel DRM driver names to ro.hardware.vulkan=aurora so
+Android loads hardware Vulkan (/vendor/lib64/hw/vulkan.aurora.so).
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ tools/helpers/gpu.py | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/tools/helpers/gpu.py b/tools/helpers/gpu.py
+index 92190ab..00be542 100644
+--- a/tools/helpers/gpu.py
++++ b/tools/helpers/gpu.py
+@@ -44,6 +44,13 @@ def getVulkanDriver(args, dev):
+         "msm_dpu": "freedreno",
+         "vc4": "broadcom",
+         "nouveau": "nouveau",
++        "drm_aurora": "aurora",
++        "aurora": "aurora",
++        "aurora-agx": "aurora",
++        "aurora-g15": "aurora",
++        "aurora-g16": "aurora",
++        "aurora-g18": "aurora",
++        "asahi": "aurora",
+     }
+     kernel_driver = getKernelDriver(args, dev)
+ 
