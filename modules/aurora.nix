@@ -136,7 +136,7 @@ in
     # kernel has no PS/2 driver and builds schedutil in.
     environment.etc."modules-load.d/nixos.conf".source = lib.mkForce (pkgs.writeText "nixos.conf"
       (lib.concatStringsSep "\n" (lib.subtractLists [ "atkbd" "cpufreq_schedutil" ] config.boot.kernelModules) + "\n"));
-    boot.supportedFilesystems = [ "ext4" "btrfs" "apfs" ];
+    boot.supportedFilesystems = [ "ext4" "btrfs" ];
     # Quiet by default: failures still reach the console, and systemd shows
     # status only when a unit fails or stalls.
     boot.consoleLogLevel = lib.mkDefault 3;
