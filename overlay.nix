@@ -803,6 +803,10 @@ in {
   # GPU, and unplugged secondary GPUs are removed and their DRM/GBM fds
   # released so hot-unplugging an eGPU does not leave stale devices or leak
   # driver references. The same patches are in fedora-aurora's mutter package.
+  # meta_kms_plane_update_set_color_range() looks up prop_table.props[] with
+  # META_KMS_PLANE_PROP_YCBCR_COLOR_RANGE instead of the LIMITED value enum
+  # (0 / META_KMS_PLANE_PROP_TYPE), so COLOR_RANGE is programmed back to
+  # LIMITED (same fix as fedora-aurora#1222 and alarm-aurora#1075).
   mutter = prev.mutter.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ map stableFile [
       ./patches/mutter-prefer-variable-refresh-rate.patch
@@ -815,6 +819,7 @@ in {
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+      ./patches/mutter-kms-plane-fix-ycbcr-color-range-prop-index.patch
     ];
   });
   # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose

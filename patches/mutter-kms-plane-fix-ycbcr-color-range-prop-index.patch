@@ -1,0 +1,33 @@
+From b3f664aba3f65304baa233ee19f98b13506a09ea Mon Sep 17 00:00:00 2001
+From: AxxzyWasTaken <axxzytte@gmail.com>
+Date: Sat, 26 Dec 2026 19:45:17 +0000
+Subject: [PATCH] kms/plane: fix YCbCr color range property index lookup
+
+meta_kms_plane_update_set_color_range() indexed prop_table.props[] with
+META_KMS_PLANE_YCBCR_COLOR_RANGE_LIMITED (0, i.e. META_KMS_PLANE_PROP_TYPE)
+instead of META_KMS_PLANE_PROP_YCBCR_COLOR_RANGE. Because the TYPE entry
+keeps value 0, comparing prop->value != META_KMS_PLANE_YCBCR_COLOR_RANGE_LIMITED
+was always false and COLOR_RANGE was never programmed back to LIMITED
+(for example when a plane started in FULL range).
+
+Use META_KMS_PLANE_PROP_YCBCR_COLOR_RANGE.
+---
+ src/backends/native/meta-kms-plane.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/backends/native/meta-kms-plane.c b/src/backends/native/meta-kms-plane.c
+index 268981a..c6b47f1 100644
+--- a/src/backends/native/meta-kms-plane.c
++++ b/src/backends/native/meta-kms-plane.c
+@@ -199,7 +199,7 @@ meta_kms_plane_update_set_color_range (MetaKmsPlane                *plane,
+                                        MetaKmsPlaneYCbCrColorRange  range)
+ {
+   MetaKmsProp *prop =
+-    &plane->prop_table.props[META_KMS_PLANE_YCBCR_COLOR_RANGE_LIMITED];
++    &plane->prop_table.props[META_KMS_PLANE_PROP_YCBCR_COLOR_RANGE];
+ 
+   g_return_if_fail (meta_kms_plane_is_color_range_handled (plane, range));
+ 
+-- 
+2.53.0
+
