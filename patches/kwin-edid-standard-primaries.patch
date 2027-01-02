@@ -1,0 +1,129 @@
+Subject: [PATCH] edid: use the exact primaries where the EDID names a standard gamut
+
+An EDID stores chromaticity coordinates in 10 bits, so an sRGB display
+reports a red x of 655/1024 = 0.63965 and not 0.64. With the EDID as the
+output's color profile, KWin takes that as a different gamut: converting
+sRGB content to it is a matrix up to 0.0039 away from identity, where
+ColorPipeline allows 0.00001. The layer then has a color pipeline, which
+EglGbmLayer::earlyScanoutChecks() refuses for direct scanout, and
+fullscreen windows are composited only to apply the EDID's rounding error.
+
+Take coordinates that are BT.709 or Display P3 at the EDID's precision as
+that standard. All other coordinates are used exactly as before.
+
+Signed-off-by: DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com>
+---
+--- a/autotests/test_colorspaces.cpp
++++ b/autotests/test_colorspaces.cpp
+@@ -49,6 +49,7 @@
+     void testBlackPointCompensation();
+     void testSCRGB();
+     void testNightLightNoTonemapping();
++    void testEdidPrecision();
+ };
+ 
+ static bool compareVectors(const QVector3D &one, const QVector3D &two, float maxDifference)
+@@ -716,6 +717,31 @@
+     QVERIFY(std::holds_alternative<InverseColorTransferFunction>(pipeline.ops[3].operation));
+ }
+ 
++void TestColorspaces::testEdidPrecision()
++{
++    // what an EDID stores for the passed coordinate, in 10 bits
++    const auto stored = [](double x, double y) {
++        return xy{std::round(x * 1024) / 1024, std::round(y * 1024) / 1024};
++    };
++    const xy white = stored(0.3127, 0.3290);
++    const xy blue = stored(0.15, 0.06);
++
++    const auto srgb = Colorimetry::fromEdid(stored(0.64, 0.33), stored(0.30, 0.60), blue, white);
++    QCOMPARE(srgb, Colorimetry::BT709);
++    QCOMPARE(Colorimetry::fromEdid(stored(0.68, 0.32), stored(0.265, 0.69), blue, white), Colorimetry::DisplayP3);
++
++    // sRGB content on an sRGB display must not need any color operations,
++    // otherwise it can't be put on direct scanout
++    const auto output = std::make_shared<ColorDescription>(srgb, TransferFunction(TransferFunction::gamma22));
++    QVERIFY(ColorPipeline::create(ColorDescription::sRGB, output, RenderingIntent::Perceptual, ColorPipeline::InputType::FixedPoint).isIdentity());
++
++    // a display that differs by a single step is still described as measured
++    const xy measured{stored(0.64, 0.33).x + 1.0 / 1024, stored(0.64, 0.33).y};
++    const Colorimetry other = Colorimetry::fromEdid(measured, stored(0.30, 0.60), blue, white);
++    QVERIFY(other != Colorimetry::BT709);
++    QCOMPARE(other, Colorimetry(measured, stored(0.30, 0.60), blue, white));
++}
++
+ QTEST_MAIN(TestColorspaces)
+ 
+ #include "test_colorspaces.moc"
+--- a/src/core/colorspace.cpp
++++ b/src/core/colorspace.cpp
+@@ -440,6 +440,22 @@
+     xy{0.3127, 0.3290},
+ };
+ 
++Colorimetry Colorimetry::fromEdid(xy red, xy green, xy blue, xy white)
++{
++    const auto matches = [](const xy &edid, const XYZ &standard) {
++        const xy exact = standard.toxy();
++        return std::lround(edid.x * 1024) == std::lround(exact.x * 1024)
++            && std::lround(edid.y * 1024) == std::lround(exact.y * 1024);
++    };
++    for (const Colorimetry *standard : {&BT709, &DisplayP3}) {
++        if (matches(red, standard->red()) && matches(green, standard->green())
++            && matches(blue, standard->blue()) && matches(white, standard->white())) {
++            return *standard;
++        }
++    }
++    return Colorimetry{red, green, blue, white};
++}
++
+ const std::shared_ptr<ColorDescription> ColorDescription::sRGB = std::make_shared<ColorDescription>(Colorimetry::BT709, TransferFunction(TransferFunction::gamma22));
+ const std::shared_ptr<ColorDescription> ColorDescription::BT2020PQ = std::make_shared<ColorDescription>(Colorimetry::BT2020, TransferFunction(TransferFunction::PerceptualQuantizer));
+ 
+--- a/src/core/colorspace.h
++++ b/src/core/colorspace.h
+@@ -103,6 +103,14 @@
+      * checks if the colorimetry could be from a real display
+      */
+     static bool isReal(xy red, xy green, xy blue, xy white);
++    /**
++     * EDIDs store chromaticity coordinates with 10 bits. Coordinates that are BT.709 or
++     * Display P3 rounded to that precision are the exact standard, not a measurement of a
++     * slightly different display.
++     * @returns that standard colorimetry if all coordinates match it, otherwise the
++     *          colorimetry with exactly the passed coordinates
++     */
++    static Colorimetry fromEdid(xy red, xy green, xy blue, xy white);
+ 
+     explicit Colorimetry(XYZ red, XYZ green, XYZ blue, XYZ white);
+     explicit Colorimetry(xyY red, xyY green, xyY blue, xyY white);
+--- a/src/utils/edid.cpp
++++ b/src/utils/edid.cpp
+@@ -200,12 +200,7 @@
+         const xy blue{chromaticity->primary[2].x, chromaticity->primary[2].y};
+         const xy white{chromaticity->default_white.x, chromaticity->default_white.y};
+         if (Colorimetry::isReal(red, green, blue, white)) {
+-            m_defaultColorimetry = Colorimetry{
+-                red,
+-                green,
+-                blue,
+-                white,
+-            };
++            m_defaultColorimetry = Colorimetry::fromEdid(red, green, blue, white);
+         } else {
+             qCWarning(KWIN_CORE) << "EDID default colorimetry" << red << green << blue << white << "is invalid";
+         }
+@@ -217,12 +212,7 @@
+         const xy blue{chromaticity->blue_x, chromaticity->blue_y};
+         const xy white{chromaticity->white_x, chromaticity->white_y};
+         if (Colorimetry::isReal(red, green, blue, white)) {
+-            m_nativeColorimetry = Colorimetry{
+-                red,
+-                green,
+-                blue,
+-                white,
+-            };
++            m_nativeColorimetry = Colorimetry::fromEdid(red, green, blue, white);
+         } else {
+             qCWarning(KWIN_CORE) << "EDID colorimetry" << red << green << blue << white << "is invalid";
+         }
