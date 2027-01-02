@@ -546,12 +546,12 @@
   },
   "apfs": {
     "repository": "https://github.com/aurora-silicon/apfs",
-    "commit": "ceffd9e0f3ac4c07498fd773531749d392705839",
+    "commit": "65e54ae3b0cdb7dc875172030b01d1988e84a5e5",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/ceffd9e0f3ac4c07498fd773531749d392705839",
-    "archive_root": "apfs-ceffd9e0f3ac4c07498fd773531749d392705839",
-    "sha256": "138bf3b1863b1ee7ff0784f17e573d1835533027404510cd8df4a3a700170017",
-    "nix_hash": "sha256-E4vzsYY7Huf/B4Txflc9GDVTMCdARRDNjfSjpwAXABc="
+    "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/65e54ae3b0cdb7dc875172030b01d1988e84a5e5",
+    "archive_root": "apfs-65e54ae3b0cdb7dc875172030b01d1988e84a5e5",
+    "sha256": "c620d5505d309eb91493db8ec1254fea640bfd5f24e63af2835a685618d01b2a",
+    "nix_hash": "sha256-xiDVUF0wnrkUk9uOwSVP6mQL/V8k5jryg1poVhjQGyo="
   },
   "aurora-stub-tools": {
     "repository": "https://github.com/aurora-silicon/apfs",

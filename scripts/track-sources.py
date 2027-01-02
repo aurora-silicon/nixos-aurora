@@ -12,6 +12,7 @@ import configparser
 import hashlib
 import os
 import json
+import re
 import subprocess
 import sys
 
@@ -42,6 +43,24 @@ CARGO_LOCKS = {
 }
 
 
+def is_hex(value, digits):
+    return isinstance(value, str) and re.fullmatch(f'[0-9a-f]{{{digits}}}', value) is not None
+
+
+def fetch_source(item, source, sha256=None):
+    """Download another source that moves with this item; one without a verified tree needs review."""
+    if not is_hex(source['new'], 40):
+        raise ValueError(f'{source["key"]}: expected a full commit SHA')
+    info = tl.prepare_source(source, Path(item['archive_path']).parent,
+                             os.environ.get('GITHUB_REPOSITORY', 'aurora-silicon/nixos-aurora'),
+                             token=os.environ.get('GH_TOKEN'))
+    if sha256 not in (None, info['sha256']):
+        raise ValueError(f'{source["key"]}: the archive does not match its recorded checksum')
+    if not info['tree_verified']:
+        item.setdefault('needs_review', []).append(f'{source["key"]}: {info.get("tree_note", "archive tree mismatch")}')
+    return info
+
+
 def refresh_fex_submodules(root, item):
     """Resolve the selected gitlinks before admitting a new FEX parent pin."""
     path = root / 'sources.json'
@@ -61,21 +80,14 @@ def refresh_fex_submodules(root, item):
     for name, old in parent['extra_sources'].items():
         source_path = old['path']
         commit = gitlinks[source_path]
-        if not lib.HEX40.fullmatch(commit):
-            raise ValueError(f'{name}: invalid gitlink commit')
         repository = lib.repository_slug(repositories[source_path])
         if repository != lib.repository_slug(old['repository']):
             raise ValueError(f'{name}: submodule repository changed; review it explicitly')
         pin = dict(old)
         if commit != old['commit']:
-            submodule = {'key': name, 'repository': repository, 'new': commit}
-            info = tl.prepare_source(submodule, Path(item['archive_path']).parent,
-                                     os.environ.get('GITHUB_REPOSITORY', 'aurora-silicon/nixos-aurora'),
-                                     token=os.environ.get('GH_TOKEN'))
+            info = fetch_source(item, {'key': name, 'repository': repository, 'new': commit})
             pin.update(commit=commit, source_url=info['source_url'], archive_root=info['archive_root'],
                        sha256=info['sha256'], nix_hash=info['nix_hash'])
-            if not info['tree_verified']:
-                item.setdefault('needs_review', []).append(f'{name}: {info.get("tree_note", "archive tree mismatch")}')
             notes.append(f'FEX {name}: {old["commit"][:12]} -> {commit[:12]}')
         refreshed[name] = pin
     parent.update(extra_sources=refreshed, submodules_commit=item['new'])
@@ -96,14 +108,38 @@ def refresh_kernel_config(root, item):
     (root / 'kernel/provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
 
 
+def updated_apfs(root, item):
+    """Move apfs to the commit the shared kernel was built with; a source build links the same module."""
+    record = '.github/kernel-dist/apfs.json'
+    wanted = json.loads(lib.read_members(item['archive_path'], [record]).get(record, b'null'))
+    if not (isinstance(wanted, dict) and is_hex(wanted.get('commit'), 40) and is_hex(wanted.get('sha256'), 64)):
+        raise ValueError(f'apfs: the kernel has no full commit and checksum in {record}')
+    pins = tl.load_pins(root)
+    old = pins['apfs']
+    if wanted['commit'] == old['commit']:
+        if wanted['sha256'] != old['sha256']:
+            raise ValueError('apfs: the kernel records another checksum for the same commit')
+        return None, []
+    source = {'key': 'apfs', 'repository': lib.repository_slug(old['repository']), 'new': wanted['commit']}
+    info = fetch_source(item, source, wanted['sha256'])
+    note = (f'apfs {old["commit"][:12]} -> {wanted["commit"][:12]}; '
+            'refresh cargoHash in pkgs/apfs-engine.nix if its Cargo.lock changed')
+    tl.update_pin(pins, 'apfs', source, info)
+    return pins, [note]
+
+
 def update_recipe(root, item, today):
     key = item['key']
     notes = []
+    if key == 'kernel-aurora':
+        # Everything that can fail comes before the first write.
+        pins, notes = updated_apfs(root, item)
+        refresh_kernel_config(root, item)
+        if pins:
+            tl.write_pins(root, pins)
     for name in COMMIT_FILES[key]:
         path = root / name
         path.write_text(tl.replace_commit(path.read_text(), item['old'], item['new']))
-    if key == 'kernel-aurora':
-        refresh_kernel_config(root, item)
     if key in CARGO_LOCKS:
         inner, target = CARGO_LOCKS[key]
         found = lib.read_members(item['archive_path'], [inner])
