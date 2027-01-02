@@ -209,6 +209,16 @@ let
           && lib.hasInfix "SystemCallFilter=@signal" unit.text
           && (name == "malcontent-webd-update" || lib.hasInfix "SuccessExitStatus=71" unit.text))
           [ "malcontent-timerd" "malcontent-timer-extension-agent" "malcontent-webd" "malcontent-webd-update" ];
+        "mpv avoids SDR RGBA16F and redundant Vulkan async queues while keeping HDR passthrough, as on Fedora and ALARM" =
+          let mpvConf = config.environment.etc."mpv/mpv.conf".text or ""; in
+          lib.hasInfix "hwdec=auto-safe" mpvConf
+          && lib.hasInfix "vulkan-async-compute=no" mpvConf
+          && lib.hasInfix "vulkan-async-transfer=no" mpvConf
+          && lib.hasInfix "[aurora-sdr]" mpvConf
+          && lib.hasInfix "profile-restore=copy" mpvConf
+          && lib.hasInfix "target-colorspace-hint=no" mpvConf
+          && lib.hasInfix "video-params/primaries" mpvConf
+          && lib.hasInfix "[default]" mpvConf;
       })) profiles;
 in pkgs.runCommand "aurora-fedora-parity-evaluation" {
   failures = lib.concatStringsSep "\n" failures;

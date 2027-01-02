@@ -238,6 +238,8 @@ in
         package = lib.mkOverride 900 mesaPkg;
         extraPackages = [ rusticlPkg lavapipePkg auroraPkgs.libvaV4l2RequestAvd ];
       };
+      # SDR-safe mpv defaults matching nixosModules.default, Fedora, and ALARM.
+      environment.etc."mpv/mpv.conf".text = lib.mkDefault (builtins.readFile ./mpv.conf);
       services.udev.packages = [
         (pkgs.writeTextFile {
           name = "aurora-gpu-switcheroo-hwdb";
