@@ -79,6 +79,14 @@ AURORA_DEVICE_TREE_ESP=/run/aurora-image-esp-partuuid \
   AURORA_DEVICE_TREE_COMPATIBLE=/dev/null \
   "$installer/bin/nixos-install" --root "$target" --system "$system" --no-root-passwd --no-channel-copy
 rm -f "$target/run/aurora-image-esp-partuuid"
+# The boot chain must be the one this checkout pins: the system's kernel and
+# the U-Boot (its banner's -g<commit>) in the Stage 2 the install wrote. The
+# closure comes from this checkout's flake, but this script takes any system
+# path, and an older result link or cache entry would carry its own pins.
+pin_args=()
+[[ $channel != edge ]] || pin_args=(--edge)
+python3 "$root/scripts/check-boot-pins.py" --system "$system" "${pin_args[@]}" \
+  --boot-bin "$target/boot/efi/m1n1/boot.bin"
 chroot "$target" "$system/sw/bin/test" -x "$system/sw/bin/aurora-update"
 chroot "$target" "$system/sw/bin/test" -x "$system/sw/bin/aurora-install-stage2"
 # The source image has /boot on GPT partition 2. The macOS installer places
@@ -200,6 +208,13 @@ python3 "$root/scripts/prepare-stage2.py" \
 if [[ -e $aura/share/aura/monitor-free ]]; then
   python3 "$root/scripts/prepare-ctxr-stage2.py" "$out/esp/m1n1"
 fi
+# Every Stage 2 on the installer's ESP, as shipped, carries the pinned U-Boot:
+# the image's boot.bin, the board payloads and the CTXR copies.
+boot_bins=()
+for stage2 in "$out/esp/m1n1/"boot-*.bin; do
+  if [[ -e $stage2 ]]; then boot_bins+=(--boot-bin "$stage2"); fi
+done
+python3 "$root/scripts/check-boot-pins.py" --boot-bin "$out/esp/m1n1/boot.bin" "${boot_bins[@]}"
 cp "$target/etc/nixos/machine.nix" "$out/machine.nix"
 if [[ $channel == edge ]]; then
   nix path-info --store "$target" --recursive --json "$system" > "$out/closure.json"
