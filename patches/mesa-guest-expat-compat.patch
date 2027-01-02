@@ -1,0 +1,62 @@
+--- a/src/broadcom/cle/v3d_decoder.c
++++ b/src/broadcom/cle/v3d_decoder.c
+@@ -59,12 +59,14 @@ struct v3d_spec {
+ };
+ 
+ #ifdef WITH_LIBEXPAT
+-#if XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9
+-/* Expat 2.9 added the *64 variants and deprecated the previous ones */
+-#  define XML_GetCurrentLineNumber64(p) (uint64_t) XML_GetCurrentLineNumber(p)
+-#  define XML_GetCurrentColumnNumber64(p) (uint64_t) XML_GetCurrentColumnNumber(p)
+-#  define XML_GetCurrentByteIndex64(p) (int64_t) XML_GetCurrentByteIndex(p)
+-#endif
++/* Keep FEX guest Mesa compatible with guest rootfs libexpat.so.1 older than
++ * 2.9 (such as stock Fedora 44 EroFS), which lacks the *64 symbols. */
++#undef XML_GetCurrentLineNumber64
++#undef XML_GetCurrentColumnNumber64
++#undef XML_GetCurrentByteIndex64
++#define XML_GetCurrentLineNumber64(p) (uint64_t) XML_GetCurrentLineNumber(p)
++#define XML_GetCurrentColumnNumber64(p) (uint64_t) XML_GetCurrentColumnNumber(p)
++#define XML_GetCurrentByteIndex64(p) (int64_t) XML_GetCurrentByteIndex(p)
+ 
+ struct location {
+         const char *filename;
+--- a/src/intel/decoder/intel_decoder.c
++++ b/src/intel/decoder/intel_decoder.c
+@@ -44,12 +44,14 @@
+ #define XML_BUFFER_SIZE 4096
+ #define MAX_VALUE_ITEMS 128
+ 
+-#if XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9
+-/* Expat 2.9 added the *64 variants and deprecated the previous ones */
+-#  define XML_GetCurrentLineNumber64(p) (uint64_t) XML_GetCurrentLineNumber(p)
+-#  define XML_GetCurrentColumnNumber64(p) (uint64_t) XML_GetCurrentColumnNumber(p)
+-#  define XML_GetCurrentByteIndex64(p) (int64_t) XML_GetCurrentByteIndex(p)
+-#endif
++/* Keep FEX guest Mesa compatible with guest rootfs libexpat.so.1 older than
++ * 2.9 (such as stock Fedora 44 EroFS), which lacks the *64 symbols. */
++#undef XML_GetCurrentLineNumber64
++#undef XML_GetCurrentColumnNumber64
++#undef XML_GetCurrentByteIndex64
++#define XML_GetCurrentLineNumber64(p) (uint64_t) XML_GetCurrentLineNumber(p)
++#define XML_GetCurrentColumnNumber64(p) (uint64_t) XML_GetCurrentColumnNumber(p)
++#define XML_GetCurrentByteIndex64(p) (int64_t) XML_GetCurrentByteIndex(p)
+ 
+ struct location {
+    const char *filename;
+--- a/src/util/xmlconfig.c
++++ b/src/util/xmlconfig.c
+@@ -633,9 +633,12 @@ __driUtilMessage(const char *f, ...)
+ #if !WITH_XML_CONFIG
+ #  define XML_GetCurrentLineNumber64(p) UINT64_C(0)
+ #  define XML_GetCurrentColumnNumber64(p) UINT64_C(0)
+-#elif XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9
+-/* Expat 2.9 added the *64 variants and deprecated the previous ones */
++#else
++/* Keep FEX guest Mesa compatible with guest rootfs libexpat.so.1 older than
++ * 2.9 (such as stock Fedora 44 EroFS), which lacks the *64 symbols. */
++#  undef XML_GetCurrentLineNumber64
++#  undef XML_GetCurrentColumnNumber64
+ #  define XML_GetCurrentLineNumber64(p) (uint64_t) XML_GetCurrentLineNumber(p)
+ #  define XML_GetCurrentColumnNumber64(p) (uint64_t) XML_GetCurrentColumnNumber(p)
+ #endif

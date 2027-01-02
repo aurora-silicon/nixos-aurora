@@ -47,6 +47,7 @@ in
     patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-submit-packing-timeout.patch}
   '' + lib.optionalString guest ''
     patch --batch --forward --fuzz=0 -d "$gpuDir" -p3 < ${../patches/mesa-guest-driver-info.patch}
+    patch --batch --forward --fuzz=0 -p1 < ${../patches/mesa-guest-expat-compat.patch}
   '' + lib.optionalString (!guest) ''
     substituteInPlace meson.build --replace-fail 'dirs : llvm_libdir' \
       "dirs : [llvm_libdir, '${lib.getLib llvmPackages.clang-unwrapped}/lib']"
@@ -73,7 +74,7 @@ in
   # The guest builds use the same native x86 shader tools. In particular,
   # they neither build nor link an i686 LLVM/translator stack.
   buildInputs = if guest then lib.filter (input:
-    !(lib.elem (lib.getName input) (map lib.getName [ llvmPackages.clang
+    !(lib.elem (lib.getName input) ([ "libdisplay-info" ] ++ map lib.getName [ llvmPackages.clang
       llvmPackages.clang-unwrapped llvmPackages.libllvm spirv-tools mesa-libclc
       spirv-llvm-translator lm_sensors libunwind valgrind-light ]))) old.buildInputs else old.buildInputs;
   nativeBuildInputs = if guest then lib.filter (input:
@@ -91,7 +92,7 @@ in
     "-Dgallium-rusticl=false" "-Dgles2=enabled" "-Dvideo-codecs=${if guest then "" else "all"}" "-Dexpat=enabled"
     "-Dzstd=enabled" "-Dlmsensors=${if guest then "disabled" else "enabled"}" "-Dlibunwind=disabled"
     "-Dvalgrind=disabled" "-Db_ndebug=true" "-Dwrap_mode=nodownload"
-  ] ++ lib.optionals guest [ "-Dgallium-rusticl=false"
+  ] ++ lib.optionals guest [ "-Dgallium-rusticl=false" "-Ddisplay-info=disabled"
     "-Dc_link_args=-Wl,--build-id=sha1" "-Dcpp_link_args=-Wl,--build-id=sha1" ];
   doCheck = true;
   checkPhase = ''
