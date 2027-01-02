@@ -22,6 +22,9 @@ let
   withZramOverride = (kde.extendModules {
     modules = [ { zramSwap = { enable = false; memoryPercent = 60; }; } ];
   }).config;
+  withZramSizeOverride = (kde.extendModules {
+    modules = [ { zramSwap.memoryPercent = 80; } ];
+  }).config;
   usesDesktopZram = profile:
     let
       inherit (profile.config.zramSwap) enable memoryMax memoryPercent;
@@ -49,6 +52,17 @@ assert !lib.hasInfix "ManagedOOM" minimal.config.systemd.user.units."app.slice".
 assert !minimal.config.zramSwap.enable;
 assert !withDiskSwap.zramSwap.enable && (builtins.head withDiskSwap.swapDevices).device == "/dev/disk/by-label/swap";
 assert !withZramOverride.zramSwap.enable && withZramOverride.zramSwap.memoryPercent == 60;
+assert lib.assertMsg (lib.all (profile:
+  profile.config.systemd.services ? aurora-zram-8gb
+  && lib.hasInfix "ConditionMemory=<=9G" profile.config.systemd.units."aurora-zram-8gb.service".text
+  && lib.hasInfix "Before=systemd-zram-setup@zram0.service" profile.config.systemd.units."aurora-zram-8gb.service".text
+  && profile.config.systemd.units."systemd-zram-setup@zram0.service".overrideStrategy == "asDropin"
+  && lib.hasInfix "Wants=aurora-zram-8gb.service" profile.config.systemd.units."systemd-zram-setup@zram0.service".text)
+  [ kde gnome ]) "Desktop images should size zram0 to 1.5x RAM on <=9G Macs";
+assert !(minimal.config.systemd.services ? aurora-zram-8gb);
+assert !(withDiskSwap.systemd.services ? aurora-zram-8gb);
+assert !(withZramOverride.systemd.services ? aurora-zram-8gb);
+assert !(withZramSizeOverride.systemd.services ? aurora-zram-8gb);
 pkgs.runCommand "aurora-profile-evaluation" {
   profiles = builtins.toJSON (lib.mapAttrs (_: value: {
     kernel = value.config.boot.kernelPackages.kernel.version;
