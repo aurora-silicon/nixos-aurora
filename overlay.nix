@@ -191,6 +191,8 @@ in {
         # while the Alt-Tab switcher opens
         ./patches/kwin-vrr-fallback-timer.patch
         ./patches/kwin-tabbox-keep-switcher.patch
+        # Restore outputs after an inactive VT start denied the first modeset.
+        ./patches/kwin-retry-output-on-activation.patch
       ];
     });
     kinfocenter = kdePrev.kinfocenter.overrideAttrs (old: {

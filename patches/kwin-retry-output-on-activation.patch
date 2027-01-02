@@ -1,0 +1,67 @@
+KWin can take an already known device on an inactive VT. Activation
+and ResumeDevice are independent signals. If a permission error left
+the workspace without a display, reconsider the current outputs when
+either signal arrives. Coalesce notifications in the same event turn.
+
+--- a/src/workspace.h
++++ b/src/workspace.h
+@@ -768,6 +768,8 @@
+     QList<QString> m_recentlyRemovedDpmsOffOutputs;
+     QList<QString> m_previousBackendOutputs;
+     QTimer m_dpmsTimer;
++    QTimer m_outputRetryTimer;
++    bool m_outputRetryPending = false;
+     std::shared_ptr<FileDescriptor> m_sleepInhibitor;
+     bool m_sleepPending = false;
+ 
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -311,6 +311,28 @@
+     connect(m_lightSensor.get(), &LightSensor::availableChanged, this, updateSensorAvailability);
+     connect(m_orientationSensor.get(), &OrientationSensor::availableChanged, this, updateSensorAvailability);
+ 
++    // On an inactive VT we can have a connected output but no DRM master.
++    // Either signal may come first. Recheck after backend signal handlers
++    // have run, even if the device was known and no hotplug followed.
++    m_outputRetryTimer.setSingleShot(true);
++    connect(&m_outputRetryTimer, &QTimer::timeout, this, [this]() {
++        if (!m_outputRetryPending || !kwinApp()->session()->isActive()) {
++            return;
++        }
++        m_outputRetryPending = false;
++        const auto outputs = kwinApp()->outputBackend()->outputs();
++        if (std::ranges::none_of(outputs, [](BackendOutput *o) { return o->isEnabled(); })) {
++            updateOutputConfiguration();
++        }
++    });
++    const auto scheduleOutputRetry = [this]() {
++        if (m_outputRetryPending && kwinApp()->session()->isActive()) {
++            m_outputRetryTimer.start(0);
++        }
++    };
++    connect(kwinApp()->session(), &Session::activeChanged, this, scheduleOutputRetry);
++    connect(kwinApp()->session(), &Session::deviceResumed, this, scheduleOutputRetry);
++
+     slotOutputBackendOutputsQueried();
+     connect(kwinApp()->outputBackend(), &OutputBackend::outputsQueried, this, &Workspace::slotOutputBackendOutputsQueried);
+ 
+@@ -682,6 +704,7 @@
+ 
+ void Workspace::updateOutputConfiguration()
+ {
++    m_outputRetryPending = false;
+     const auto outputs = kwinApp()->outputBackend()->outputs();
+     if (outputs.empty()) {
+         // nothing to do
+@@ -725,6 +748,11 @@
+                 }
+             }
+             return;
++        }
++        if (!alreadyHaveEnabledOutputs && result.error().code == OutputErrorCode::NoPermission) {
++            // Dropping connectors cannot restore permission to modeset.
++            m_outputRetryPending = true;
++            break;
+         }
+         if (result.error().code != OutputErrorCode::NotActive) {
+             if (alreadyHaveEnabledOutputs) {
