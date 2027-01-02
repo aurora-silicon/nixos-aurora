@@ -306,12 +306,12 @@
   },
   "camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "3e8792dd1c8042f0e2c314a45330b892f3b6f052",
+    "commit": "07fa4a6ec7157779cbabc6d592ad676bc485305c",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/3e8792dd1c8042f0e2c314a45330b892f3b6f052",
-    "archive_root": "camera-denoise-3e8792dd1c8042f0e2c314a45330b892f3b6f052",
-    "sha256": "2d9ccc32c0e0407462bb962914ccd2b29983596ba87ce9ffdcd40cfa42bfb9e6",
-    "nix_hash": "sha256-LZzMMsDgQHRiu5YpFMzSspmDWWuofOn/3NQM+kK/ueY="
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/07fa4a6ec7157779cbabc6d592ad676bc485305c",
+    "archive_root": "camera-denoise-07fa4a6ec7157779cbabc6d592ad676bc485305c",
+    "sha256": "4d03518d694df39e427bc8ed1137621edf53507f9442044350fdf19657d0599b",
+    "nix_hash": "sha256-TQNRjWlN855Ce8jtETdiHt9TUH+UQgRDUP3xllfQWZs="
   },
   "kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
