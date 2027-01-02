@@ -113,7 +113,7 @@ in
       "hid-corsair" "hid-holtek-kbd" "hid-chicony" "hid-redragon" "hid-multitouch"
       "hid-steelseries" "hid-macally"
       "nvme" "virtio_blk" "virtio_pci" "uas" "sd_mod"
-      "vfat" "dm-crypt" "btrfs" "ext4" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
+      "vfat" "dm-crypt" "btrfs" "ext4" "apfs" "apple_sep" "loop" "aop" "mt7932-fullmac" "mt7932_bt_pcie"
       # The display chain, its PMP and the display audio DMA controller
       # (apple-admac). On the M4 Pro the T6041 display gate brings the external
       # display processors up only once apple-pmp binds and gives up 20 s into

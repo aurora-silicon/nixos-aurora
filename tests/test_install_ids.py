@@ -61,6 +61,37 @@ aurora_root_main() {
         self.assertFalse(self.rules.exists())
         self.assertFalse(self.events.exists())
 
+    def test_apfs_root_uses_partuuid_and_masks_factory_home_mount(self):
+        partuuid = '0f0e0d0c-0b0a-4908-8706-050403020100'
+        boot = '3429647d-29a2-411c-8924-2545fda1ec34'
+        esp = '1E08-14ED'
+        runtime_units = self.base / 'systemd'
+        (self.base / 'aurora-initrd-root.sh').write_text(
+            'udevadm() { echo "$*" >> "$AURORA_UDEV_RULES/events"; }\n'
+            'aurora_root_main() {\n'
+            f'  AURORA_ROOT_FSTYPE=apfs; AURORA_APFS_HANDLED=1; AURORA_APFS_PARTUUID={partuuid.upper()}\n'
+            f'  ESP_DEVICE=/dev/test; ESP_UUID={esp.lower()}; BOOT_UUID={boot}\n'
+            '}\n'
+        )
+        result = subprocess.run(
+            ['bash', self.entry, '--factory-efi', '1FE0-7AA4'],
+            capture_output=True, text=True,
+            env=dict(os.environ, AURORA_UDEV_RULES=str(self.base),
+                     AURORA_SYSTEMD_RUNTIME_DIR=str(runtime_units)),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rules = self.rules.read_text().splitlines()
+        self.assertEqual(len(rules), 3)
+        self.assertIn(f'ENV{{ID_PART_ENTRY_UUID}}=="{partuuid}", SYMLINK+="disk/aurora/root"', rules[0])
+        self.assertIn(f'ENV{{ID_FS_UUID}}=="{boot}", SYMLINK+="disk/aurora/boot"', rules[1])
+        self.assertIn(f'ENV{{ID_FS_UUID}}=="{esp}", SYMLINK+="disk/aurora/efi"', rules[2])
+        home_mask = runtime_units / 'home.mount'
+        self.assertTrue(home_mask.is_symlink())
+        self.assertEqual(os.readlink(home_mask), '/dev/null')
+        events = self.events.read_text().splitlines()
+        self.assertIn(f'wait --timeout=60 /dev/disk/by-partuuid/{partuuid}', events)
+        self.assertEqual(events[-1], 'wait --timeout=60 /dev/disk/aurora/root /dev/disk/aurora/boot /dev/disk/aurora/efi')
+
     def test_builder_records_handoff_capability_and_original_ids(self):
         builder = (ROOT / 'scripts/build-image').read_text()
         script = builder.split('python3 - "$out" "$profile" "$root_uuid" "$boot_uuid" "$efi_uuid" <<\'PY\'\n')[1].split('\nPY\n')[0]
@@ -71,6 +102,7 @@ aurora_root_main() {
             subprocess.run(['python3', '-', self.base, f'nixos-{desktop}', *ids], input=script, text=True, check=True)
             record = json.loads((self.base / 'image.json').read_text())
             self.assertEqual(record['install_ids'], 1)
+            self.assertEqual(record['apfs_root'], 1)
             self.assertEqual([record[k] for k in ('root_uuid', 'boot_uuid', 'efi_uuid')], ids)
 
     def test_builder_machine_nix_preserves_per_install_devices(self):

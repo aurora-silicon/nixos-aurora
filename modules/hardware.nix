@@ -203,7 +203,7 @@ in
         "hid-logitech-dj" "hid-logitech-hidpp" "hid-logitech" "hid-cherry" "hid-microsoft"
         "hid-corsair" "hid-holtek-kbd" "hid-chicony" "hid-redragon" "hid-multitouch"
         "hid-steelseries" "hid-macally"
-        "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat"
+        "nvme" "virtio_blk" "virtio_pci" "virtio_scsi" "btrfs" "ext4" "vfat" "apfs" "apple_sep" "loop"
         "nls_cp437" "nls_iso8859-1" "snd-seq"
         # The display chain, its PMP, its display audio DMA controller
         # (apple-admac) and every external display's Type-C and DP PHY. An

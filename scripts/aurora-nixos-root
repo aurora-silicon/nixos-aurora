@@ -17,15 +17,45 @@ aurora_root_main
 if [[ -z $ESP_DEVICE ]]; then ESP_UUID=$factory_efi; fi
 rules=${AURORA_UDEV_RULES:-/run/udev/rules.d}
 mkdir -p "$rules"
-cat > "$rules/61-aurora-factory.rules" <<RULES
+if [[ ${AURORA_ROOT_FSTYPE:-btrfs} == apfs || ${AURORA_APFS_HANDLED:-0} == 1 ]]; then
+  apfs_partuuid=${AURORA_APFS_PARTUUID:-${AURORA_ROOT_PARTUUID:-}}
+  {
+    if [[ -n $apfs_partuuid ]]; then
+      printf 'SUBSYSTEM=="block", ENV{ID_PART_ENTRY_UUID}=="%s", SYMLINK+="disk/aurora/root"\n' "${apfs_partuuid,,}"
+    fi
+    printf 'SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="ext4", ENV{ID_FS_UUID}=="%s", SYMLINK+="disk/aurora/boot"\n' "$BOOT_UUID"
+    printf 'SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="vfat", ENV{ID_FS_UUID}=="%s", SYMLINK+="disk/aurora/efi"\n' "${ESP_UUID^^}"
+  } > "$rules/61-aurora-factory.rules"
+  # On an APFS root, /home lives directly inside the APFS root volume rather
+  # than a separate Btrfs subvolume; mask the factory generation's home.mount.
+  runtime_units=${AURORA_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}
+  mkdir -p "$runtime_units"
+  ln -sf /dev/null "$runtime_units/home.mount"
+  udevadm control --reload
+  if [[ -n $apfs_partuuid ]]; then
+    udevadm wait --timeout=60 "/dev/disk/by-partuuid/${apfs_partuuid,,}"
+    udevadm trigger --action=change "/dev/disk/by-partuuid/${apfs_partuuid,,}"
+  fi
+  for uuid in "$BOOT_UUID" "${ESP_UUID^^}"; do
+    udevadm wait --timeout=60 "/dev/disk/by-uuid/$uuid"
+    udevadm trigger --action=change "/dev/disk/by-uuid/$uuid"
+  done
+  if [[ -n $apfs_partuuid ]]; then
+    udevadm wait --timeout=60 /dev/disk/aurora/{root,boot,efi}
+  else
+    udevadm wait --timeout=60 /dev/disk/aurora/{boot,efi}
+  fi
+else
+  cat > "$rules/61-aurora-factory.rules" <<RULES
 SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="btrfs", ENV{ID_FS_UUID}=="$AURORA_ROOT_UUID", SYMLINK+="disk/aurora/root"
 SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="ext4", ENV{ID_FS_UUID}=="$BOOT_UUID", SYMLINK+="disk/aurora/boot"
 SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="vfat", ENV{ID_FS_UUID}=="${ESP_UUID^^}", SYMLINK+="disk/aurora/efi"
 RULES
-udevadm control --reload
-# Root may only just have appeared as an opened LUKS mapping.
-for uuid in "$AURORA_ROOT_UUID" "$BOOT_UUID" "${ESP_UUID^^}"; do
-  udevadm wait --timeout=60 "/dev/disk/by-uuid/$uuid"
-  udevadm trigger --action=change "/dev/disk/by-uuid/$uuid"
-done
-udevadm wait --timeout=60 /dev/disk/aurora/{root,boot,efi}
+  udevadm control --reload
+  # Root may only just have appeared as an opened LUKS mapping.
+  for uuid in "$AURORA_ROOT_UUID" "$BOOT_UUID" "${ESP_UUID^^}"; do
+    udevadm wait --timeout=60 "/dev/disk/by-uuid/$uuid"
+    udevadm trigger --action=change "/dev/disk/by-uuid/$uuid"
+  done
+  udevadm wait --timeout=60 /dev/disk/aurora/{root,boot,efi}
+fi

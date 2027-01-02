@@ -538,6 +538,37 @@ mount naming scheme.
 
 **Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
 
+## `aurora.imageLayout.rootEncrypted`
+
+Whether the APFS root volume uses native APFS FileVault encryption.
+
+**Type:** boolean
+
+**Default:** `false`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
+## `aurora.imageLayout.rootFstype`
+
+Root filesystem type for this Aurora installation (`btrfs` by
+default, or `apfs` for opt-in experimental APFS root installs).
+
+**Type:** one of "btrfs", "apfs"
+
+**Default:** `"btrfs"`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
+## `aurora.imageLayout.rootPartUUID`
+
+GPT PARTUUID of the APFS root container partition when `rootFstype = "apfs"`.
+
+**Type:** null or string matching the pattern [a-fA-F0-9-]{36}
+
+**Default:** `null`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
 ## `aurora.imageLayout.rootUUID`
 
 Lowercase Btrfs filesystem UUID shared by the `root` and `home`
@@ -548,6 +579,16 @@ subvolumes. Use the filesystem UUID, not the GPT partition or LUKS UUID.
 **Default:** required.
 
 **Example:** `"eb688499-cc41-4c4c-b00b-dbf33e05427c"`
+
+**Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
+
+## `aurora.imageLayout.rootVolumeUUID`
+
+APFS volume UUID of the Linux root volume when `rootFstype = "apfs"`.
+
+**Type:** null or string matching the pattern [a-fA-F0-9-]{36}
+
+**Default:** `null`
 
 **Declared in:** [firstboot.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/firstboot.nix)
 
