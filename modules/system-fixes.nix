@@ -20,6 +20,7 @@ let
       (builtins.readFile ./aurora-wake-for-network.sh));
 in {
   imports = [
+    ./mem-8gb.nix
     (lib.mkRemovedOptionModule [ "aurora" "systemFixes" "nmDispatcherPersist" ]
       "NetworkManager's dispatcher now always runs with --persist and stops after NetworkManager.")
     (lib.mkRemovedOptionModule [ "aurora" "systemFixes" "drkonqiOrdering" ]

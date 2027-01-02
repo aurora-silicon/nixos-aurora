@@ -1,0 +1,41 @@
+#!/bin/sh
+# Reduce glibc per-thread arena and 2 MiB THP heap bloat on <= 9 GiB Macs.
+# Runs at priority 50 (after 30-systemd-environment-d-generator) so owner
+# overrides in /etc/environment, /etc/environment.d/, or
+# ~/.config/environment.d/ always win.
+set -eu
+
+MEMINFO="${AURORA_MEM_8GB_MEMINFO:-/proc/meminfo}"
+ETC_ROOT="${AURORA_MEM_8GB_ETC:-/etc}"
+
+# 9 GiB in KiB (matches systemd ConditionMemory=<=9G).
+MAX_MEM_KIB=9437184
+
+[ -e "$ETC_ROOT/aurora/no-mem-8gb" ] && exit 0
+[ -r "$MEMINFO" ] || exit 0
+
+mem_kib=""
+while read -r key val _; do
+    if [ "$key" = "MemTotal:" ]; then
+        mem_kib="$val"
+        break
+    fi
+done < "$MEMINFO"
+
+case "$mem_kib" in
+    ''|*[!0-9]*) exit 0 ;;
+esac
+
+[ "$mem_kib" -le "$MAX_MEM_KIB" ] || exit 0
+
+if [ -z "${GLIBC_TUNABLES+x}" ]; then
+    tunables="glibc.malloc.hugetlb=0"
+    if [ -z "${MALLOC_ARENA_MAX+x}" ]; then
+        tunables="${tunables}:glibc.malloc.arena_max=2"
+    fi
+    printf 'GLIBC_TUNABLES=%s\n' "$tunables"
+fi
+
+if [ -z "${MALLOC_ARENA_MAX+x}" ]; then
+    printf 'MALLOC_ARENA_MAX=2\n'
+fi
