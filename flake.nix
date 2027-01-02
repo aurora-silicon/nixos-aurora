@@ -80,6 +80,7 @@
         attestation-client = pkgs.aurora-attestation-client;
         attestation-verifier = pkgs.aurora-attestation-verifier;
         cec = pkgs.aurora-cec;
+        memory-pager = pkgs.aurora-memory-pager;
         control = pkgs.aurora-control;
         sep = pkgs.aurora-sep;
         avd-fw = pkgs.aurora-avd-firmware;

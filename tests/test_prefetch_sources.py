@@ -22,6 +22,15 @@ class PrefetchSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown flake packages: typo'):
             module.select_sources(['typo'], self.archives)
 
+    def test_memory_pager_uses_its_own_platform_pin(self):
+        key = 'aurora-memory-pager'
+        self.assertEqual(module.select_sources(['memory-pager'], self.archives), [key])
+        name, urls, digest = self.archives[key]
+        pin = self.pins[key]
+        self.assertEqual(name, f'{key}-{pin["commit"]}.tar.gz')
+        self.assertEqual(urls[-1], pin['source_url'])
+        self.assertEqual(module.lib.sri_from_hex(digest), pin['nix_hash'])
+
     def test_camera_variants_share_one_pinned_archive(self):
         for packages in (['camera-denoise'], ['camera-denoise-framing'],
                          ['camera-denoise', 'camera-denoise-framing']):

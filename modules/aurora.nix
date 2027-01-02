@@ -27,6 +27,7 @@ let
 in
 {
   imports = [ ./kernel-image.nix ./ane.nix ./firmware.nix ./platform.nix ./gpu-ready.nix ./audio.nix ./system-fixes.nix
+    ./memory-pager.nix
     ./flatpak.nix ./fex-mesa.nix ./parity.nix ./branding.nix ./dbus.nix ./edge.nix
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
@@ -235,7 +236,7 @@ in
     programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;
     # Use Fedora's zram sizing on desktops that have no configured disk swap.
     zramSwap = lib.mkIf (config.aurora.desktop != "minimal" && config.swapDevices == [ ]) {
-      enable = lib.mkDefault true;
+      enable = lib.mkDefault (!config.services.aurora-memory-pager.enable);
       memoryPercent = lib.mkDefault 100;
       memoryMax = lib.mkDefault (8 * 1024 * 1024 * 1024);
     };
