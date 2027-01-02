@@ -13,6 +13,8 @@
   coreutils,
   aurora-proton,
   proton ? aurora-proton,
+  fex-emu-steam,
+  fexSteam ? fex-emu-steam,
   extraPkgs ? _pkgs: [ ], # extra packages to add to targetPkgs
   extraLibraries ? _pkgs: [ ], # extra packages to add to multiPkgs
   extraProfile ? "", # string to append to profile
@@ -183,7 +185,7 @@ buildRuntimeEnv {
   nativeBuildInputs = [ makeWrapper ];
   inherit (steam-unwrapped) version meta;
 
-  extraPkgs = pkgs: [ steam-unwrapped ] ++ extraPkgs pkgs;
+  extraPkgs = pkgs: [ steam-unwrapped ] ++ lib.optional (fexSteam != null) fexSteam ++ extraPkgs pkgs;
   inherit
     extraLibraries
     extraProfile
@@ -251,7 +253,7 @@ buildRuntimeEnv {
         };
     in
     {
-      inherit buildRuntimeEnv proton prepareProton;
+      inherit buildRuntimeEnv proton prepareProton fexSteam;
 
       run = makeSteamRun [ steam-unwrapped ];
       run-free = makeSteamRun [ ];

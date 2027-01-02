@@ -612,6 +612,7 @@ in {
     inherit (prev) fex;
     pin = pins.fex-emu;
   };
+  fex-emu-steam = final.callPackage ./pkgs/fex-emu-steam.nix { };
   aurora-proton = final.callPackage ./pkgs/proton { };
   # Aurora's Steam: nixpkgs' steam FHS environment around the native ARM64
   # launcher (steam/package.nix) in place of Valve's x86 bootstrap.

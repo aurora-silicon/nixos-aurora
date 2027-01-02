@@ -68,7 +68,7 @@
       packages.${system} = {
         inherit (pkgs)
           plymouth docker libinput libfprint fprintd omarchy-ane-tools mil-hwx-compiler upower
-          fex steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
+          fex fex-emu-steam steam mesa mutter aurora-bless aurora-stub-tools power-profiles-daemon
           plymouth-theme-aurora omdrop-awdl iio-sensor-proxy
           gnome-settings-daemon gnome-shell gnome-initial-setup
           fwupd udisks xdg-desktop-portal-gtk lsp-plugins nqptp hyprland;

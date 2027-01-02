@@ -28,6 +28,14 @@ programs.steam.package = pkgs.steam.override { proton = null; };
 
 Source pins, licenses and patch details: [Proton package notes](../pkgs/proton/README.md).
 
+## FEX Steam tool
+
+Steam includes `pkgs.fex-emu-steam` (also available as `packages.aarch64-linux.fex-emu-steam`), built from the same FEX revision as `pkgs.fex` and exposed inside Steam's FHS environment at `/usr/share/steam/compatibilitytools.d/fex-aurora` ("FEX (Aurora)"). To omit it:
+
+```nix
+programs.steam.package = pkgs.steam.override { fexSteam = null; };
+```
+
 ## FEX and page size
 
 `pkgs.fex` uses Aurora's FEX fork. Install its commands explicitly:
