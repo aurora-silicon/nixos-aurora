@@ -1,6 +1,6 @@
 # The trust list is generation-specific because boot.extraModulePackages
 # contributes certificates only after NixOS aggregates the modules tree.
-{ config, lib, pkgs, ... }:
+{ config, lib, options, pkgs, ... }:
 let
   inherit (config.boot.kernelPackages) kernel rebuildImage;
   inherit (config.system) modulesTree;
@@ -21,6 +21,13 @@ in {
     system.systemBuilderCommands = lib.mkAfter ''
       test -s ${image}/${kernelFile}
       ln -sfn ${image}/${kernelFile} "$out/kernel"
+    '';
+    # systemd-boot installs the kernel named in boot.json, not that link.
+    boot.bootspec.writer = ''
+      ${options.boot.bootspec.writer.default}
+      ${lib.getExe pkgs.buildPackages.jq} --arg kernel ${lib.escapeShellArg "${image}/${kernelFile}"} \
+        '."org.nixos.bootspec.v1".kernel = $kernel' "$out/boot.json" > "$out/boot.json.tmp"
+      mv "$out/boot.json.tmp" "$out/boot.json"
     '';
   };
 }
