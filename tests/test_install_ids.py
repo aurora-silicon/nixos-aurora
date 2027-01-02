@@ -102,6 +102,7 @@ aurora_root_main() {
             subprocess.run(['python3', '-', self.base, f'nixos-{desktop}', *ids], input=script, text=True, check=True)
             record = json.loads((self.base / 'image.json').read_text())
             self.assertEqual(record['install_ids'], 1)
+            self.assertEqual(record['apfs_root'], 1)
             self.assertEqual([record[k] for k in ('root_uuid', 'boot_uuid', 'efi_uuid')], ids)
 
     def test_builder_machine_nix_preserves_per_install_devices(self):

@@ -230,7 +230,7 @@ for name in ('boot.img','root.img'):
  with p.open('rb') as stream:h=hashlib.file_digest(stream,'sha256').hexdigest()
  images[name]={'bytes':p.stat().st_size,'sha256':h}
 (out/'image.json').write_text(json.dumps({'schema':1,'installation_profile':sys.argv[2],
-'layout_kind':'nixos-btrfs-v1','install_ids':1,'root_uuid':sys.argv[3],'boot_uuid':sys.argv[4],'efi_uuid':sys.argv[5],
+'layout_kind':'nixos-btrfs-v1','install_ids':1,'apfs_root':1,'root_uuid':sys.argv[3],'boot_uuid':sys.argv[4],'efi_uuid':sys.argv[5],
 'efi_volume_id':sys.argv[5].replace('-',''),'efi_bytes':536870912,'root_subvolume':'root','home_subvolume':'home','images':images},indent=2)+'\n')
 PY
 tar --sparse -C "$out" -cf - . | zstd -T4 -3 -o "$root/out/$profile-filesystems.tar.zst"
