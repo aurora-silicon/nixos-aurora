@@ -28,6 +28,18 @@ in {
       '';
     };
     package = lib.mkPackageOption pkgs "aurora-flatpak-gl" { };
+    flathub.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.aurora.desktop != "minimal";
+      defaultText = lib.literalExpression ''config.aurora.desktop != "minimal"'';
+      description = ''
+        Offer Flathub as a system-wide Flatpak remote, so GNOME Software and
+        `flatpak install` find applications. Flatpak adds the remote once: it
+        does not come back after `flatpak remote-delete flathub`, and an
+        existing remote with that name is kept. False stops offering it, but
+        does not remove a remote that was already added.
+      '';
+    };
   };
   config = lib.mkIf cfg.enable {
     assertions = [ {
@@ -42,6 +54,11 @@ in {
     xdg.portal.extraPortals = lib.mkIf (config.aurora.desktop == "minimal") [ pkgs.xdg-desktop-portal-gtk ];
     xdg.portal.config.common.default = lib.mkIf (config.aurora.desktop == "minimal") (lib.mkDefault [ "gtk" ]);
     environment.systemPackages = [ manager ];
+    # Flatpak imports files in remotes.d itself, once, without the network,
+    # and records them in xa.applied-remotes of the system repository.
+    environment.etc."flatpak/remotes.d/flathub.flatpakrepo" = lib.mkIf cfg.flathub.enable {
+      source = ./flathub.flatpakrepo;
+    };
     # Preserve explicit user choices in login shells and user systemd services.
     environment.extraInit = ''
       export FLATPAK_GL_DRIVERS="''${FLATPAK_GL_DRIVERS:-aurora:default:host}"
