@@ -58,7 +58,10 @@ in assert lib.assertMsg (lib.all (entry: entry.assertion) on.assertions
      sys.path.insert(0, sys.argv[1])
      import gen
      with open(sys.argv[2]) as source:
-         assert gen.load_gate() == json.load(source)
+         gate = json.load(source)
+         assert gen.load_gate() == gate
+         aid14 = gate["playback_rows"]["AID14"]
+         assert any(row["board"] == "j414s" and {"loud-step", "thermal-ramp"} <= set(row["covers"]) for row in aid14)
      PY
      # Session handoff runs inside these units, without the interactive
      # shell's PATH. Both privilege tools must be available there.
