@@ -58,6 +58,10 @@ let
   # an overlay.
   uboot = config.hardware.asahi.pkgs.uboot-asahi.override { m1n1 = aura; };
   dtbs = "${config.boot.kernelPackages.kernel}/dtbs/apple";
+  # Stage 2 reads a blank line as the start of the next setting, so that one is
+  # lost. Comments are not settings either, and signing refuses both.
+  extraOptions = lib.filter (line: builtins.match "[[:space:]]*(#.*)?" line == null)
+    (lib.splitString "\n" config.boot.m1n1ExtraOptions);
   combined = pkgs.runCommand "boot.bin" { nativeBuildInputs = [ pkgs.dtc ]; } ''
     cat ${aura}/lib/m1n1/m1n1.bin > $out
     tmp=$(mktemp)
@@ -72,8 +76,8 @@ let
     done
     rm -f -- "''${tmp:?}"
     cat ${uboot}/u-boot-nodtb.bin.gz >> $out
-    ${lib.optionalString (config.boot.m1n1ExtraOptions != "")
-      "echo ${lib.escapeShellArg config.boot.m1n1ExtraOptions} >> $out"}
+    ${lib.optionalString (extraOptions != [ ])
+      "printf '%s\\n' ${lib.escapeShellArgs extraOptions} >> $out"}
   '';
   # The same bytes the image ships in m1n1/boot.bin, so an unchanged system
   # never rewrites the ESP.
