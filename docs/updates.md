@@ -104,7 +104,9 @@ that predate `aurora-update`, the first `nixos-rebuild switch` installs
 ### Rolling back and recovery
 
 - **Previous NixOS generation**: press `Esc` at boot to select an earlier
-  generation in GRUB, or run `sudo nixos-rebuild switch --rollback`. On some
+  generation in GRUB, or run `sudo nixos-rebuild switch --rollback`. With a
+  `boot.loader.grub.configurationLimit`, GRUB lists the newest ones and always
+  the one that was running during the last rebuild. On some
   newer laptops the built-in keyboard does not work in U-Boot and GRUB yet
   (see the release notes); use the rollback command there.
 - **Announced channel downgrade**: run `sudo aurora-update --allow-downgrade`

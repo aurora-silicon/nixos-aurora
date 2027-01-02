@@ -260,6 +260,13 @@ class NixosUpdate(bootchain.Update):
             return (link / 'boot.json').is_file()
         return (link / 'nixos-version').exists()
 
+    def booted(self, link):
+        """Whether this generation, or a specialisation of it, is the running system."""
+        running = self.path('/run/booted-system')
+        return running.exists() and any(
+            os.path.realpath(system) == os.path.realpath(running)
+            for system in (link, *(link / 'specialisation').glob('*')))
+
     def retained(self):
         limit = int(self.env.get('AURORA_CONFIGURATION_LIMIT', '100'))
         is_systemd_boot = self.bootloader() == 'systemd-boot'
@@ -293,6 +300,7 @@ class NixosUpdate(bootchain.Update):
                 match = re.fullmatch(re.escape(profile.name) + r'-([0-9]+)-link', link.name)
                 if match:
                     links.append((int(match[1]), link))
+            booted_listed = False
             for count, (number, link) in enumerate(sorted(links, reverse=True)):
                 # Both loaders count skipped entries toward the limit. GRUB's
                 # configurationLimit = 0 emits zero historical entries, whereas
@@ -300,9 +308,11 @@ class NixosUpdate(bootchain.Update):
                 if is_systemd_boot:
                     if limit > 0 and count >= limit:
                         break
-                elif count >= limit:
-                    break
+                elif count >= limit and (limit <= 0 or booted_listed or not self.booted(link)):
+                    # Our install-grub.pl keeps the running system beyond the limit.
+                    continue
                 if self.eligible(link):
+                    booted_listed = booted_listed or self.booted(link)
                     add(f'{profile.name}-{number}', Entry(link, profile, number))
         toplevel = self.env.get('AURORA_TOPLEVEL', '')
         if toplevel:

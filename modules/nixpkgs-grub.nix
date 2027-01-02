@@ -7,8 +7,12 @@
 # (patches/nixpkgs-install-grub-efi-uga.patch).
 #
 # Upstream change: "nixpkgs install-grub.pl: write insmod efi_uga only for
-# x86 EFI targets". Remove this module and the patch once the pinned nixpkgs
-# has it (the patch then no longer applies).
+# x86 EFI targets". Remove the patch once the pinned nixpkgs has it (the patch
+# then no longer applies).
+#
+# The script also dropped the running system from the menu after
+# configurationLimit rebuilds without a restart
+# (patches/nixpkgs-install-grub-keep-booted-system.patch).
 { modulesPath, ... }:
 let
   grubModule = import "${modulesPath}/system/boot/loader/grub/grub.nix";
@@ -18,6 +22,7 @@ let
     cp ${src} "$out/install-grub.pl"
     chmod u+w "$out/install-grub.pl"
     patch "$out/install-grub.pl" ${../patches/nixpkgs-install-grub-efi-uga.patch}
+    patch "$out/install-grub.pl" ${../patches/nixpkgs-install-grub-keep-booted-system.patch}
   '';
 in
 {

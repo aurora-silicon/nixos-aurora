@@ -691,6 +691,28 @@ class NixosTrialTests(unittest.TestCase):
         self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
         nixos_stage2.NixosUpdate(self.root, self.env).check_generations()
 
+    def test_grub_keeps_the_running_system_beyond_the_limit(self):
+        for number in range(2, 7):
+            self.generation(number, 'kernel-7.4', abi=1, specialisations=[('other', 'kernel-7.4', 1)])
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '4'
+        newest = {f'system-{n}{s}' for n in range(3, 7) for s in ('', '/other')}
+        running = self.root / 'run/booted-system'
+        running.parent.mkdir(exist_ok=True)
+        for target, kept in ((None, set()), ('system-1-toplevel', {'system-1'}), ('system-5-toplevel', set()),
+                             ('system-2-other', {'system-2', 'system-2/other'})):
+            with self.subTest(running=target):
+                running.unlink(missing_ok=True)
+                if target:
+                    running.symlink_to(self.root / 'nix/store' / target)
+                self.assertEqual(set(self.update().retained()), newest | kept)
+        running.unlink()
+        running.symlink_to(self.root / 'nix/store/system-1-toplevel')
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '0'
+        self.assertEqual(set(self.update().retained()), set())
+        self.env['AURORA_CONFIGURATION_LIMIT'] = '4'
+        self.env['AURORA_BOOTLOADER'] = 'systemd-boot'
+        self.assertEqual(set(self.update().retained()), newest)
+
     def test_systemd_boot_configuration_limit_zero_is_unlimited(self):
         self.generation(2, 'kernel-7.1', abi=0)
         for number in (3, 4):
