@@ -723,7 +723,12 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
             r"(?ms)^  combined = pkgs\.runCommand \"boot\.bin\" \{ nativeBuildInputs = \[ pkgs\.dtc \]; \} ''\n(.*?)^  '';$",
             text)[1]
         extra = re.search(r'(?ms)^    \$\{lib\.optionalString .*?\}\n', recipe)[0]
-        recipe = recipe.replace(extra, f'echo {shlex.quote(options)} >> $out\n' if options else '')
+        # The module's own filter and command, with the values Nix fills in.
+        self.assertIn('extraOptions = lib.filter (line: line != "") '
+                      '(lib.splitString "\\n" config.boot.m1n1ExtraOptions);', text)
+        self.assertIn("\"printf '%s\\\\n' ${lib.escapeShellArgs extraOptions} >> $out\"", extra)
+        lines = shlex.join(line for line in options.split('\n') if line)
+        recipe = recipe.replace(extra, f"printf '%s\\n' {lines} >> $out\n" if lines else '')
         root = Path(self.recipe_dir.name)
         (root / 'aura/lib/m1n1').mkdir(parents=True, exist_ok=True)
         (root / 'aura/lib/m1n1/m1n1.bin').write_bytes(b'AURA-STAGE2-BINARY')
@@ -771,6 +776,8 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         self.assertTrue(image.startswith(b'AURA-STAGE2-BINARY'))
         self.assertTrue(image.endswith(gzip.compress(b'u-boot', mtime=0)))
         self.assertEqual(self.run_combined(macs, 'display=2560x1600'), image + b'display=2560x1600\n')
+        self.assertEqual(self.run_combined(macs, 'chosen.a=1\n\nchosen.b=2\n'), image + b'chosen.a=1\nchosen.b=2\n')
+        self.assertEqual(self.run_combined(macs, '\n'), image)
 
     def test_the_combined_stage2_strips_dtb_symbols_and_keeps_trees_valid(self):
         # Nixpkgs compiles DTBs with DTC_FLAGS=-@, adding a populated /__symbols__
