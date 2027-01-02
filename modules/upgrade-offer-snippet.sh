@@ -103,17 +103,9 @@
   fi
 
   if ! fw_ge "$os_fw" "27.2"; then
-    if [ -n "$sys_fw" ] && ! fw_ge "$sys_fw" "27.2"; then
-      printf '\nAurora Linux boot upgrade to macOS 27.2 + Aura v1.0.0b23 (beta pair) needs macOS system firmware 27.2+ (currently %s).\n' "$sys_fw"
-      printf 'Update macOS first, then run: sudo aurora-stub upgrade-stub --version beta\n'
-      printf 'Using --version beta keeps your configured channel unchanged; Stage 2 may arm independently on regular updates.\n'
-      printf 'To defer this reminder: mkdir -p ~/.config/aurora && touch ~/.config/aurora/offer-deferred\n\n'
-      exit 0
-    fi
-    printf '\nAurora Linux boot upgrade available (macOS %s -> 27.2 + Aura v1.0.0b23 beta Stage 1 & Stage 2).\n' "$os_fw"
-    printf 'This one-shot upgrade updates your boot stub firmware and Stage 1 in a single Recovery visit.\n'
-    printf 'Nothing runs automatically; using --version beta keeps your configured channel unchanged, and Stage 2 may arm independently on regular updates. When ready, run:\n  sudo aurora-stub upgrade-stub --version beta\n'
-    printf 'To defer this reminder: mkdir -p ~/.config/aurora && touch ~/.config/aurora/offer-deferred\n\n'
+    # Only `aurora-stub offer` checks the firmware qualification table. The
+    # shell fallback cannot confirm that `upgrade-stub` is qualified for this
+    # Mac, so stay silent instead of advertising a command that would refuse.
     exit 0
   fi
 
