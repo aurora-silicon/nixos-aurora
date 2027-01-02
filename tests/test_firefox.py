@@ -23,6 +23,15 @@ class FirefoxTests(unittest.TestCase):
         self.assertIn('programs.firefox.enable', aurora_mod)
         self.assertIn('programs.firefox.preferences."media.use-remote-encoder.video.platform" = lib.mkDefault true;', aurora_mod)
 
+    def test_gnome_uses_firefox_instead_of_epiphany(self):
+        aurora_mod = (ROOT / 'modules' / 'aurora.nix').read_text()
+        self.assertIn('environment.gnome.excludePackages', aurora_mod)
+        self.assertIn('pkgs.epiphany', aurora_mod)
+        self.assertIn("favorite-apps=['firefox.desktop', 'org.gnome.Calendar.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Calculator.desktop']", aurora_mod)
+        self.assertIn('xdg.mime.defaultApplications', aurora_mod)
+        for mime in ('text/html', 'x-scheme-handler/http', 'x-scheme-handler/https'):
+            self.assertIn(f'"{mime}" = lib.mkDefault "firefox.desktop";', aurora_mod)
+
     def test_ci_builds_and_caches_it(self):
         self.assertRegex((ROOT / 'flake.nix').read_text(), r'(?m)^\s+firefox = pkgs\.firefox-unwrapped;$')
         self.assertIn("'firefox': []", (ROOT / 'scripts' / 'prefetch-sources.py').read_text())
