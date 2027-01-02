@@ -1,0 +1,624 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AxxzyWasTaken <axxzytte@gmail.com>
+Date: Tue, 29 Dec 2026 02:07:13 +0000
+Subject: [PATCH] backends/drm,compositor: enable Apple DCP YCbCr underlay
+ planes
+
+Apple DCP (driver "apple") with the 3-plane J616c layout exposes per-CRTC
+dedicated planes with a fixed-underlay zpos topology (linear-only overlay at
+zpos 0, Interchange-capable primary at zpos 1, dedicated cursor at zpos 2).
+
+Enable hardware YCbCr video underlay cleanly without regressing older
+kernels, indicator planes, letterboxed fullscreen RGB games, non-Apple
+GPUs, or failing video workloads:
+- Recommend overlay use on release builds for "apple" DRM only when the
+  pipeline actually exposes a dedicated cursor plane and fixed-underlay
+  GenericLayer strictly below Primary (maxZpos < primary minZpos,
+  leaving pre-3-plane kernels and external displays on upstream behavior).
+- Assign each CRTC's fixed-underlay overlay planes (with null guard on
+  primaryPlane) on multi-output Apple DCP setups, erasing assigned planes
+  from the free list and excluding top-zpos indicator planes.
+- Restrict Apple DCP non-fullscreen overlay candidates to YCbCr or opaque
+  fullscreen-window surfaces (preserving letterboxed/pillarboxed fullscreen
+  RGB direct scanout on primary while keeping windowed RGB UI animations
+  from stealing the underlay slot or landing on the linear overlay plane).
+- Enforce Apple DCP YCbCr-only GenericLayer policy, 32x32 minimum target
+  size (excluding CursorOnly layers), and [0.5x, 4x] hardware scaling
+  bounds in earlyScanoutChecks() before TEST_ONLY atomic ioctls.
+- In fixed-underlay topologies, pass scene->containerItem() into
+  assignLayers(), move unobstructed fully opaque non-cursor SurfaceItems
+  below containerItem, and keep containerItem pinned on Primary.
+- On Apple DCP, cache failed direct-scanout attempts per (output, item)
+  for up to 1s in a Compositor-owned OverlayFailureCache member cleared on
+  stop(), handleOutputsChanged(), removeOutput(), and assignOutputLayers()
+  (keyed on format, modifier, geometry, transform, layer type,
+  cursor/candidate topology, color, and output state; excluding transient
+  NeedsModeset/InvalidApiUsage/Timeout/NoPermission errors and non-On
+  DPMS) so videos that cannot be scanned out do not repeat layer setup
+  and TEST_ONLY ioctls every frame.
+---
+ src/backends/drm/drm_egl_layer.cpp |  20 +++
+ src/backends/drm/drm_gpu.cpp       |  21 ++-
+ src/backends/drm/drm_output.cpp    |  31 +++-
+ src/compositor.cpp                 | 265 +++++++++++++++++++++++++++--
+ src/compositor.h                   |   2 +
+ src/scene/workspacescene.cpp       |  25 +++
+ 6 files changed, 348 insertions(+), 16 deletions(-)
+
+diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer.cpp
+index a189f89..68dc2a6 100644
+--- a/src/backends/drm/drm_egl_layer.cpp
++++ b/src/backends/drm/drm_egl_layer.cpp
+@@ -94,6 +94,15 @@ bool EglGbmLayer::earlyScanoutChecks()
+     if (m_type != OutputLayerType::Primary && drmOutput()->shouldDisableNonPrimaryPlanes()) {
+         return false;
+     }
++    const bool isAppleDcp = gpu()->drmDevice()->driverName() == QByteArrayLiteral("apple");
++    if (isAppleDcp && m_type == OutputLayerType::GenericLayer) {
++        const auto *buffer = m_scanoutCandidate ? m_scanoutCandidate->buffer() : nullptr;
++        const auto *attrs = buffer ? buffer->dmabufAttributes() : nullptr;
++        const auto info = attrs ? FormatInfo::get(attrs->format) : std::nullopt;
++        if (!info || !info->yuv) {
++            return false;
++        }
++    }
+     if (gpu()->needsModeset()) {
+         // don't do direct scanout with modeset, it might lead to locking
+         // the hardware to some buffer format we can't switch away from
+@@ -122,6 +131,17 @@ bool EglGbmLayer::earlyScanoutChecks()
+     if (sourceRect() != sourceRect().toRect()) {
+         return false;
+     }
++    if (isAppleDcp && m_type != OutputLayerType::CursorOnly) {
++        const Rect dst = targetRect();
++        const QSize srcSize = offloadTransform().map(sourceRect().toRect().size());
++        if (dst.width() < 32 || dst.height() < 32 || srcSize.width() <= 0 || srcSize.height() <= 0
++            || static_cast<int64_t>(dst.width()) * 2 < srcSize.width()
++            || static_cast<int64_t>(dst.height()) * 2 < srcSize.height()
++            || dst.width() > static_cast<int64_t>(srcSize.width()) * 4
++            || dst.height() > static_cast<int64_t>(srcSize.height()) * 4) {
++            return false;
++        }
++    }
+     if (offloadTransform() != OutputTransform::Kind::Normal) {
+         // hardware rotation is broken on AMD GPUs that don't support modifiers,
+         // see https://gitlab.freedesktop.org/drm/amd/-/work_items/5403
+diff --git a/src/backends/drm/drm_gpu.cpp b/src/backends/drm/drm_gpu.cpp
+index 8188d9c..fb03d2c 100644
+--- a/src/backends/drm/drm_gpu.cpp
++++ b/src/backends/drm/drm_gpu.cpp
+@@ -967,14 +967,27 @@ void DrmGpu::assignOutputLayers()
+                     break;
+                 }
+             }
+-            if (enabledPipelinesCount == 1) {
++            const bool isAppleDcp = m_drmDevice->driverName() == QByteArrayLiteral("apple");
++            if (enabledPipelinesCount == 1 || isAppleDcp) {
+                 // To avoid having to deal with GPU-wide bandwidth restrictions
+                 // and switching planes between outputs, for now only use overlay
+-                // planes with single-output setups
+-                for (DrmPlane *plane : freePlanes) {
++                // planes with single-output setups, except on Apple DCP where
++                // each CRTC owns dedicated planes. On Apple DCP, only attach
++                // fixed-underlay planes strictly below primary so top-zpos
++                // indicator planes and above-primary overlays are excluded.
++                DrmPlane *const primaryPlane = pipeline->crtc()->primaryPlane();
++                for (auto it = freePlanes.begin(); it != freePlanes.end();) {
++                    DrmPlane *plane = *it;
++                    const bool appleUnderlayOk = !isAppleDcp
++                        || (primaryPlane && plane->zpos.isValid() && primaryPlane->zpos.isValid()
++                            && plane->zpos.maxValue() < primaryPlane->zpos.minValue());
+                     if (plane->isCrtcSupported(pipeline->crtc()->pipeIndex())
+-                        && plane->type.enumValue() == DrmPlane::TypeIndex::Overlay) {
++                        && plane->type.enumValue() == DrmPlane::TypeIndex::Overlay
++                        && appleUnderlayOk) {
+                         layers.push_back(m_planeLayerMap[plane].get());
++                        it = freePlanes.erase(it);
++                    } else {
++                        ++it;
+                     }
+                 }
+             }
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index 9254ca1..65a46df 100644
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -371,8 +371,35 @@ bool DrmOutput::recommendsOverlayUse() const
+         // we can take some more risks in development versions.
+         return !m_gpu->drmDevice()->isNvidia();
+     } else {
+-        // release version: play it really safe for now
+-        return false;
++        // Enable overlays on Apple DCP only when the pipeline actually exposes
++        // a dedicated cursor plane and a fixed underlay below the primary plane.
++        if (m_gpu->drmDevice()->driverName() != QByteArrayLiteral("apple") || !m_pipeline) {
++            return false;
++        }
++        const auto layers = m_pipeline->layers();
++        const DrmPipelineLayer *primary = nullptr;
++        bool hasCursorPlane = false;
++        for (const DrmPipelineLayer *layer : layers) {
++            if (layer->type() == OutputLayerType::Primary) {
++                primary = layer;
++            } else if (layer->plane() && layer->plane()->type.enumValue() == DrmPlane::TypeIndex::Cursor) {
++                hasCursorPlane = true;
++            }
++        }
++        if (!primary || !hasCursorPlane) {
++            return false;
++        }
++        bool hasUnderlay = false;
++        for (const DrmPipelineLayer *layer : layers) {
++            if (layer->type() != OutputLayerType::GenericLayer) {
++                continue;
++            }
++            if (layer->maxZpos() >= primary->minZpos()) {
++                return false;
++            }
++            hasUnderlay = true;
++        }
++        return hasUnderlay;
+     }
+ }
+ 
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 8b09b24..ac682d2 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -47,10 +47,130 @@
+ #include <optional>
+ #include <ranges>
+ #include <sys/stat.h>
++#include <vector>
+ 
+ namespace KWin
+ {
+ 
++struct FailedOverlayKey
++{
++    uint32_t format = 0;
++    uint64_t modifier = 0;
++    RectF sourceRect;
++    Rect targetRect;
++    OutputTransform offloadTransform;
++    OutputLayerType layerType = OutputLayerType::GenericLayer;
++    bool hasCursor = false;
++    qsizetype candidateCount = 0;
++    std::shared_ptr<ColorDescription> surfaceColor;
++    RenderingIntent renderingIntent = RenderingIntent::Perceptual;
++    std::shared_ptr<ColorDescription> outputBlendColor;
++    BackendOutput::ColorPowerTradeoff colorPowerTradeoff = BackendOutput::ColorPowerTradeoff::PreferEfficiency;
++    bool highDynamicRange = false;
++    double artificialHdrHeadroom = 1.0;
++    BackendOutput::ColorProfileSource colorProfileSource = BackendOutput::ColorProfileSource::sRGB;
++    QString iccProfilePath;
++    QString hdrIccProfilePath;
++    PresentationMode presentationMode = PresentationMode::VSync;
++    QSize modeSize;
++    OutputTransform outputTransform;
++    qreal scale = 1.0;
++
++    bool operator==(const FailedOverlayKey &other) const
++    {
++        return format == other.format
++            && modifier == other.modifier
++            && sourceRect == other.sourceRect
++            && targetRect == other.targetRect
++            && offloadTransform == other.offloadTransform
++            && layerType == other.layerType
++            && hasCursor == other.hasCursor
++            && candidateCount == other.candidateCount
++            && surfaceColor == other.surfaceColor
++            && renderingIntent == other.renderingIntent
++            && outputBlendColor == other.outputBlendColor
++            && colorPowerTradeoff == other.colorPowerTradeoff
++            && highDynamicRange == other.highDynamicRange
++            && artificialHdrHeadroom == other.artificialHdrHeadroom
++            && colorProfileSource == other.colorProfileSource
++            && iccProfilePath == other.iccProfilePath
++            && hdrIccProfilePath == other.hdrIccProfilePath
++            && presentationMode == other.presentationMode
++            && modeSize == other.modeSize
++            && outputTransform == other.outputTransform
++            && scale == other.scale;
++    }
++};
++
++struct FailedOverlayEntry
++{
++    QPointer<BackendOutput> output;
++    QPointer<SurfaceItem> item;
++    FailedOverlayKey key;
++    std::chrono::steady_clock::time_point expiresAt;
++};
++
++/**
++ * Remembers which items recently failed to be put on an overlay plane, so that
++ * the layer setup and the test commit aren't repeated for them on every frame
++ */
++class OverlayFailureCache
++{
++public:
++    void prune(std::chrono::steady_clock::time_point now)
++    {
++        std::erase_if(m_entries, [now](const FailedOverlayEntry &entry) {
++            return !entry.output || !entry.item || now >= entry.expiresAt;
++        });
++    }
++
++    bool contains(BackendOutput *output, SurfaceItem *item, const FailedOverlayKey &key, std::chrono::steady_clock::time_point now) const
++    {
++        return std::ranges::any_of(m_entries, [&](const FailedOverlayEntry &entry) {
++            return entry.output == output && entry.item == item && now < entry.expiresAt && entry.key == key;
++        });
++    }
++
++    void record(BackendOutput *output, SurfaceItem *item, const FailedOverlayKey &key, std::chrono::steady_clock::time_point now)
++    {
++        prune(now);
++        const auto expiresAt = now + std::chrono::seconds(1);
++        const auto it = std::ranges::find_if(m_entries, [&](const FailedOverlayEntry &entry) {
++            return entry.output == output && entry.item == item;
++        });
++        if (it != m_entries.end()) {
++            it->key = key;
++            it->expiresAt = expiresAt;
++            return;
++        }
++        if (m_entries.size() >= s_maxEntries) {
++            m_entries.erase(m_entries.begin());
++        }
++        m_entries.push_back(FailedOverlayEntry{
++            .output = output,
++            .item = item,
++            .key = key,
++            .expiresAt = expiresAt,
++        });
++    }
++
++    void remove(BackendOutput *output)
++    {
++        std::erase_if(m_entries, [output](const FailedOverlayEntry &entry) {
++            return !entry.output || !entry.item || entry.output == output;
++        });
++    }
++
++    void clear()
++    {
++        m_entries.clear();
++    }
++
++private:
++    static constexpr size_t s_maxEntries = 32;
++    std::vector<FailedOverlayEntry> m_entries;
++};
++
+ Compositor *Compositor::create(QObject *parent)
+ {
+     Q_ASSERT(!s_compositor);
+@@ -69,6 +189,7 @@ Compositor::Compositor(QObject *workspace)
+     : QObject(workspace)
+     , m_allowOverlaysEnv(environmentVariableBoolValue("KWIN_USE_OVERLAYS"))
+     , m_renderLoopDrivenAnimationDriver(new RenderLoopDrivenQAnimationDriver(this))
++    , m_overlayFailures(std::make_unique<OverlayFailureCache>())
+     , m_resetTimer(std::make_unique<QTimer>())
+ {
+     // register DBus
+@@ -441,6 +562,7 @@ void Compositor::stop()
+     for (RenderLoop *loop : loops) {
+         removeOutput(findOutput(loop));
+     }
++    m_overlayFailures->clear();
+ 
+     const auto &devices = GpuManager::self()->renderDevices();
+     for (const auto &device : devices) {
+@@ -587,14 +709,85 @@ static OutputLayer *findLayer(std::span<OutputLayer *const> layers, OutputLayerT
+     return it == layers.end() ? nullptr : *it;
+ }
+ 
++static std::optional<FailedOverlayKey> makeFailedOverlayKey(SurfaceItem *candidate, OutputLayerType layerType, bool hasCursor, qsizetype candidateCount, RenderView *primaryView, LogicalOutput *logicalOutput, BackendOutput *output, PresentationMode mode)
++{
++    if (!candidate || !candidate->buffer() || !candidate->buffer()->dmabufAttributes()) {
++        return std::nullopt;
++    }
++    const auto *attrs = candidate->buffer()->dmabufAttributes();
++    return FailedOverlayKey{
++        .format = attrs->format,
++        .modifier = attrs->modifier,
++        .sourceRect = candidate->bufferSourceBox(),
++        .targetRect = mapItemToOutputDeviceCoordinates(candidate, primaryView, logicalOutput, output),
++        .offloadTransform = candidate->bufferTransform().combine(output->transform().inverted()),
++        .layerType = layerType,
++        .hasCursor = hasCursor,
++        .candidateCount = candidateCount,
++        .surfaceColor = candidate->colorDescription(),
++        .renderingIntent = candidate->renderingIntent(),
++        .outputBlendColor = output->layerBlendingColor(),
++        .colorPowerTradeoff = output->colorPowerTradeoff(),
++        .highDynamicRange = output->highDynamicRange(),
++        .artificialHdrHeadroom = output->artificialHdrHeadroom(),
++        .colorProfileSource = output->colorProfileSource(),
++        .iccProfilePath = output->iccProfilePath(),
++        .hdrIccProfilePath = output->hdrIccProfilePath(),
++        .presentationMode = mode,
++        .modeSize = output->modeSize(),
++        .outputTransform = output->transform(),
++        .scale = output->scale(),
++    };
++}
++
+ /**
+  * items and layers need to be sorted top to bottom
+  */
+-static std::optional<std::unordered_map<OutputLayer *, Item *>> assignLayers(RenderView *sceneView, std::span<Item *const> items, std::span<OutputLayer *const> layers)
++static std::optional<std::unordered_map<OutputLayer *, Item *>> assignLayers(RenderView *sceneView, Item *sceneContainer, std::span<Item *const> items, std::span<OutputLayer *const> layers)
+ {
+     if (layers.empty() || items.empty()) {
+         return std::nullopt;
+     }
++    const auto primary = findLayer(layers, OutputLayerType::Primary);
++    const bool hasOverlayAbovePrimary = primary && std::ranges::any_of(layers, [primary](OutputLayer *layer) {
++        return layer->type() == OutputLayerType::GenericLayer && layer->maxZpos() > primary->minZpos();
++    });
++    const bool hasUnderlayBelowPrimary = primary && std::ranges::any_of(layers, [primary](OutputLayer *layer) {
++        return layer->type() == OutputLayerType::GenericLayer && layer->minZpos() < primary->maxZpos();
++    });
++    const bool fixedUnderlayTopology = primary && !hasOverlayAbovePrimary && hasUnderlayBelowPrimary;
++    QList<Item *> reorderedItems;
++    if (fixedUnderlayTopology) {
++        const auto containerIt = std::ranges::find(items, sceneContainer);
++        if (containerIt != items.end() && containerIt != items.begin()) {
++            const bool canMoveAllAbove = std::ranges::all_of(items.begin(), containerIt, [](Item *item) {
++                if (qobject_cast<CursorItem *>(item) != nullptr) {
++                    return true;
++                }
++                const auto *surfaceItem = qobject_cast<SurfaceItem *>(item);
++                return surfaceItem
++                    && surfaceItem->opacity() == 1.0
++                    && (!surfaceItem->hasAlphaChannel() || surfaceItem->opaque().contains(surfaceItem->rect()));
++            });
++            if (canMoveAllAbove) {
++                QList<Item *> movedUnderlays;
++                reorderedItems.reserve(items.size());
++                for (auto it = items.begin(); it != containerIt; ++it) {
++                    if (qobject_cast<CursorItem *>(*it) != nullptr) {
++                        reorderedItems.push_back(*it);
++                    } else {
++                        movedUnderlays.push_back(*it);
++                    }
++                }
++                reorderedItems.push_back(sceneContainer);
++                reorderedItems.append(movedUnderlays);
++                for (auto it = std::next(containerIt); it != items.end(); ++it) {
++                    reorderedItems.push_back(*it);
++                }
++                items = reorderedItems;
++            }
++        }
++    }
+     auto layerIt = layers.begin();
+     int zpos = (*layerIt)->maxZpos();
+     std::unordered_map<OutputLayer *, Item *> ret;
+@@ -613,6 +806,10 @@ static std::optional<std::unordered_map<OutputLayer *, Item *>> assignLayers(Ren
+             layerIt++;
+             continue;
+         }
++        if (fixedUnderlayTopology && item == sceneContainer && layer != primary) {
++            layerIt++;
++            continue;
++        }
+         const auto recommendedSizes = layer->recommendedSizes();
+         if (!recommendedSizes.isEmpty()) {
+             // it's likely that sizes other than the recommended ones won't work
+@@ -645,7 +842,6 @@ static std::optional<std::unordered_map<OutputLayer *, Item *>> assignLayers(Ren
+         return ret;
+     }
+     // the primary plane *must* be used, so swap a different layer out for it
+-    const auto primary = findLayer(layers, OutputLayerType::Primary);
+     Q_ASSERT(primary);
+     auto sortedLayers = ret | std::views::keys | std::ranges::to<QList>();
+     std::ranges::sort(sortedLayers, [](OutputLayer *left, OutputLayer *right) {
+@@ -937,7 +1133,30 @@ void Compositor::composite(RenderLoop *renderLoop)
+         return left->maxZpos() > right->maxZpos();
+     });
+     const QList<Item *> layerCandidates = scene->layerCandidates(allowedOutputLayers.size());
+-    auto idealLayerAssignments = assignLayers(primaryView, layerCandidates, allowedOutputLayers);
++    const bool isAppleDcp = output->scanoutDevice()
++        && output->scanoutDevice()->driverName() == QByteArrayLiteral("apple");
++    const bool hasCursorCandidate = std::ranges::any_of(layerCandidates, [](Item *item) {
++        return qobject_cast<CursorItem *>(item) != nullptr;
++    });
++    const auto now = std::chrono::steady_clock::now();
++    auto idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), layerCandidates, allowedOutputLayers);
++    bool skipCachedFailure = false;
++    if (isAppleDcp && idealLayerAssignments.has_value()) {
++        m_overlayFailures->prune(now);
++        skipCachedFailure = std::ranges::any_of(*idealLayerAssignments, [&](const auto &pair) {
++            OutputLayer *assignedLayer = pair.first;
++            Item *item = pair.second;
++            if (item == scene->containerItem() || qobject_cast<CursorItem *>(item) != nullptr) {
++                return false;
++            }
++            auto *surfaceItem = qobject_cast<SurfaceItem *>(item);
++            const auto key = makeFailedOverlayKey(surfaceItem, assignedLayer->type(), hasCursorCandidate, layerCandidates.size(), primaryView, logicalOutput, output, frame->presentationMode());
++            return key.has_value() && m_overlayFailures->contains(output, surfaceItem, *key, now);
++        });
++        if (skipCachedFailure) {
++            idealLayerAssignments.reset();
++        }
++    }
+ 
+     // fallback 1
+     auto scenePlusCursor = layerCandidates | std::views::filter([](Item *item) {
+@@ -945,13 +1164,13 @@ void Compositor::composite(RenderLoop *renderLoop)
+     }) | std::ranges::to<QList>();
+     scenePlusCursor.push_back(scene->containerItem());
+     if (!idealLayerAssignments.has_value()) {
+-        idealLayerAssignments = assignLayers(primaryView, scenePlusCursor, allowedOutputLayers);
++        idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), scenePlusCursor, allowedOutputLayers);
+     }
+ 
+     // fallback 2
+     QList<Item *> sceneOnly{scene->containerItem()};
+     if (!idealLayerAssignments.has_value()) {
+-        idealLayerAssignments = assignLayers(primaryView, sceneOnly, allowedOutputLayers);
++        idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), sceneOnly, allowedOutputLayers);
+         // this must always work
+         Q_ASSERT(idealLayerAssignments.has_value());
+     }
+@@ -961,13 +1180,36 @@ void Compositor::composite(RenderLoop *renderLoop)
+                                         *idealLayerAssignments, frame, toUpdate);
+ 
+     // test and downgrade the configuration until the test is successful
+-    if (!result) {
++    if (result) {
++        if (isAppleDcp && !skipCachedFailure && std::ranges::any_of(layers, [](const LayerData &layer) {
++            return !layer.highPriority && layer.directScanout;
++        })) {
++            m_overlayFailures->remove(output);
++        }
++    } else {
+         // first, fall back to composited primary + hardware cursor, if that's not already done
+         const bool fallback1 = layers.size() <= 2 && std::ranges::all_of(layers, [](const LayerData &layer) {
+             return layer.highPriority;
+         });
+         if (!fallback1) {
+-            idealLayerAssignments = assignLayers(primaryView, scenePlusCursor, allowedOutputLayers);
++            const auto errCode = result.error().code;
++            if (isAppleDcp
++                && output->dpmsMode() == BackendOutput::DpmsMode::On
++                && errCode != OutputErrorCode::NeedsModeset
++                && errCode != OutputErrorCode::InvalidApiUsage
++                && errCode != OutputErrorCode::Timeout
++                && errCode != OutputErrorCode::NoPermission) {
++                for (const auto &layer : layers) {
++                    if (layer.highPriority || !layer.directScanout || !layer.view || !layer.view->layer()) {
++                        continue;
++                    }
++                    SurfaceItem *candidate = layer.view->scanoutCandidate();
++                    if (const auto key = makeFailedOverlayKey(candidate, layer.view->layer()->type(), hasCursorCandidate, layerCandidates.size(), primaryView, logicalOutput, output, frame->presentationMode())) {
++                        m_overlayFailures->record(output, candidate, *key, now);
++                    }
++                }
++            }
++            idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), scenePlusCursor, allowedOutputLayers);
+             std::tie(layers, result) = setupLayers(primaryView, logicalOutput, output, allowedOutputLayers,
+                                                    *idealLayerAssignments, frame, toUpdate);
+         }
+@@ -975,7 +1217,7 @@ void Compositor::composite(RenderLoop *renderLoop)
+         // if this still doesn't work, fall back to primary only
+         const bool fallback2 = layers.size() == 1 && layers.front().view == primaryView;
+         if (!result && !fallback2) {
+-            idealLayerAssignments = assignLayers(primaryView, sceneOnly, allowedOutputLayers);
++            idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), sceneOnly, allowedOutputLayers);
+             std::tie(layers, result) = setupLayers(primaryView, logicalOutput, output, allowedOutputLayers,
+                                                    *idealLayerAssignments, frame, toUpdate);
+         }
+@@ -1037,7 +1279,7 @@ void Compositor::composite(RenderLoop *renderLoop)
+             return layer.highPriority;
+         });
+         if (!fallback1) {
+-            idealLayerAssignments = assignLayers(primaryView, scenePlusCursor, allowedOutputLayers);
++            idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), scenePlusCursor, allowedOutputLayers);
+             std::tie(layers, result) = setupLayers(primaryView, logicalOutput, output, allowedOutputLayers, *idealLayerAssignments, frame, toUpdate);
+             result = result.and_then(renderLayers).and_then(present);
+         }
+@@ -1045,7 +1287,7 @@ void Compositor::composite(RenderLoop *renderLoop)
+         // if this still doesn't work, fall back to primary only
+         const bool fallback2 = layers.size() == 1 && layers.front().view == primaryView;
+         if (!result && !fallback2) {
+-            idealLayerAssignments = assignLayers(primaryView, sceneOnly, allowedOutputLayers);
++            idealLayerAssignments = assignLayers(primaryView, scene->containerItem(), sceneOnly, allowedOutputLayers);
+             std::tie(layers, result) = setupLayers(primaryView, logicalOutput, output, allowedOutputLayers, *idealLayerAssignments, frame, toUpdate);
+             result = result.and_then(renderLayers).and_then(present);
+             if (result && !fallback1) {
+@@ -1096,6 +1338,7 @@ void Compositor::handleOutputsChanged()
+     m_overlayTimers.clear();
+     m_overlayViews.clear();
+     m_primaryViews.clear();
++    m_overlayFailures->clear();
+     const auto outputs = kwinApp()->outputBackend()->outputs();
+     for (BackendOutput *output : outputs) {
+         if (LogicalOutput *logicalOutput = workspace()->findOutput(output)) {
+@@ -1123,6 +1366,7 @@ void Compositor::removeOutput(BackendOutput *output)
+     m_overlayViews.erase(output->renderLoop());
+     m_primaryViews.erase(output->renderLoop());
+     m_brokenCursors.erase(output->renderLoop());
++    m_overlayFailures->remove(output);
+ }
+ 
+ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput *backendOutput)
+@@ -1153,6 +1397,7 @@ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput
+     // will be re-assigned in the next composite() pass
+     m_overlayViews.erase(backendOutput->renderLoop());
+     m_overlayTimers.erase(backendOutput->renderLoop());
++    m_overlayFailures->remove(backendOutput);
+ }
+ 
+ } // namespace KWin
+diff --git a/src/compositor.h b/src/compositor.h
+index 91f8561..2bd323e 100644
+--- a/src/compositor.h
++++ b/src/compositor.h
+@@ -38,6 +38,7 @@ class RenderLoopDrivenQAnimationDriver;
+ class RenderView;
+ class Item;
+ class RenderDevice;
++class OverlayFailureCache;
+ 
+ class KWIN_EXPORT Compositor : public QObject
+ {
+@@ -133,6 +134,7 @@ protected:
+     RenderLoopDrivenQAnimationDriver *m_renderLoopDrivenAnimationDriver;
+     RenderDevice *m_primaryDevice = nullptr;
+ 
++    std::unique_ptr<OverlayFailureCache> m_overlayFailures;
+     std::unique_ptr<QTimer> m_resetTimer;
+ };
+ 
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index f72791d..cff324b 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -55,6 +55,7 @@
+ #include "scene/workspacescene.h"
+ #include "compositor.h"
+ #include "core/backendoutput.h"
++#include "core/drmdevice.h"
+ #include "core/graphicsbufferview.h"
+ #include "core/output.h"
+ #include "core/outputlayer.h"
+@@ -270,6 +271,30 @@ static bool isCandidate(SurfaceItem *item, const Rect &deviceRect, bool isOpaque
+         return t < std::chrono::nanoseconds(1'000'000'000) / 20;
+     }).value_or(false);
+     if (updatesQuickly) {
++        if (view->backendOutput() && view->backendOutput()->recommendsOverlayUse()
++            && view->backendOutput()->scanoutDevice()
++            && view->backendOutput()->scanoutDevice()->driverName() == QByteArrayLiteral("apple")
++            && !deviceRect.contains(view->deviceRect())) {
++            // Apple DCP overlay planes are linear-only; skip windowed/non-opaque
++            // RGB surfaces so they neither regress DRAM power nor steal the single
++            // underlay slot from YCbCr video, while preserving letterboxed
++            // fullscreen RGB direct scanout on the primary plane.
++            const auto *buffer = item->buffer();
++            const auto *attrs = buffer ? buffer->dmabufAttributes() : nullptr;
++            const auto info = attrs ? FormatInfo::get(attrs->format) : std::nullopt;
++            if (info && info->yuv) {
++                return true;
++            }
++            if (!isOpaque) {
++                return false;
++            }
++            for (Item *parent = item->parentItem(); parent; parent = parent->parentItem()) {
++                if (const auto *windowItem = qobject_cast<WindowItem *>(parent)) {
++                    return windowItem->window() && windowItem->window()->isFullScreen();
++                }
++            }
++            return false;
++        }
+         return true;
+     }
+     // fullscreen with low enough bandwidth requirements are always good to scanout
+-- 
+2.53.0
+
