@@ -82,7 +82,7 @@ in
   mesonFlags = [
     "-Dplatforms=x11,wayland"
     "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe"
-    "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau"}"
+    "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau,virtio"}"
     (if lib.versionAtLeast version "27.0" then "-Damd-options=" else "-Damd-use-llvm=false")
     "-Ddraw-use-llvm=false"
     "-Dgallium-va=${if guest then "disabled" else "enabled"}"

@@ -84,6 +84,7 @@ root = pathlib.Path(sys.argv[1])
 expected = {
     "libvulkan_radeon.so", "libvulkan_intel.so",
     "libvulkan_intel_hasvk.so", "libvulkan_nouveau.so",
+    "libvulkan_virtio.so",
 }
 # Exactly one of the Aurora driver's names: the new one, or the old before Mesa renames it.
 aurora = {"libvulkan_aurora.so", "libvulkan_asahi.so"}
