@@ -117,18 +117,51 @@ in {
             mount naming scheme.
           '';
         };
+        rootFstype = lib.mkOption {
+          type = lib.types.enum [ "btrfs" "apfs" ];
+          default = "btrfs";
+          description = ''
+            Root filesystem type for this Aurora installation (`btrfs` by
+            default, or `apfs` for opt-in experimental APFS root installs).
+          '';
+        };
+        rootPartUUID = lib.mkOption {
+          type = lib.types.nullOr (lib.types.strMatching "[a-fA-F0-9-]{36}");
+          default = null;
+          description = "GPT PARTUUID of the APFS root container partition when `rootFstype = \"apfs\"`.";
+        };
+        rootVolumeUUID = lib.mkOption {
+          type = lib.types.nullOr (lib.types.strMatching "[a-fA-F0-9-]{36}");
+          default = null;
+          description = "APFS volume UUID of the Linux root volume when `rootFstype = \"apfs\"`.";
+        };
+        rootEncrypted = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Whether the APFS root volume uses native APFS FileVault encryption.";
+        };
       };
     });
   };
-  config = lib.mkIf (layout != null) {
+  config = lib.mkIf (layout != null) (let
+    isApfsRoot = layout.rootFstype == "apfs";
+  in {
     environment.systemPackages = [ pkgs.aurora-firstboot ];
     environment.etc."aurora/image-layout".source = layoutFile;
     # These identities persist in machine.nix across nixos-rebuild generations.
-    fileSystems."/".device = lib.mkForce rootDevice;
-    fileSystems."/home".device = lib.mkForce rootDevice;
+    fileSystems."/" = lib.mkMerge [
+      (lib.mkIf (!isApfsRoot) { device = lib.mkForce rootDevice; })
+      (lib.mkIf isApfsRoot {
+        device = lib.mkForce "/dev/disk/by-partuuid/${layout.rootPartUUID}";
+        fsType = lib.mkForce "apfs";
+        options = lib.mkForce [ "rw" "volume_uuid=${layout.rootVolumeUUID}" ];
+      })
+    ];
+    fileSystems."/home".device = lib.mkIf (!isApfsRoot) (lib.mkForce rootDevice);
     fileSystems."/boot".device = lib.mkForce (device "boot" layout.bootUUID);
     fileSystems."/boot/efi".device = lib.mkForce (device "efi" layout.efiUUID);
     boot.initrd.systemd.storePaths = [ pkgs.aurora-firstboot ] ++ pkgs.aurora-firstboot.initrdInputs;
+    boot.initrd.systemd.contents."/sbin/mount.apfs".source = "${pkgs.mount-apfs}/bin/mount.apfs";
     # GRUB must never probe other disks or NVMe namespaces (probing them can
     # wedge U-Boot), and a core image grub-install builds on this layout names
     # a fixed partition slot. After every bootloader install, rebuild the core
@@ -173,6 +206,20 @@ in {
         ExecStart = "${pkgs.aurora-firstboot}/lib/aurora/aurora-initrd-root"
           + lib.optionalString perInstallDevices " --factory-efi ${layout.efiUUID}";
         Environment = "AURORA_IMAGE_LAYOUT=${layoutFile}";
+      };
+    };
+    boot.initrd.systemd.services.aurora-apfs-stage-cleanup = {
+      description = "Unmount Aurora APFS staging mount after sysroot is mounted";
+      wantedBy = [ "initrd.target" ];
+      after = [ "sysroot.mount" ];
+      before = [ "initrd-switch-root.target" ];
+      unitConfig = {
+        DefaultDependencies = false;
+        ConditionPathIsMountPoint = "/run/aurora-root/apfs-stage";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.util-linux}/bin/umount /run/aurora-root/apfs-stage";
       };
     };
     # sysroot.mount keeps the root device fileSystems names. When
@@ -457,5 +504,5 @@ in {
           ;;
       esac
     '';
-  };
+  });
 }

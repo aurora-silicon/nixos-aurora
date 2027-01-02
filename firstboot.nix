@@ -1,8 +1,8 @@
 { stdenvNoCC, lib, fetchurl, makeWrapper, bash, cryptsetup, btrfs-progs, e2fsprogs, findutils, util-linux,
-  coreutils, systemd, gawk, gnugrep, gnused, python3, shadow, sudo, kbd, ckbcomp, glibc, procps }:
+  coreutils, systemd, gawk, gnugrep, gnused, python3, shadow, sudo, kbd, ckbcomp, glibc, procps, mount-apfs }:
 let
   pin = (builtins.fromJSON (builtins.readFile ./sources.json)).aurora-firstboot;
-  rootTools = [ bash cryptsetup btrfs-progs e2fsprogs findutils util-linux coreutils systemd gawk gnugrep gnused ];
+  rootTools = [ bash cryptsetup btrfs-progs e2fsprogs findutils util-linux coreutils systemd gawk gnugrep gnused mount-apfs ];
 in stdenvNoCC.mkDerivation {
   pname = "aurora-firstboot";
   inherit (pin) version;

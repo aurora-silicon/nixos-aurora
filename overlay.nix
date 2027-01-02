@@ -1361,6 +1361,32 @@ in {
   aurora-stage2 = final.callPackage ./stage2/package.nix { };
   # APFS inspection (apfuse) and boot-stub upgrade tools (aurora-stub,
   # aurora-upgrade, aurora-esp-check, Recovery shell helpers).
+  mount-apfs = final.stdenv.mkDerivation {
+    pname = "mount-apfs";
+    version = pins.aurora-stub-tools.version;
+    src = final.fetchurl {
+      name = "apfs-${pins.aurora-stub-tools.commit}.tar.gz";
+      url = pins.aurora-stub-tools.source_url;
+      hash = pins.aurora-stub-tools.nix_hash;
+    };
+    dontConfigure = true;
+    buildPhase = ''
+      runHook preBuild
+      $CC -O2 -Wall -Wextra -Werror -o mount.apfs kmod/mount.apfs.c
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm0755 mount.apfs "$out/bin/mount.apfs"
+      runHook postInstall
+    '';
+    meta = {
+      description = "APFS mount helper for Linux mount(8) and initrd root mounting";
+      homepage = "https://github.com/aurora-silicon/apfs";
+      license = final.lib.licenses.gpl2Only;
+      platforms = [ "aarch64-linux" ];
+    };
+  };
   aurora-stub-tools = let
     installerPin = pins.aurora-stub-tools.extra_sources.aurora-installer;
     installerSrc = final.fetchurl {
@@ -1442,6 +1468,7 @@ in {
         LICENSES/BSD-3-Clause-lzfse.txt \
         LICENSES/Unicode-3.0.txt \
         -t "$out/share/licenses/aurora-stub-tools"
+      install -Dm0755 "${final.mount-apfs}/bin/mount.apfs" "$out/bin/mount.apfs"
       install -Dm0644 "$installer/tools/upgrade/README.md" "$out/share/doc/aurora-stub-tools/README.aurora-upgrade.md"
       install -Dm0644 docs/upgrade-stub.md "$out/share/doc/aurora-stub-tools/upgrade-stub.md"
     '';
@@ -1481,6 +1508,7 @@ in {
       probe 0 "usage:" "$out/bin/aurora-esp-check" --help
       probe 2 "usage: aurora-stub <command>" "$out/bin/aurora-stub" --help
       probe 2 "usage: apfuse <command>" "$out/bin/apfuse" --help
+      [ -x "$out/bin/mount.apfs" ] || fail "$out/bin/mount.apfs is missing or not executable"
       # The trust files: the eleven public files, each a regular file with
       # mode 0444 (fixupPhase adds u+w to 0644 before postFixup; verify no
       # execute or group/other write bits were set and restore 0444 so Nix
