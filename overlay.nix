@@ -815,6 +815,8 @@ in {
       ./patches/mutter-stage-viewport-within-view-framebuffer.patch
       ./patches/mutter-udev-pci-gpu-not-platform.patch
       ./patches/mutter-remove-unplugged-secondary-gpus.patch
+      # Offer 160% on 2560x1664 without changing automatic scale selection.
+      ./patches/mutter-fractional-scales-denominator-5.patch
     ];
   });
   # Apple DCP on macOS 27 firmware (T6041 external pipes, T8142) can expose
