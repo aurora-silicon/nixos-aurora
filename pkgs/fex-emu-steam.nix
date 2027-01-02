@@ -70,6 +70,8 @@ llvmPackages.stdenv.mkDerivation {
     (lib.cmakeFeature "TUNE_CPU" "none")
     (lib.cmakeFeature "OVERRIDE_VERSION" describe)
     (lib.cmakeFeature "OVERRIDE_HASH" pin.commit)
+    (lib.cmakeBool "CMAKE_CXX_SCAN_FOR_MODULES" false)
+    (lib.cmakeBool "FMT_MODULE" false)
   ];
 
   installPhase = ''

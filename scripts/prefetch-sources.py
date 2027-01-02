@@ -35,6 +35,7 @@ NEEDS = {
     'userpages': ['kernel-aurora'],
     'userpages-edge': ['kernel-aurora-edge'],
     'fex': ['fex-emu'],
+    'fex-emu-steam': ['fex-emu', 'proton/fex-fmt', 'proton/fex-xxhash'],
     'steam': ['aurora-steam-native'],
     'proton': ['proton', 'fex-emu', 'aurora-steam-native'],
     'aura': ['aura'],
