@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Host regression test for the prepared KWin tree. Needs Qt 6 Core + D-Bus and a C++23 compiler.
+set -euo pipefail
+src=$(realpath "${1:?usage: test-kwin-output-retry prepared-kwin-directory}/src")
+fixture=$(realpath "$(dirname "$0")/../tests/kwin-output-retry.cpp")
+dir=$(mktemp -d)
+trap 'rm -r -- "$dir"' EXIT
+cd "$dir"
+
+# Compile the package's configuration loop and signal connections unchanged.
+# These boundaries also let the same fixture run on the unpatched release.
+awk '
+    /OrientationSensor::availableChanged, this, updateSensorAvailability/ { copy = 1; next }
+    copy { print }
+    /slotOutputBackendOutputsQueried\(\);/ { exit }
+' "$src/workspace.cpp" >init.inc
+awk '
+    /^void Workspace::updateOutputConfiguration\(\)$/ { copy = 1 }
+    /^void Workspace::setupWindowConnections\(/ { exit }
+    copy { print }
+' "$src/workspace.cpp" >configure.inc
+sed -n '
+    /^    void updateOutputConfiguration();$/p
+    / m_outputRetr/p
+' "$src/workspace.h" >members.inc
+# The stock version has no retry timer, so its fixture starts with an idle one.
+if ! grep -q m_outputRetryTimer members.inc; then
+    echo 'QTimer m_outputRetryTimer;' >>members.inc
+fi
+grep -q 'slotOutputBackendOutputsQueried();' init.inc
+grep -q 'result = applyOutputConfiguration(cfg);' configure.inc
+"$(qmake6 -query QT_INSTALL_LIBEXECS)/moc" "$fixture" -o session.moc
+# shellcheck disable=SC2046
+"${CXX:-c++}" -std=c++23 -fPIC -I. "$fixture" -o test-retry $(pkg-config --cflags --libs Qt6Core Qt6DBus)
+./test-retry
