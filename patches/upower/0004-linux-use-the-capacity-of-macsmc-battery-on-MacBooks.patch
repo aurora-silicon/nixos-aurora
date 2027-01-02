@@ -1,0 +1,90 @@
+From cb58ebb75f251f21fc6f2771db9d96a770a9a106 Mon Sep 17 00:00:00 2001
+From: Dj <43033058+DjDeveloperr@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:22:56 -0500
+Subject: [PATCH] linux: use the capacity of macsmc-battery on MacBooks (#11)
+
+UPower ignores the sysfs capacity when the DMI product name starts with
+"MacBook", because the ACPI battery of Intel MacBooks reports a wrong
+one. It then computes the percentage as energy_now / energy_full.
+
+Apple Silicon MacBooks have such a product name too: the boot chain
+passes on names like "MacBook Pro (16-inch, M4 Pro)". The capacity of
+macsmc-battery is the charge that the SMC reports for display, and it is
+not that ratio. UPower showed 70.7 % where the SMC reported 72 %, and
+88.2 % where it reported 93 %.
+
+Keep the rule for every other battery and use the capacity of
+macsmc-battery.
+
+Closes: https://github.com/aurora-silicon/upower/issues/9
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/linux/integration-test.py  | 13 +++++++++++--
+ src/linux/up-enumerator-udev.c | 12 +++++++++++-
+ 2 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/src/linux/integration-test.py b/src/linux/integration-test.py
+index 8f43edb..77bd745 100755
+--- a/src/linux/integration-test.py
++++ b/src/linux/integration-test.py
+@@ -2956,10 +2956,10 @@ def test_battery_charge_threshold_unsupported(self):
+         self.stop_daemon()
+ 
+     def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
+-                                empty="3600", full="0", power="0"):
++                                empty="3600", full="0", power="0", capacity="80"):
+         attrs = ["type", "Battery", "present", "1", "model_name", "synthetic",
+                  "status", status, "energy_full", "40000000", "energy_full_design", "40000000",
+-                 "energy_now", "32000000", "voltage_now", "12000000", "capacity", "80",
++                 "energy_now", "32000000", "voltage_now", "12000000", "capacity", capacity,
+                  "power_now", power, "current_now", "0"]
+         if empty is not None:
+             attrs += ["time_to_empty_now", empty]
+@@ -2971,6 +2971,15 @@ def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
+         self.assertEqual(len(devices), 1)
+         return devices[0]
+ 
++    def test_macsmc_capacity_on_macbook(self):
++        """Apple Silicon MacBooks report the charge of the SMC, not energy_now / energy_full"""
++        self.testbed.add_device(
++            "virtual", "virtual/dmi", None,
++            ["id/product_name", "MacBook Pro (16-inch, M4 Pro)"], []
++        )
++        device = self.add_kernel_time_battery(capacity="82")
++        self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), 82.0)
++
+     def test_macsmc_kernel_time_at_zero_rate(self):
+         device = self.add_kernel_time_battery()
+         self.assertEqual(self.get_dbus_dev_property(device, "State"), UP_DEVICE_STATE_DISCHARGING)
+diff --git a/src/linux/up-enumerator-udev.c b/src/linux/up-enumerator-udev.c
+index e1b0456..2ee3eb9 100644
+--- a/src/linux/up-enumerator-udev.c
++++ b/src/linux/up-enumerator-udev.c
+@@ -98,6 +98,16 @@ is_macbook (gpointer data)
+ 	return GINT_TO_POINTER(g_str_has_prefix (product, "MacBook"));
+ }
+ 
++/* The ACPI battery of Intel MacBooks reports a wrong capacity. Apple Silicon
++ * MacBooks share the product name prefix, but the capacity of macsmc-battery
++ * is the charge that the SMC reports for display. */
++static gboolean
++ignore_system_percentage (GUdevDevice *native)
++{
++	return g_strcmp0 (g_udev_device_get_name (native), "macsmc-battery") != 0 &&
++	       GPOINTER_TO_INT (is_macbook (NULL));
++}
++
+ static UpDevice *
+ device_new (UpEnumeratorUdev *self, GUdevDevice *native)
+ {
+@@ -114,7 +124,7 @@ device_new (UpEnumeratorUdev *self, GUdevDevice *native)
+ 		device = g_initable_new (UP_TYPE_DEVICE_SUPPLY_BATTERY, NULL, NULL,
+ 		                       "daemon", daemon,
+ 		                       "native", native,
+-		                       "ignore-system-percentage", GPOINTER_TO_INT (is_macbook (NULL)),
++		                       "ignore-system-percentage", ignore_system_percentage (native),
+ 		                       NULL);
+ 		if (device)
+ 			return device;
